@@ -155,7 +155,16 @@ if ($sitlAvailable) {
         $wslCmd = 'cd ~/PX4-Autopilot && ' +
                   'HEADLESS=1 tail -f /dev/null | make px4_sitl jmavsim ' +
                   "> /tmp/nexus-px4-sitl.log 2>&1"
-        $script:SITLJob = Start-Process -FilePath 'wsl' -ArgumentList '-e', 'bash', '-c', $wslCmd -PassThru -WindowStyle Hidden
+        # Start-Process 的 -ArgumentList 数组元素含空格时不加引号（PowerShell 已知行为）：
+        # `bash -c "<含空格的整段>"` 会被拆散、管道/重定向丢失 → PX4 起不来或立刻退出
+        # （2026-11-29 实测：手动 `wsl -d ... -- bash -lc "..."` 可常驻，Start-Process
+        # 数组方式 60s 内 "SITL 进程意外退出"）。改为写临时 .sh 再执行——路径无空格，
+        # 无引号问题。
+        $tmpSh = Join-Path $env:TEMP 'nexus-px4-launch.sh'
+        ($wslCmd -replace "`r`n", "`n") | Out-File -FilePath $tmpSh -Encoding ascii
+        $wslTmp = (wsl -e wslpath -a -u "$tmpSh" 2>$null | Select-Object -First 1)
+        if ([string]::IsNullOrWhiteSpace($wslTmp)) { $wslTmp = '/tmp/nexus-px4-launch.sh' }
+        $script:SITLJob = Start-Process -FilePath 'wsl' -ArgumentList "-e bash $wslTmp" -PassThru -WindowStyle Hidden
         Write-Host "   SITL 进程已启动 (PID=$($script:SITLJob.Id))"
 
     } elseif ($sitlMode -eq 'win-path') {
@@ -251,7 +260,12 @@ if (-not $cloudRunning) {
                     ' --aerofleet.udp-port=14550' +
                     " --spring.datasource.url='jdbc:h2:mem:px4-sitl-e2e;DB_CLOSE_DELAY=-1'" +
                     ' > /tmp/nexus-cloud-backend.log 2>&1 < /dev/null & echo $! > /tmp/nexus-cloud.pid'
-                Start-Process -FilePath 'wsl' -ArgumentList '-e', 'bash', '-c', $wslCloudCmd -WindowStyle Hidden | Out-Null
+                # 同 PX4 启动：Start-Process 数组参数含空格会被拆散 → 写临时 .sh 再执行。
+                $tmpCloudSh = Join-Path $env:TEMP 'nexus-cloud-launch.sh'
+                ($wslCloudCmd -replace "`r`n", "`n") | Out-File -FilePath $tmpCloudSh -Encoding ascii
+                $wslCloudTmp = (wsl -e wslpath -a -u "$tmpCloudSh" 2>$null | Select-Object -First 1)
+                if ([string]::IsNullOrWhiteSpace($wslCloudTmp)) { $wslCloudTmp = '/tmp/nexus-cloud-launch.sh' }
+                Start-Process -FilePath 'wsl' -ArgumentList "-e bash $wslCloudTmp" -WindowStyle Hidden | Out-Null
                 for ($i = 0; $i -lt 60; $i++) {
                     try {
                         $null = Invoke-RestMethod -Uri "http://localhost:$SitlBackendPort/api/v1/drones" -TimeoutSec 2 -ErrorAction Stop
