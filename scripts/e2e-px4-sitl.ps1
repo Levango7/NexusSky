@@ -34,6 +34,9 @@ function Cleanup {
         Stop-Process -Id $script:CloudJob.Id -Force -ErrorAction SilentlyContinue
         Write-Host '   cloud-backend 已停止' -ForegroundColor Green
     }
+    # WSL 内启动的 cloud-backend（Step 2 的 WSL 分支）：按 pid 文件清理。
+    # 不能用 pkill -f java（会误杀无关 java 进程，且 -f 模式会匹配到自身命令行）。
+    try { wsl -e bash -c 'kill $(cat /tmp/nexus-cloud.pid) 2>/dev/null; rm -f /tmp/nexus-cloud.pid' 2>$null } catch {}
 }
 trap { Cleanup; exit 1 }
 
@@ -128,12 +131,49 @@ if ($sitlAvailable) {
     if ($sitlMode -eq 'wsl') {
         # WSL2 模式：在 WSL 内启动 PX4 SITL 无头模式
         Write-Host '   通过 WSL2 启动 PX4 SITL（无头模式）...'
-        $wslCmd = 'cd ~/PX4-Autopilot && ' +
-                  'PX4_SIM_HOST=127.0.0.1 PX4_SYSID=1 ' +
-                  './build/px4_sitl_default/bin/px4 ' +
-                  '-d /dev/null -s etc/init/posix-airframes/rcS_posix ' +
+        # 2026-11-29 首次实跑实测（PX4 v1.13.3 + WSL2 Ubuntu 24.04），四处真实缺陷：
+        # ① `-s etc/init/posix-airframes/rcS_posix` 在 v1.13.3 不存在（实际是
+        #    build/px4_sitl_default/etc/init.d-posix/rcS），硬编码路径直接
+        #    "Error opening startup file" 退出 → 改用官方 make 目标（自动定位 rcS/model）。
+        # ② jMAVSim 构建依赖 ant，WSL 默认没有 → 缺 ant 时 jmavsim 起不来，
+        #    PX4 停在 "Waiting for simulator" 后退出（环境缺失，非协议缺陷）→ 前置检查。
+        # ③ 无 GUI 环境必须 HEADLESS=1（jmavsim -no-gui），否则 java.awt.HeadlessException。
+        # ④ PX4 的 pxh 交互 shell 在 stdin 非 TTY 时（启动脚本完成后）直接退出：
+        #    tail 管道只防 EOF、给不了 TTY，实测仍 "Exiting NOW" → 用 `script` 提供
+        #    伪终端（-qec）并配合 tail -f 保持打开，SITL 才能常驻。
+        # ⑤ Start-Process 的 -ArgumentList 数组元素含空格时不加引号（PowerShell 已知行为），
+        #    `bash -c "<含空格的整段>"` 会被拆散、管道/重定向丢失 → 改为写临时 .sh 执行。
+        $antOk = $false
+        try {
+            $antLines = @(wsl -e bash -c 'command -v ant >/dev/null 2>&1 && echo ANT_OK || echo ANT_MISSING' 2>$null)
+            foreach ($line in $antLines) { if ("$line".Trim() -eq 'ANT_OK') { $antOk = $true } }
+        } catch {}
+        if (-not $antOk) {
+            Write-Host '   FAIL: WSL 内缺少 ant（jMAVSim 构建依赖）' -ForegroundColor Red
+            Write-Host '   请先执行: wsl -e bash -c "sudo apt-get install -y ant"' -ForegroundColor Yellow
+            Cleanup
+            Write-Host 'PX4 SITL E2E FAILED（前置条件缺失：WSL 内缺 ant，非协议缺陷）' -ForegroundColor Red
+            exit 1
+        }
+        # SITL 无 RC 输入：PX4 默认 "Arming denied! manual control lost"（实测 v1.13.3），
+        # 预置 COM_RC_IN_MODE=1（Joystick/No RC Checks）与 NAV_RCL_ACT=0（关 RC loss failsafe）。
+        $wslCmd = 'P=~/PX4-Autopilot/build/px4_sitl_default/eeprom/parameters_10016; ' +
+                  'mkdir -p $(dirname $P); ' +
+                  'grep -q "^COM_RC_IN_MODE" $P 2>/dev/null || echo "COM_RC_IN_MODE 1" >> $P; ' +
+                  'grep -q "^NAV_RCL_ACT" $P 2>/dev/null || echo "NAV_RCL_ACT 0" >> $P; ' +
+                  'cd ~/PX4-Autopilot && ' +
+                  'tail -f /dev/null | script -qec "HEADLESS=1 make px4_sitl jmavsim" /dev/null ' +
                   "> /tmp/nexus-px4-sitl.log 2>&1"
-        $script:SITLJob = Start-Process -FilePath 'wsl' -ArgumentList '-e', 'bash', '-c', $wslCmd -PassThru -WindowStyle Hidden
+        # Start-Process 的 -ArgumentList 数组元素含空格时不加引号（PowerShell 已知行为）：
+        # `bash -c "<含空格的整段>"` 会被拆散、管道/重定向丢失 → PX4 起不来或立刻退出
+        # （2026-11-29 实测：手动 `wsl -d ... -- bash -lc "..."` 可常驻，Start-Process
+        # 数组方式 60s 内 "SITL 进程意外退出"）。改为写临时 .sh 再执行——路径无空格，
+        # 无引号问题。
+        $tmpSh = Join-Path $env:TEMP 'nexus-px4-launch.sh'
+        ($wslCmd -replace "`r`n", "`n") | Out-File -FilePath $tmpSh -Encoding ascii -NoNewline
+        $wslTmp = (wsl -e wslpath -a -u "$tmpSh" 2>$null | Select-Object -First 1)
+        if ([string]::IsNullOrWhiteSpace($wslTmp)) { $wslTmp = '/tmp/nexus-px4-launch.sh' }
+        $script:SITLJob = Start-Process -FilePath 'wsl' -ArgumentList "-e bash $wslTmp" -PassThru -WindowStyle Hidden
         Write-Host "   SITL 进程已启动 (PID=$($script:SITLJob.Id))"
 
     } elseif ($sitlMode -eq 'win-path') {
@@ -177,7 +217,7 @@ if ($sitlAvailable) {
             } elseif (Test-Path $SITLLogPath) {
                 $logContent = Get-Content $SITLLogPath -Tail 50 -ErrorAction SilentlyContinue -Raw
             }
-            if ($logContent -match 'Ready for takeoff|Starting commander|px4io starting') {
+            if ($logContent -match 'Ready for takeoff|Starting commander|px4io starting|Simulator connected') {
                 Write-Host "   SITL 就绪 (${i}s)" -ForegroundColor Green
                 $sitlReady = $true
                 $sitlStarted = $true
@@ -213,26 +253,61 @@ if (-not $cloudRunning) {
     # 尝试自动启动 cloud-backend
     $jarPath = "$PSScriptRoot\..\cloud-backend\target\aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar"
     if (Test-Path $jarPath) {
-        Write-Host "   启动 cloud-backend ($jarPath)..."
-        # profile 必须显式 dev：不指定会落 prod 连 localhost:5432（本机没起 PG，启动即挂）；
-        # server.port 必须显式：默认 8080 在本机可能被常驻服务（Docker 容器等）占用。
-        # 自带内存库，避免上一轮 e2e 残留数据被 restore 复活干扰本轮断言。
-        $sitlBackendArgs = @(
-            '-jar', $jarPath,
-            '--spring.profiles.active=dev',
-            "--server.port=$SitlBackendPort",
-            '--spring.datasource.url=jdbc:h2:mem:px4-sitl-e2e;DB_CLOSE_DELAY=-1'
-        )
-        $script:CloudJob = Start-Process -FilePath 'java' -ArgumentList $sitlBackendArgs -PassThru -RedirectStandardOutput $CloudLogPath -RedirectStandardError $CloudLogPath -WindowStyle Hidden
-        Write-Host "   cloud-backend PID=$($script:CloudJob.Id)，等待启动..."
-        for ($i = 0; $i -lt 30; $i++) {
-            try {
-                $null = Invoke-RestMethod -Uri "http://localhost:$SitlBackendPort/api/v1/drones" -TimeoutSec 2 -ErrorAction Stop
-                $cloudRunning = $true
-                Write-Host "   cloud-backend 已启动 (${i}s)" -ForegroundColor Green
-                break
-            } catch {}
-            Start-Sleep 1
+        if ($sitlMode -eq 'wsl') {
+            # WSL 模式下 cloud-backend 必须在 WSL 内运行：PX4 的 MAVLink 只发
+            # 127.0.0.1（WSL 网络栈），WSL2 默认 NAT 模式下到不了 Windows 的 14550。
+            # 8080 由 WSL 的 localhostForwarding 转发回 Windows，脚本后续仍访问
+            # localhost:8080（2026-11-29 实测：sysid=1 online=true 走通）。
+            Write-Host "   在 WSL 内启动 cloud-backend ($jarPath)..."
+            $wslJar = (wsl -e wslpath -a -u "$jarPath" 2>$null | Select-Object -First 1)
+            if ([string]::IsNullOrWhiteSpace($wslJar)) {
+                Write-Host '   WARN: wslpath 转换失败，回退到 Windows 侧启动' -ForegroundColor Yellow
+            } else {
+                $wslCloudCmd = 'setsid nohup java -jar ' + $wslJar +
+                    ' --spring.profiles.active=dev' +
+                    " --server.port=$SitlBackendPort" +
+                    ' --aerofleet.udp-port=14550' +
+                    " --spring.datasource.url='jdbc:h2:mem:px4-sitl-e2e;DB_CLOSE_DELAY=-1'" +
+                    ' > /tmp/nexus-cloud-backend.log 2>&1 < /dev/null & echo $! > /tmp/nexus-cloud.pid'
+                # 同 PX4 启动：Start-Process 数组参数含空格会被拆散 → 写临时 .sh 再执行。
+                $tmpCloudSh = Join-Path $env:TEMP 'nexus-cloud-launch.sh'
+                ($wslCloudCmd -replace "`r`n", "`n") | Out-File -FilePath $tmpCloudSh -Encoding ascii -NoNewline
+                $wslCloudTmp = (wsl -e wslpath -a -u "$tmpCloudSh" 2>$null | Select-Object -First 1)
+                if ([string]::IsNullOrWhiteSpace($wslCloudTmp)) { $wslCloudTmp = '/tmp/nexus-cloud-launch.sh' }
+                Start-Process -FilePath 'wsl' -ArgumentList "-e bash $wslCloudTmp" -WindowStyle Hidden | Out-Null
+                for ($i = 0; $i -lt 60; $i++) {
+                    try {
+                        $null = Invoke-RestMethod -Uri "http://localhost:$SitlBackendPort/api/v1/drones" -TimeoutSec 2 -ErrorAction Stop
+                        $cloudRunning = $true
+                        Write-Host "   cloud-backend 已启动 (WSL, ${i}s)" -ForegroundColor Green
+                        break
+                    } catch {}
+                    Start-Sleep 1
+                }
+            }
+        }
+        if (-not $cloudRunning) {
+            Write-Host "   启动 cloud-backend ($jarPath)..."
+            # profile 必须显式 dev：不指定会落 prod 连 localhost:5432（本机没起 PG，启动即挂）；
+            # server.port 必须显式：默认 8080 在本机可能被常驻服务（Docker 容器等）占用。
+            # 自带内存库，避免上一轮 e2e 残留数据被 restore 复活干扰本轮断言。
+            $sitlBackendArgs = @(
+                '-jar', $jarPath,
+                '--spring.profiles.active=dev',
+                "--server.port=$SitlBackendPort",
+                '--spring.datasource.url=jdbc:h2:mem:px4-sitl-e2e;DB_CLOSE_DELAY=-1'
+            )
+            $script:CloudJob = Start-Process -FilePath 'java' -ArgumentList $sitlBackendArgs -PassThru -RedirectStandardOutput $CloudLogPath -RedirectStandardError $CloudLogPath -WindowStyle Hidden
+            Write-Host "   cloud-backend PID=$($script:CloudJob.Id)，等待启动..."
+            for ($i = 0; $i -lt 30; $i++) {
+                try {
+                    $null = Invoke-RestMethod -Uri "http://localhost:$SitlBackendPort/api/v1/drones" -TimeoutSec 2 -ErrorAction Stop
+                    $cloudRunning = $true
+                    Write-Host "   cloud-backend 已启动 (${i}s)" -ForegroundColor Green
+                    break
+                } catch {}
+                Start-Sleep 1
+            }
         }
     } else {
         Write-Host "   未找到 cloud-backend JAR: $jarPath" -ForegroundColor Yellow
