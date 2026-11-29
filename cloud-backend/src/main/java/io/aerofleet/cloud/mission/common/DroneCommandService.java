@@ -254,9 +254,9 @@ public class DroneCommandService {
                         float p4, float p5, float p6, float p7) {
         int target = resolveTarget(sysid);
 
-        // 拦截链校验：仅 ARM(param1=1) 和 TAKEOFF 命令需要拦截
+        // 拦截链校验：ARM(param1=1)、TAKEOFF 与位置命令（DO_REPOSITION）需要拦截
         if (isInterceptRequired(mavCommand, p1)) {
-            InterceptVerdict verdict = performInterceptCheck(target, mavCommand, p1);
+            InterceptVerdict verdict = performInterceptCheck(target, mavCommand, p1, p5, p6);
             if (verdict != null && verdict.isDenied()) {
                 // DENY：不发送命令，返回拦截拒绝结果
                 log.warn("Command {} to sysid={} intercepted (DENY): reason={}",
@@ -352,6 +352,8 @@ public class DroneCommandService {
      * <ul>
      *   <li>MAV_CMD_COMPONENT_ARM_DISARM(400)，且 param1=1（ARM 操作）；DISARM(param1=0) 不拦截</li>
      *   <li>MAV_CMD_NAV_TAKEOFF(22)</li>
+     *   <li>MAV_CMD_DO_REPOSITION(192)：位置命令按**目标坐标**（p5/p6）检查（2026-11-30 补，
+     *       此前 raw 端点可把飞机重定位到任意坐标含禁飞区，是绕开围栏的入口）</li>
      * </ul>
      *
      * @param mavCommand MAVLink 命令 ID
@@ -366,6 +368,11 @@ public class DroneCommandService {
         if (mavCommand == MavEnums.MAV_CMD_NAV_TAKEOFF) {
             return true;
         }
+        // 位置命令：raw 端点（REST）可下发任意 MAV_CMD，DO_REPOSITION 会把飞机
+        // 重定位到任意坐标；不检查目标点等于围栏形同虚设。
+        if (mavCommand == MavEnums.MAV_CMD_DO_REPOSITION) {
+            return true;
+        }
         return false;
     }
 
@@ -377,9 +384,12 @@ public class DroneCommandService {
      * @param target     目标无人机 sysid
      * @param mavCommand MAVLink 命令 ID
      * @param p1         命令的第一个参数
+     * @param p5         位置命令的纬度（度；DO_REPOSITION 用，其余命令忽略）
+     * @param p6         位置命令的经度（度；DO_REPOSITION 用，其余命令忽略）
      * @return 拦截判决结果；null 表示拦截服务不可用（放行）
      */
-    private InterceptVerdict performInterceptCheck(int target, int mavCommand, float p1) {
+    private InterceptVerdict performInterceptCheck(int target, int mavCommand, float p1,
+                                                   float p5, float p6) {
         // 拦截服务未注入 → 跳过拦截链（向后兼容）
         if (geofenceIntercept == null) {
             return null;
@@ -388,13 +398,21 @@ public class DroneCommandService {
         // 构造命令名称用于拦截日志
         String commandName = resolveCommandName(mavCommand, p1);
 
-        // 从 DeviceRegistry 获取无人机当前位置
-        DroneSnapshot snapshot = registry.get(target);
+        // 检查点：位置命令（DO_REPOSITION）用目标坐标（p5=lat 度、p6=lon 度）——
+        // 用当前位置会检查错对象（飞机在合法区、目标点在禁飞区的情形会漏放）；
+        // 其余命令（ARM/TAKEOFF）用无人机当前位置（起飞点即当前位置）。
         double lat = Double.NaN;
         double lon = Double.NaN;
-        if (snapshot != null) {
-            lat = snapshot.lat;
-            lon = snapshot.lon;
+        if (mavCommand == MavEnums.MAV_CMD_DO_REPOSITION
+                && Float.isFinite(p5) && Float.isFinite(p6)) {
+            lat = p5;
+            lon = p6;
+        } else {
+            DroneSnapshot snapshot = registry.get(target);
+            if (snapshot != null) {
+                lat = snapshot.lat;
+                lon = snapshot.lon;
+            }
         }
 
         InterceptVerdict verdict;
@@ -423,6 +441,70 @@ public class DroneCommandService {
     }
 
     /**
+     * 任务上传的围栏预检：对所有含有效经纬度的位置航点逐点检查（与 ARM/TAKEOFF 同一拦截链）。
+     * <p>
+     * 只检查位置类命令（NAV_WAYPOINT / NAV_TAKEOFF / NAV_LAND）且 frame 为 GLOBAL 家族
+     * （x/y 为 lat/lon 度 ×1e7）；坐标 (0,0) 视为未填（跳过）。
+     * 任一点 DENY 立即返回该判决；全部通过返回 ALLOW。
+     * <p>
+     * 故障安全：拦截服务未注入返回 null（调用方放行，与 performInterceptCheck 一致）；
+     * 检查异常按 DENY(INTERCEPT_ERROR) 处理（FR-10）。
+     *
+     * @param target 目标无人机 sysid
+     * @param items  已完成线上适配与规范化的 mission item 列表
+     * @return null=拦截服务不可用；否则首个 DENY 判决或 ALLOW
+     */
+    private InterceptVerdict performMissionInterceptCheck(int target, List<MissionItemInt> items) {
+        if (geofenceIntercept == null) {
+            return null;
+        }
+        for (MissionItemInt item : items) {
+            if (!isPositionCommand(item.command) || !isGlobalFrame(item.frame)) {
+                continue;
+            }
+            double lat = item.x / 1e7;
+            double lon = item.y / 1e7;
+            if (!Double.isFinite(lat) || !Double.isFinite(lon) || (lat == 0.0 && lon == 0.0)) {
+                continue; // 未填坐标的位置项（如 home slot 的 0,0）不检查
+            }
+            InterceptVerdict verdict;
+            try {
+                verdict = geofenceIntercept.check(target, "MISSION_UPLOAD", lat, lon);
+            } catch (Exception e) {
+                log.error("Mission intercept check exception for sysid={} seq={}: {}",
+                        target, item.seq, e.getMessage(), e);
+                verdict = InterceptVerdict.deny(InterceptVerdict.DenyReason.INTERCEPT_ERROR, null);
+            }
+            if (interceptLogStore != null) {
+                try {
+                    interceptLogStore.record(InterceptLog.fromVerdict(
+                            target, "MISSION_UPLOAD", lat, lon, verdict));
+                } catch (Exception e) {
+                    log.warn("Intercept log record failed for sysid={}: {}", target, e.getMessage());
+                }
+            }
+            if (verdict.isDenied()) {
+                return verdict;
+            }
+        }
+        return InterceptVerdict.allow();
+    }
+
+    /** 位置类 MAV_CMD（带目标经纬度语义）。 */
+    private static boolean isPositionCommand(int cmd) {
+        return cmd == MavEnums.MAV_CMD_NAV_WAYPOINT
+                || cmd == MavEnums.MAV_CMD_NAV_TAKEOFF
+                || cmd == MavEnums.MAV_CMD_NAV_LAND;
+    }
+
+    /** GLOBAL 家族的坐标系（x/y 为 lat/lon 度 ×1e7）。 */
+    private static boolean isGlobalFrame(int frame) {
+        return frame == MavEnums.MAV_FRAME_GLOBAL
+                || frame == MavEnums.MAV_FRAME_GLOBAL_RELATIVE_ALT
+                || frame == MavEnums.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT;
+    }
+
+    /**
      * 将 MAVLink 命令 ID 和参数映射为人类可读的命令名称。
      *
      * @param mavCommand MAVLink 命令 ID
@@ -435,6 +517,9 @@ public class DroneCommandService {
         }
         if (mavCommand == MavEnums.MAV_CMD_NAV_TAKEOFF) {
             return "TAKEOFF";
+        }
+        if (mavCommand == MavEnums.MAV_CMD_DO_REPOSITION) {
+            return "DO_REPOSITION";
         }
         return "CMD_" + mavCommand;
     }
@@ -461,6 +546,17 @@ public class DroneCommandService {
         List<MissionItemInt> wireItems = withArduPilotHomeSlot(target, items);
         wireItems = withArduPilotGroundTakeoff(target, wireItems);
         wireItems = normalizeMissionItems(wireItems);
+
+        // 围栏预检（2026-11-30 补）：任务上传此前无任何坐标校验——上传含禁飞区航点
+        // 的航线会在 AUTO 执行时飞入禁飞区。与 ARM/TAKEOFF 同源的拦截链逐点检查。
+        InterceptVerdict missionVerdict = performMissionInterceptCheck(target, wireItems);
+        if (missionVerdict != null && missionVerdict.isDenied()) {
+            log.warn("Mission upload for sysid={} rejected by geofence: reason={}",
+                    target, missionVerdict.getDenyReason());
+            return MissionUploadResult.failure("mission rejected by geofence: "
+                    + missionVerdict.getDenyReason());
+        }
+
         long deadline = System.currentTimeMillis() + MISSION_TIMEOUT_MS;
 
         // Phase 1: announce the count. target_system MUST be the drone's real
