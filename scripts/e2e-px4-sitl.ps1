@@ -138,8 +138,11 @@ if ($sitlAvailable) {
         # ② jMAVSim 构建依赖 ant，WSL 默认没有 → 缺 ant 时 jmavsim 起不来，
         #    PX4 停在 "Waiting for simulator" 后退出（环境缺失，非协议缺陷）→ 前置检查。
         # ③ 无 GUI 环境必须 HEADLESS=1（jmavsim -no-gui），否则 java.awt.HeadlessException。
-        # ④ PX4 的 pxh 交互 shell 读 stdin 到 EOF 即退出 → 用 tail -f /dev/null 管道
-        #    保持 stdin 打开，SITL 才能常驻（否则 simulator 连上后立刻 "Exiting NOW"）。
+        # ④ PX4 的 pxh 交互 shell 在 stdin 非 TTY 时（启动脚本完成后）直接退出：
+        #    tail 管道只防 EOF、给不了 TTY，实测仍 "Exiting NOW" → 用 `script` 提供
+        #    伪终端（-qec）并配合 tail -f 保持打开，SITL 才能常驻。
+        # ⑤ Start-Process 的 -ArgumentList 数组元素含空格时不加引号（PowerShell 已知行为），
+        #    `bash -c "<含空格的整段>"` 会被拆散、管道/重定向丢失 → 改为写临时 .sh 执行。
         $antOk = $false
         try {
             $antLines = @(wsl -e bash -c 'command -v ant >/dev/null 2>&1 && echo ANT_OK || echo ANT_MISSING' 2>$null)
@@ -153,7 +156,7 @@ if ($sitlAvailable) {
             exit 1
         }
         $wslCmd = 'cd ~/PX4-Autopilot && ' +
-                  'HEADLESS=1 tail -f /dev/null | make px4_sitl jmavsim ' +
+                  'tail -f /dev/null | script -qec "HEADLESS=1 make px4_sitl jmavsim" /dev/null ' +
                   "> /tmp/nexus-px4-sitl.log 2>&1"
         # Start-Process 的 -ArgumentList 数组元素含空格时不加引号（PowerShell 已知行为）：
         # `bash -c "<含空格的整段>"` 会被拆散、管道/重定向丢失 → PX4 起不来或立刻退出
