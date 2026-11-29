@@ -155,7 +155,13 @@ if ($sitlAvailable) {
             Write-Host 'PX4 SITL E2E FAILED（前置条件缺失：WSL 内缺 ant，非协议缺陷）' -ForegroundColor Red
             exit 1
         }
-        $wslCmd = 'cd ~/PX4-Autopilot && ' +
+        # SITL 无 RC 输入：PX4 默认 "Arming denied! manual control lost"（实测 v1.13.3），
+        # 预置 COM_RC_IN_MODE=1（Joystick/No RC Checks）与 NAV_RCL_ACT=0（关 RC loss failsafe）。
+        $wslCmd = 'P=~/PX4-Autopilot/build/px4_sitl_default/eeprom/parameters_10016; ' +
+                  'mkdir -p $(dirname $P); ' +
+                  'grep -q "^COM_RC_IN_MODE" $P 2>/dev/null || echo "COM_RC_IN_MODE 1" >> $P; ' +
+                  'grep -q "^NAV_RCL_ACT" $P 2>/dev/null || echo "NAV_RCL_ACT 0" >> $P; ' +
+                  'cd ~/PX4-Autopilot && ' +
                   'tail -f /dev/null | script -qec "HEADLESS=1 make px4_sitl jmavsim" /dev/null ' +
                   "> /tmp/nexus-px4-sitl.log 2>&1"
         # Start-Process 的 -ArgumentList 数组元素含空格时不加引号（PowerShell 已知行为）：
@@ -164,7 +170,7 @@ if ($sitlAvailable) {
         # 数组方式 60s 内 "SITL 进程意外退出"）。改为写临时 .sh 再执行——路径无空格，
         # 无引号问题。
         $tmpSh = Join-Path $env:TEMP 'nexus-px4-launch.sh'
-        ($wslCmd -replace "`r`n", "`n") | Out-File -FilePath $tmpSh -Encoding ascii
+        ($wslCmd -replace "`r`n", "`n") | Out-File -FilePath $tmpSh -Encoding ascii -NoNewline
         $wslTmp = (wsl -e wslpath -a -u "$tmpSh" 2>$null | Select-Object -First 1)
         if ([string]::IsNullOrWhiteSpace($wslTmp)) { $wslTmp = '/tmp/nexus-px4-launch.sh' }
         $script:SITLJob = Start-Process -FilePath 'wsl' -ArgumentList "-e bash $wslTmp" -PassThru -WindowStyle Hidden
@@ -265,7 +271,7 @@ if (-not $cloudRunning) {
                     ' > /tmp/nexus-cloud-backend.log 2>&1 < /dev/null & echo $! > /tmp/nexus-cloud.pid'
                 # 同 PX4 启动：Start-Process 数组参数含空格会被拆散 → 写临时 .sh 再执行。
                 $tmpCloudSh = Join-Path $env:TEMP 'nexus-cloud-launch.sh'
-                ($wslCloudCmd -replace "`r`n", "`n") | Out-File -FilePath $tmpCloudSh -Encoding ascii
+                ($wslCloudCmd -replace "`r`n", "`n") | Out-File -FilePath $tmpCloudSh -Encoding ascii -NoNewline
                 $wslCloudTmp = (wsl -e wslpath -a -u "$tmpCloudSh" 2>$null | Select-Object -First 1)
                 if ([string]::IsNullOrWhiteSpace($wslCloudTmp)) { $wslCloudTmp = '/tmp/nexus-cloud-launch.sh' }
                 Start-Process -FilePath 'wsl' -ArgumentList "-e bash $wslCloudTmp" -WindowStyle Hidden | Out-Null
