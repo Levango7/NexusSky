@@ -742,9 +742,9 @@ NexusSky/
 | 模块 | 单测数 |
 |---|---|
 | `mavlink-core` | 529 |
-| `drone-sim` | 1486 |
+| `drone-sim` | 1478 |
 | `link-sim` | 139 |
-| `cloud-backend` | 3994 |
+| `cloud-backend` | 4002 |
 | `sdk-java` | 24 |
 | `regulator-sim` | 41 |
 | **总计** | **6213** |

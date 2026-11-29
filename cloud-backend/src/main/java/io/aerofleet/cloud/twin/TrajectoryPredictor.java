@@ -1,4 +1,4 @@
-package io.aerofleet.sim.twin;
+package io.aerofleet.cloud.twin;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -15,6 +15,10 @@ import java.util.List;
  *   <li>CA（匀加速）：[lat, lon, alt, vLat, vLon, vAlt, aLat, aLon, aAlt]（9 维）</li>
  *   <li>CT（协调转弯）：[lat, lon, vLat, vLon, omega, alt, vAlt]（7 维，非线性）</li>
  * </ul>
+ * <p>
+ * 2026-11-30 从 drone-sim 迁入 cloud-backend：此类只被云端 PredictionService /
+ * KalmanPredictionResult 使用（drone-sim 内部零引用），放在仿真器模块是历史错位，
+ * 且迫使 cloud-backend 以 compile scope 依赖整个 drone-sim（边界倒置）。
  */
 public class TrajectoryPredictor {
 

@@ -1,6 +1,5 @@
 package io.aerofleet.cloud.twin;
 
-import io.aerofleet.sim.twin.TrajectoryPredictor;
 import org.springframework.stereotype.Service;
 import java.util.*;
 

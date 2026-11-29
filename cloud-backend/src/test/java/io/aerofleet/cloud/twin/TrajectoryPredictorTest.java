@@ -1,9 +1,12 @@
-package io.aerofleet.sim.twin;
+package io.aerofleet.cloud.twin;
 
 import org.junit.jupiter.api.Test;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * TrajectoryPredictor 单测（2026-11-30 随生产类从 drone-sim 迁入 cloud-backend）。
+ */
 class TrajectoryPredictorTest {
     @Test
     void testPredict() {

@@ -1,6 +1,5 @@
 package io.aerofleet.cloud.twin;
 
-import io.aerofleet.sim.twin.TrajectoryPredictor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
