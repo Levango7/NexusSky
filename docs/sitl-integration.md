@@ -942,3 +942,22 @@ HEADLESS）。**jmavsim 路径不可用于 ARM 验证**（无 sensor 管线）�
 （T2 级；真机多机仍为 T1 待办）。启动配方：两实例各自
 `PX4_SIM_MODEL=sihsim_quadx ENABLE_LOCKSTEP_SCHEDULER=no ./bin/px4 -i <0|1> -s etc/init.d-posix/rcS`
 （cwd 必须是 `build/px4_sitl_default`）。
+
+---
+
+### 12.9 2026-12-01 M10 集群调度多机验证（双 SITL 真实分配）
+
+**卖点 1「多机协同作业」的调度层 T2 证据**：双 SITL（sysid=1/2 均 online）下验证
+`POST /api/v1/scheduling/tasks` 的真实分配行为——评分选机 → 忙碌跳过 → 完成回填。
+
+| 步骤 | 结果 | 证据 |
+|------|------|------|
+| 双机在线 | ✅ | `/drones` ONLINE_COUNT=2 |
+| 任务 A（SURVEY pri=5） | → **sysid=1**（score=75.0） | `POST /scheduling/tasks` |
+| start A | ✅ started=true（机 1 占用） | |
+| 任务 B（RESCUE pri=9） | → **sysid=2**（score=79.0）——**换机**（机 1 忙碌被跳过） | 负载均衡证据 |
+| complete A | ✅ completed=true（机 1 释放） | |
+| 任务 C（SPRAY pri=3） | → **sysid=1**（score=73.0）——**回填** | 完成后回到原空闲机 |
+
+**结论**：M10 调度器在真实双机队上按「评分选机 → 忙碌跳过 → 完成回填」工作
+（T2 级；分配/生命周期经 REST 实证，飞行执行由任务下发另行验证）。
