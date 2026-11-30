@@ -56,15 +56,23 @@ class EmergencyOrchApiTest {
                 } else if (path.equals("/api/v1/emergency/orch/1001")) {
                     response = "{\"planId\":1001,\"status\":\"RUNNING\",\"phase\":\"DISASTER_MAPPING\"}";
                 } else if (path.equals("/api/v1/emergency/orch/1001/progress")) {
-                    response = "{\"planId\":1001,\"phase\":\"COVERAGE_PLANNING\",\"percent\":40}";
+                    // 真实形状：phases + events（EmergencyOrchService.getProgress）
+                    response = "{\"phases\":[{\"phase\":\"COVERAGE_PLANNING\",\"status\":\"RUNNING\"}],"
+                            + "\"events\":[\"plan started\"]}";
                 } else if (path.equals("/api/v1/emergency/orch/1001/coverage")) {
-                    response = "{\"planId\":1001,\"coveredRadius\":800,\"totalRadius\":1000}";
+                    // 真实形状：coverageRate/connectRate/deployments/uncoveredAreas
+                    response = "{\"coverageRate\":0.8,\"connectRate\":100.0,"
+                            + "\"deployments\":[],\"uncoveredAreas\":[]}";
                 } else if (path.equals("/api/v1/emergency/orch/1001/replan")) {
                     response = "{\"newPlanId\":1002,\"status\":\"RUNNING\"}";
                 } else if (path.equals("/api/v1/emergency/orch/1001/priority")) {
-                    response = "{\"planId\":1001,\"taskId\":7,\"priority\":9}";
+                    // 真实形状：taskId/oldPriority/newPriority/preemptedTaskId
+                    response = "{\"taskId\":7,\"oldPriority\":4,\"newPriority\":1,"
+                            + "\"preemptedTaskId\":0}";
                 } else if (path.equals("/api/v1/emergency/orch/1001/priority/queue")) {
-                    response = "{\"planId\":1001,\"queue\":[{\"taskId\":7,\"priority\":9}]}";
+                    // 真实形状：queues 映射（SEARCH_RESCUE/COMMAND/MAPPING/ROUTINE）
+                    response = "{\"queues\":{\"SEARCH_RESCUE\":[7],\"COMMAND\":[],"
+                            + "\"MAPPING\":[],\"ROUTINE\":[]}}";
                 } else if (path.equals("/api/v1/emergency/scenarios")) {
                     response = "{\"scenarios\":[{\"type\":1,\"name\":\"urban_fire\"}]}";
                 } else if (path.equals("/api/v1/emergency/scenarios/1/start")) {
@@ -99,14 +107,16 @@ class EmergencyOrchApiTest {
     @Test
     void testStart() throws SdkException {
         List<Integer> droneIds = Arrays.asList(1, 2);
-        ApiResponse resp = emergencyApi.start(3, 45, -73, 1000, droneIds);
+        ApiResponse resp = emergencyApi.start(3, 450000000, -730000000, 1000, droneIds);
         assertTrue(resp.isOk());
         assertEquals("POST", lastMethod.get());
         assertEquals("/api/v1/emergency/orch/start", lastPath.get());
         String body = lastBody.get();
         assertNotNull(body);
         assertTrue(body.contains("\"scenarioType\":3"));
-        assertTrue(body.contains("\"centerLat\":45"));
+        // 中心坐标为 1E7 度口径（45° → 450000000）
+        assertTrue(body.contains("\"centerLat\":450000000"));
+        assertTrue(body.contains("\"centerLon\":-730000000"));
         assertTrue(body.contains("\"radius\":1000"));
         assertTrue(body.contains("\"droneIds\":[1,2]"));
         assertEquals(1001, ((Number) resp.getDataAsMap().get("planId")).intValue());
@@ -134,7 +144,10 @@ class EmergencyOrchApiTest {
         assertTrue(resp.isOk());
         assertEquals("GET", lastMethod.get());
         assertEquals("/api/v1/emergency/orch/1001/progress", lastPath.get());
-        assertEquals("COVERAGE_PLANNING", resp.getDataAsMap().get("phase"));
+        // 真实响应无顶层 phase 字段：进度在 phases 列表与 events 里
+        assertNull(resp.getDataAsMap().get("phase"));
+        assertNotNull(resp.getDataAsMap().get("phases"));
+        assertNotNull(resp.getDataAsMap().get("events"));
     }
 
     @Test
@@ -143,6 +156,8 @@ class EmergencyOrchApiTest {
         assertTrue(resp.isOk());
         assertEquals("GET", lastMethod.get());
         assertEquals("/api/v1/emergency/orch/1001/coverage", lastPath.get());
+        assertNotNull(resp.getDataAsMap().get("coverageRate"));
+        assertNotNull(resp.getDataAsMap().get("connectRate"));
     }
 
     @Test
@@ -157,13 +172,20 @@ class EmergencyOrchApiTest {
 
     @Test
     void testAdjustPriority() throws SdkException {
-        ApiResponse resp = emergencyApi.adjustPriority(1001, 7, 9, "urgent casualty");
+        ApiResponse resp = emergencyApi.adjustPriority(1001, 7, 1, "urgent casualty");
         assertTrue(resp.isOk());
         assertEquals("POST", lastMethod.get());
         assertEquals("/api/v1/emergency/orch/1001/priority", lastPath.get());
         String body = lastBody.get();
         assertTrue(body.contains("\"taskId\":7"));
-        assertTrue(body.contains("\"priority\":9"));
+        assertTrue(body.contains("\"priority\":1"));
+        assertEquals(1, ((Number) resp.getDataAsMap().get("newPriority")).intValue());
+    }
+
+    @Test
+    void testAdjustPriorityRejectsOutOfRange() {
+        assertThrows(SdkException.class, () -> emergencyApi.adjustPriority(1001, 7, 0, ""));
+        assertThrows(SdkException.class, () -> emergencyApi.adjustPriority(1001, 7, 5, ""));
     }
 
     @Test
@@ -172,6 +194,7 @@ class EmergencyOrchApiTest {
         assertTrue(resp.isOk());
         assertEquals("GET", lastMethod.get());
         assertEquals("/api/v1/emergency/orch/1001/priority/queue", lastPath.get());
+        assertNotNull(resp.getDataAsMap().get("queues"));
     }
 
     @Test
@@ -185,13 +208,50 @@ class EmergencyOrchApiTest {
 
     @Test
     void testStartScenario() throws SdkException {
-        ApiResponse resp = emergencyApi.startScenario(1, 45, -73, 0, Arrays.asList(1, 2));
+        ApiResponse resp = emergencyApi.startScenario(1, 450000000, -730000000, 0,
+                Arrays.asList(1, 2));
         assertTrue(resp.isOk());
         assertEquals("POST", lastMethod.get());
         assertEquals("/api/v1/emergency/scenarios/1/start", lastPath.get());
         String body = lastBody.get();
-        assertTrue(body.contains("\"centerLat\":45"));
+        assertTrue(body.contains("\"centerLat\":450000000"));
         assertEquals(1003, ((Number) resp.getDataAsMap().get("planId")).intValue());
+    }
+
+    @Test
+    void testStartScenario404() {
+        HttpServer errorServer = null;
+        try {
+            errorServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            int port = errorServer.getAddress().getPort();
+            errorServer.createContext("/api/v1", exchange -> {
+                byte[] respBytes = "{\"error\":\"scenario type 9 not found\"}"
+                        .getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(404, respBytes.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(respBytes);
+                }
+            });
+            errorServer.start();
+
+            NexusSkyClient errClient = NexusSkyClient.builder()
+                    .baseUrl("http://127.0.0.1:" + port)
+                    .apiKey("test-key")
+                    .allowInsecureHttp(true)
+                    .build();
+
+            SdkException ex = assertThrows(SdkException.class, () ->
+                    errClient.emergency().startScenario(9, 0, 0, 0, List.of()));
+            assertEquals(404, ex.getStatusCode());
+            assertTrue(ex.getMessage().contains("not found"));
+        } catch (IOException e) {
+            fail("Failed to create error server: " + e.getMessage());
+        } finally {
+            if (errorServer != null) {
+                errorServer.stop(0);
+            }
+        }
     }
 
     @Test

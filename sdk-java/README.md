@@ -299,12 +299,16 @@ int sysid = resp.getDataAsMap().get("assignedSysid");  // 调度器选中的无�
 ```java
 import io.aerofleet.sdk.scheduling.SchedulingApi.AirspaceReservation;
 
+long startMs = System.currentTimeMillis() + 60_000;   // epoch 毫秒
+long endMs = startMs + 300_000;
+
 try {
     client.scheduling().reserve(
-            new AirspaceReservation(1, 45.0, -73.0, 100, 1000, 1300, 50));
+            new AirspaceReservation(1, 45.0, -73.0, 100, startMs, endMs, 50));
 } catch (SdkException e) {
     if (e.getStatusCode() == 409) {
-        // 空域冲突：后端同时发布 ConflictAlert(AIRSPACE) 帧
+        // 空域冲突：后端同时发布 ConflictAlert(AIRSPACE) 帧，
+        // 异常消息含拒绝详情（conflictType/conflictSysid 等）
     }
 }
 ```
@@ -312,10 +316,10 @@ try {
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `sysid` | `int` | 无人机系统 ID |
-| `lat` / `lon` | `double` | 区块中心坐标 |
+| `lat` / `lon` | `double` | 区块中心坐标（度） |
 | `alt` | `double` | 区块高度（米） |
-| `startTime` / `endTime` | `double` | 预约时间窗（秒），`endTime` 必须大于 `startTime` |
-| `radius` | `double` | 保护半径（米，必须为正） |
+| `startTime` / `endTime` | `double` | 预约时间窗（**epoch 毫秒**），`endTime` 必须 `>= startTime` |
+| `radius` | `double` | 保护半径（米，`>= 0`） |
 
 ### EmergencyOrchApi
 
@@ -330,21 +334,23 @@ try {
 | `progress(long planId)` | 查询五阶段进度 |
 | `coverage(long planId)` | 查询覆盖信息 |
 | `replan(long planId, String reason)` | 重规划（返回新 planId） |
-| `adjustPriority(long planId, long taskId, int priority, String reason)` | 调整任务优先级 |
+| `adjustPriority(long planId, long taskId, int priority, String reason)` | 调整任务优先级（1=搜救最高 / 2=指挥 / 3=测绘 / 4=常规） |
 | `priorityQueue(long planId)` | 查询优先级队列 |
 | `scenarios()` | 查询场景预设列表 |
 | `startScenario(type, centerLat, centerLon, radius, droneIds)` | 加载预设并启动（缺失参数用预设默认值） |
 
 ```java
-// 自定义参数启动：场景 3、灾区中心 (45, -73)、半径 1000 米、两机参与
-ApiResponse started = client.emergency().start(3, 45, -73, 1000, List.of(1, 2));
+// 自定义参数启动：场景 3（自定义）、灾区中心 45°N/73°W、半径 1000 米、两机参与
+// 注意：中心坐标为 1E7 度口径（45° → 450000000）
+ApiResponse started = client.emergency().start(3, 450000000, -730000000, 1000, List.of(1, 2));
 int planId = ((Number) started.getDataAsMap().get("planId")).intValue();
 
 ApiResponse progress = client.emergency().progress(planId);
-String phase = progress.getString("phase");   // 五阶段之一
+List<?> phases = (List<?>) progress.getDataAsMap().get("phases");  // 五阶段状态列表
 ```
 
-> 说明：`centerLat`/`centerLon` 为整数度（与后端 DTO 一致）；计划不存在时
+> 说明：`scenarioType` 取值 0=地震 / 1=泥石流 / 2=火灾 / 3=自定义；
+> `centerLat`/`centerLon` 为 **1E7 度**（900000000 = 90°）；计划不存在时
 > 各端点统一抛 `SdkException`（statusCode=404）。
 
 ### ApiResponse

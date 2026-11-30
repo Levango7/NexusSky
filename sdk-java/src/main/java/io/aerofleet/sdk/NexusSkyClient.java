@@ -537,15 +537,25 @@ public class NexusSkyClient {
     private void checkStatus(HttpResponse<String> resp) throws SdkException {
         if (resp.statusCode() >= 400) {
             String errorMsg = "HTTP " + resp.statusCode();
+            String body = resp.body();
+            boolean foundError = false;
             try {
                 Map<String, Object> errBody = MAPPER.readValue(
-                        resp.body(), new TypeReference<Map<String, Object>>() {});
+                        body, new TypeReference<Map<String, Object>>() {});
                 Object err = errBody.get("error");
                 if (err != null) {
                     errorMsg = err.toString();
+                    foundError = true;
                 }
             } catch (Exception ignored) {
                 // 响应体不是 JSON，使用默认错误消息
+            }
+            // 后端部分错误体没有 error 键（如空域预约 409 返回
+            // {"status":"rejected","conflictType":"AIRSPACE",...}），
+            // 把原文带上，否则调用方只能看到 "HTTP 409"、丢失拒绝详情。
+            if (!foundError && body != null && !body.isEmpty()) {
+                String detail = body.length() > 300 ? body.substring(0, 300) + "..." : body;
+                errorMsg = "HTTP " + resp.statusCode() + ": " + detail;
             }
             throw new SdkException(errorMsg, resp.statusCode());
         }

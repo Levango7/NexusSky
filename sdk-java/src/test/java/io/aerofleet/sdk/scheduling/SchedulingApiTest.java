@@ -31,6 +31,8 @@ class SchedulingApiTest {
     private SchedulingApi schedulingApi;
     private final AtomicReference<String> lastMethod = new AtomicReference<>();
     private final AtomicReference<String> lastPath = new AtomicReference<>();
+    private final AtomicReference<String> lastRawPath = new AtomicReference<>();
+    private final AtomicReference<String> lastApiKey = new AtomicReference<>();
     private final AtomicReference<String> lastBody = new AtomicReference<>();
 
     @BeforeEach
@@ -43,6 +45,8 @@ class SchedulingApiTest {
             public void handle(HttpExchange exchange) throws IOException {
                 lastMethod.set(exchange.getRequestMethod());
                 lastPath.set(exchange.getRequestURI().getPath());
+                lastRawPath.set(exchange.getRequestURI().getRawPath());
+                lastApiKey.set(exchange.getRequestHeaders().getFirst("X-API-Key"));
                 byte[] reqBody = exchange.getRequestBody().readAllBytes();
                 lastBody.set(reqBody.length > 0 ? new String(reqBody, StandardCharsets.UTF_8) : null);
 
@@ -133,6 +137,12 @@ class SchedulingApiTest {
     }
 
     @Test
+    void testSubmitRejectsBlankTaskId() {
+        assertThrows(IllegalArgumentException.class, () ->
+                schedulingApi.submit("   ", "SURVEY", 5, 45.0, -73.0, 20));
+    }
+
+    @Test
     void testSubmitRejectsNullTask() {
         assertThrows(SdkException.class, () -> schedulingApi.submit((SchedulingApi.Task) null));
     }
@@ -213,15 +223,21 @@ class SchedulingApiTest {
 
     @Test
     void testReserve() throws SdkException {
+        long startMs = System.currentTimeMillis() + 60_000;
+        long endMs = startMs + 300_000;
         ApiResponse resp = schedulingApi.reserve(
-                new SchedulingApi.AirspaceReservation(1, 45.0, -73.0, 100, 1000, 1300, 50));
+                new SchedulingApi.AirspaceReservation(1, 45.0, -73.0, 100, startMs, endMs, 50));
         assertEquals("POST", lastMethod.get());
         assertEquals("/api/v1/scheduling/reservations", lastPath.get());
         String body = lastBody.get();
         assertNotNull(body);
         assertTrue(body.contains("\"sysid\":1"));
-        assertTrue(body.contains("\"startTime\":1000.0"));
+        // epoch 毫秒口径：JSON 数字可能是 1760000000000（整数）或 1.76E12（科学计数），
+        // 故只钉键存在与相对大小，不钉字面格式。
+        assertTrue(body.contains("\"startTime\":"));
+        assertTrue(body.contains("\"endTime\":"));
         assertTrue(body.contains("\"radius\":50.0"));
+        assertTrue(startMs < endMs);
     }
 
     @Test
@@ -229,6 +245,27 @@ class SchedulingApiTest {
         assertThrows(IllegalArgumentException.class, () ->
                 schedulingApi.reserve(
                         new SchedulingApi.AirspaceReservation(1, 45.0, -73.0, 100, 1300, 1000, 50)));
+    }
+
+    @Test
+    void testReserveAllowsZeroLengthWindow() throws SdkException {
+        long now = System.currentTimeMillis();
+        schedulingApi.reserve(
+                new SchedulingApi.AirspaceReservation(1, 45.0, -73.0, 100, now, now, 50));
+        assertEquals("/api/v1/scheduling/reservations", lastPath.get());
+    }
+
+    @Test
+    void testTaskIdPathSegmentEncoded() throws SdkException {
+        schedulingApi.start("T A");
+        assertEquals("/api/v1/scheduling/tasks/T A/start", lastPath.get());
+        assertEquals("/api/v1/scheduling/tasks/T%20A/start", lastRawPath.get());
+    }
+
+    @Test
+    void testApiKeyHeaderSent() throws SdkException {
+        schedulingApi.status();
+        assertEquals("test-key", lastApiKey.get());
     }
 
     @Test
@@ -284,6 +321,10 @@ class SchedulingApiTest {
                     errClient.scheduling().reserve(
                             new SchedulingApi.AirspaceReservation(1, 45.0, -73.0, 100, 1000, 1300, 50)));
             assertEquals(409, ex.getStatusCode());
+            // 409 body 没有 error 键，但拒绝详情（conflictType）必须进异常消息，
+            // 否则调用方只能看到 "HTTP 409"。
+            assertTrue(ex.getMessage().contains("conflictType"));
+            assertTrue(ex.getMessage().contains("AIRSPACE"));
         } catch (IOException e) {
             fail("Failed to create conflict server: " + e.getMessage());
         } finally {

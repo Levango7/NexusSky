@@ -32,9 +32,9 @@ public class EmergencyOrchApi {
     /**
      * 启动编排计划（自定义参数模式，需提供全部参数）。
      *
-     * @param scenarioType 场景类型（1~5，缺省 3）
-     * @param centerLat    灾区中心纬度（整数度）
-     * @param centerLon    灾区中心经度（整数度）
+     * @param scenarioType 场景类型：0=地震 / 1=泥石流 / 2=火灾 / 3=自定义
+     * @param centerLat    灾区中心纬度（<b>1E7 度</b>，如 45° → 450000000）
+     * @param centerLon    灾区中心经度（<b>1E7 度</b>，如 -73° → -730000000）
      * @param radius       覆盖半径（米）
      * @param droneIds     参与无人机 sysid 列表
      * @return 启动结果（planId/status）
@@ -111,16 +111,23 @@ public class EmergencyOrchApi {
 
     /**
      * 调整计划内任务优先级。
+     * <p>
+     * 优先级口径（与后端 priorityQueueName 一致）：1=搜救（最高）/ 2=指挥 /
+     * 3=测绘 / 4=常规。提升到更高优先级时后端会抢占一个低优先级任务。
      *
      * @param planId   计划 ID
      * @param taskId   任务 ID
-     * @param priority 新优先级（0~10）
+     * @param priority 新优先级：1~4（1 最高）
      * @param reason   调整原因
-     * @return 调整后的优先级队列状态；计划不存在时抛 404
-     * @throws SdkException 如果请求失败或计划不存在（404）
+     * @return 调整结果（taskId/oldPriority/newPriority/preemptedTaskId）；计划不存在时抛 404
+     * @throws SdkException 如果优先级越界、请求失败或计划不存在（404）
      */
     public ApiResponse adjustPriority(long planId, long taskId, int priority, String reason)
             throws SdkException {
+        if (priority < 1 || priority > 4) {
+            throw new SdkException("priority must be in [1, 4] (1=search-rescue highest), got: "
+                    + priority);
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("taskId", taskId);
         body.put("priority", priority);
@@ -152,9 +159,9 @@ public class EmergencyOrchApi {
     /**
      * 加载预设场景并启动（缺失参数用预设默认值填充）。
      *
-     * @param type      场景类型
-     * @param centerLat 灾区中心纬度（整数度）
-     * @param centerLon 灾区中心经度（整数度）
+     * @param type      场景类型：0=地震 / 1=泥石流 / 2=火灾 / 3=自定义
+     * @param centerLat 灾区中心纬度（<b>1E7 度</b>）
+     * @param centerLon 灾区中心经度（<b>1E7 度</b>）
      * @param radius    覆盖半径（米，0 表示用预设值）
      * @param droneIds  参与无人机 sysid 列表
      * @return 启动结果；场景类型不存在时抛 404

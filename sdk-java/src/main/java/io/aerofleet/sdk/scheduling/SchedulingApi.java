@@ -4,6 +4,8 @@ import io.aerofleet.sdk.ApiResponse;
 import io.aerofleet.sdk.NexusSkyClient;
 import io.aerofleet.sdk.SdkException;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -79,7 +81,7 @@ public class SchedulingApi {
      * @throws SdkException 如果请求失败
      */
     public ApiResponse cancel(String taskId) throws SdkException {
-        return client.delete("/scheduling/tasks/" + taskId);
+        return client.delete("/scheduling/tasks/" + encodeSegment(taskId));
     }
 
     /**
@@ -90,7 +92,7 @@ public class SchedulingApi {
      * @throws SdkException 如果请求失败
      */
     public ApiResponse start(String taskId) throws SdkException {
-        return client.post("/scheduling/tasks/" + taskId + "/start", null);
+        return client.post("/scheduling/tasks/" + encodeSegment(taskId) + "/start", null);
     }
 
     /**
@@ -101,7 +103,7 @@ public class SchedulingApi {
      * @throws SdkException 如果请求失败
      */
     public ApiResponse complete(String taskId) throws SdkException {
-        return client.post("/scheduling/tasks/" + taskId + "/complete", null);
+        return client.post("/scheduling/tasks/" + encodeSegment(taskId) + "/complete", null);
     }
 
     /**
@@ -112,7 +114,7 @@ public class SchedulingApi {
      * @throws SdkException 如果请求失败
      */
     public ApiResponse fail(String taskId) throws SdkException {
-        return client.post("/scheduling/tasks/" + taskId + "/fail", null);
+        return client.post("/scheduling/tasks/" + encodeSegment(taskId) + "/fail", null);
     }
 
     /**
@@ -123,7 +125,7 @@ public class SchedulingApi {
      * @throws SdkException 如果请求失败
      */
     public ApiResponse retry(String taskId) throws SdkException {
-        return client.post("/scheduling/tasks/" + taskId + "/retry", null);
+        return client.post("/scheduling/tasks/" + encodeSegment(taskId) + "/retry", null);
     }
 
     /**
@@ -166,7 +168,11 @@ public class SchedulingApi {
     /**
      * 提交 4D 空域预约（时间-空间区块）。
      * <p>
-     * 冲突时后端返回 409，SDK 抛出 {@link SdkException}（statusCode=409）。
+     * 时间窗为 <b>epoch 毫秒</b>（与后端 Reservation4D 一致；相对秒会使重启后
+     * 语义断裂，后端已明确升级为绝对毫秒）。
+     * <p>
+     * 冲突时后端返回 409，SDK 抛出 {@link SdkException}（statusCode=409，
+     * 消息含后端拒绝详情）。
      *
      * @param reservation 预约参数
      * @return 预约结果（status=reserved 或拒绝详情）
@@ -211,6 +217,17 @@ public class SchedulingApi {
     }
 
     /**
+     * 任务 ID 作为路径段时做百分号编码，防止含 {@code /}、空格等字符改变路由
+     * 或被 URI.create 拒绝。
+     */
+    private static String encodeSegment(String taskId) {
+        if (taskId == null || taskId.isEmpty()) {
+            throw new SdkException("taskId must not be null or empty");
+        }
+        return URLEncoder.encode(taskId, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    /**
      * 任务请求对象。字段约束与后端 DTO 一致。
      */
     public static class Task {
@@ -234,8 +251,8 @@ public class SchedulingApi {
          */
         public Task(String taskId, String taskType, int priority,
                     double targetLat, double targetLon, double targetAlt) {
-            if (taskId == null || taskId.isEmpty() || taskId.length() > 64) {
-                throw new IllegalArgumentException("taskId must be 1~64 chars, got: " + taskId);
+            if (taskId == null || taskId.trim().isEmpty() || taskId.length() > 64) {
+                throw new IllegalArgumentException("taskId must be 1~64 non-blank chars, got: " + taskId);
             }
             if (!"SURVEY".equals(taskType) && !"SPRAY".equals(taskType)
                     && !"RELAY".equals(taskType) && !"RESCUE".equals(taskType)) {
@@ -359,21 +376,22 @@ public class SchedulingApi {
          * 构造空域预约。
          *
          * @param sysid     无人机系统 ID
-         * @param lat       区块中心纬度
-         * @param lon       区块中心经度
+         * @param lat       区块中心纬度（度）
+         * @param lon       区块中心经度（度）
          * @param alt       区块高度（米）
-         * @param startTime 预约开始时间（秒）
-         * @param endTime   预约结束时间（秒）
-         * @param radius    保护半径（米）
+         * @param startTime 预约开始时间（<b>epoch 毫秒</b>）
+         * @param endTime   预约结束时间（<b>epoch 毫秒</b>，必须 >= startTime）
+         * @param radius    保护半径（米，必须 >= 0）
          */
         public AirspaceReservation(int sysid, double lat, double lon, double alt,
                                    double startTime, double endTime, double radius) {
-            if (endTime <= startTime) {
+            if (endTime < startTime) {
                 throw new IllegalArgumentException(
-                        "endTime must be greater than startTime, got: " + startTime + " ~ " + endTime);
+                        "endTime must be >= startTime (epoch millis), got: "
+                                + startTime + " ~ " + endTime);
             }
-            if (radius <= 0) {
-                throw new IllegalArgumentException("radius must be positive, got: " + radius);
+            if (radius < 0) {
+                throw new IllegalArgumentException("radius must be non-negative, got: " + radius);
             }
             this.sysid = sysid;
             this.lat = lat;
