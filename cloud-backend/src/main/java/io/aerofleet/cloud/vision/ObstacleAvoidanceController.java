@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.vision;
 
+import io.aerofleet.cloud.gate.AutoCommandGate;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
 import io.aerofleet.cloud.mission.common.DroneCommandService;
@@ -40,10 +41,14 @@ public class ObstacleAvoidanceController {
     private final ConcurrentHashMap<Integer, ObstacleStatus> statuses = new ConcurrentHashMap<>();
     private final DroneCommandService commands;
     private final DeviceRegistry registry;
+    /** 自动命令审批门：位置变更（DO_REPOSITION）默认需人工确认，紧急悬停/限速放行。 */
+    private final AutoCommandGate autoGate;
 
-    public ObstacleAvoidanceController(DroneCommandService commands, DeviceRegistry registry) {
+    public ObstacleAvoidanceController(DroneCommandService commands, DeviceRegistry registry,
+                                       AutoCommandGate autoGate) {
         this.commands = commands;
         this.registry = registry;
+        this.autoGate = autoGate;
     }
 
     /**
@@ -138,6 +143,13 @@ public class ObstacleAvoidanceController {
         try {
             switch (cfg.mode()) {
                 case WAYPOINT_OFFSET -> {
+                    // 位置变更属「危险动作」：默认经审批门（2026-11-30）——无人确认的
+                    // 自动重定位会把飞机挪向未知区域；紧急悬停/限速属安全动作不拦。
+                    if (!autoGate.allowDangerousAutoCommand(sysid, "DO_REPOSITION", "obstacle-avoidance")) {
+                        status.lastMode = AvoidanceMode.WAYPOINT_OFFSET;
+                        log.info("obstacle avoidance: sysid={} HIGH WAYPOINT_OFFSET 被审批门拦截（需人工确认）", sysid);
+                        break;
+                    }
                     // 航点偏移：向障碍物反方向偏移 safetyDistance
                     // DO_REPOSITION: p5=lat, p6=lon, p7=alt（此处简化：仅记录方向，实际偏移由航点管理器处理）
                     double offsetDir = (directionDeg + 180) % 360;

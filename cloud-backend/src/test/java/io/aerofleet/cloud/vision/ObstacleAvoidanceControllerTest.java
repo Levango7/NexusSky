@@ -41,7 +41,8 @@ class ObstacleAvoidanceControllerTest {
 
     @BeforeEach
     void setUp() {
-        controller = new ObstacleAvoidanceController(commands, registry);
+        controller = new ObstacleAvoidanceController(commands, registry,
+                new io.aerofleet.cloud.gate.AutoCommandGate(false));
         // command() 默认返回 0（MAV_RESULT_ACCEPTED）；lenient 因部分测试不触发 command()
         lenient().when(commands.command(anyInt(), anyInt(), anyFloat(), anyFloat(), anyFloat(),
                 anyFloat(), anyFloat(), anyFloat(), anyFloat())).thenReturn(0);
@@ -119,6 +120,34 @@ class ObstacleAvoidanceControllerTest {
         // offsetDir = (90 + 180) % 360 = 270
         assertEquals(270.0f, p4Captor.getValue(), 0.001f,
                 "offset direction should be opposite of obstacle direction");
+    }
+
+    @Test
+    void waypointOffsetBlockedByApprovalGate() {
+        // 审批门开启（默认）：位置变更（DO_REPOSITION）不得自动下发。
+        ObstacleAvoidanceController gated = new ObstacleAvoidanceController(commands, registry,
+                new io.aerofleet.cloud.gate.AutoCommandGate(true));
+        gated.configure(new ObstacleConfig(1, 5.0, 2.0,
+                AvoidanceMode.WAYPOINT_OFFSET, true, 10.0));
+
+        gated.onObstacleReport(1, 4.0, 90, ThreatLevel.HIGH);
+
+        verify(commands, never()).command(anyInt(), anyInt(), anyFloat(), anyFloat(),
+                anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat());
+    }
+
+    @Test
+    void emergencyHoverBypassesApprovalGate() {
+        // 安全动作（紧急悬停）不经审批门：减少风险的动作必须始终可用。
+        ObstacleAvoidanceController gated = new ObstacleAvoidanceController(commands, registry,
+                new io.aerofleet.cloud.gate.AutoCommandGate(true));
+        gated.configure(new ObstacleConfig(1, 5.0, 2.0,
+                AvoidanceMode.WAYPOINT_OFFSET, true, 10.0));
+
+        gated.onObstacleReport(1, 1.0, 90, ThreatLevel.CRITICAL);
+
+        verify(commands).command(eq(1), eq(MavEnums.MAV_CMD_DO_SET_MODE), anyFloat(), anyFloat(),
+                anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat());
     }
 
     @Test

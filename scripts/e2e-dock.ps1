@@ -103,6 +103,9 @@ try {
         # 编队/任务会被 restore 复活并干扰本轮断言（同一 JVM 生命周期内不重启，mem 足够）。
         '--spring.datasource.url=jdbc:h2:mem:dock-e2e;DB_CLOSE_DELAY=-1',
         '--aerofleet.security.jwt-secret=e2e-test-secret-0123456789abcdef0123456789abcdef',
+        # R7 无人值守真飞行要自动 ARM/启动：显式关闭自动命令审批门（演示/测试配置；
+        # 生产默认 require-approval=true，自动起飞需人工确认）。
+        '--aerofleet.auto-command.require-approval=false',
         # R7 门控要求托管机在线：drone-sim 普通模式的心跳经 drone-port 进设备注册表
         "--aerofleet.drone-port=$DronePort",
         "--aerofleet.dock.sim-base-url=http://127.0.0.1:$DockHttpPort",
