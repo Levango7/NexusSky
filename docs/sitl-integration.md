@@ -886,3 +886,37 @@ cloud-backend dev profile 监听 14550、`--aerofleet.drone-port=18570`（PX4 No
    「单理由」状态，将来换个人再读还是会误判。
 3. `RouteTable.learn` 是**全仓唯一**路由写入点（§12.4）——判别加在这一处即可，
    不要在两处以上各写一份（已实测只有 `UdpGateway#onFrame` 调它）。
+
+---
+
+### 12.7 2026-11-30 SIH 复验（jmavsim 误判纠正）
+
+> 背景：2026-11-29 曾试以 **jmavsim**（`HEADLESS=1 make px4_sitl jmavsim`）作为仿真后端
+> 跑 e2e，ARM 被拒（`MAV_RESULT=1`；COM_RC_IN_MODE / NAV_RCL_ACT / COM_ARM_CHK_ESCS /
+> 切 AUTO_MISSION 均无效），一度误判为「PX4 preflight 深水区、不再深挖」。复核 §12 后
+> 确认**根因是 jmavsim 缺 sensor 管线**（§12.2-⑥：EKF2 需 sensors hub，缺则
+> `ekf2 start failed`、arm 被拒）——§12 的 SIH 配方早已走通 ARM/RTL。
+
+**本轮 SIH 复验（2026-11-30，同一 WSL2 环境）**：
+
+- 启动（**cwd 必须是 build 目录**——PX4 以 cwd 判 rootfs；源码根不要留 `etc` symlink
+  污染，否则报 `Unknown model sihsim_quadx ... on <源码根>/etc/...`）：
+
+  `cd ~/PX4-Autopilot/build/px4_sitl_default && PX4_SIM_MODEL=sihsim_quadx ENABLE_LOCKSTEP_SCHEDULER=no ./bin/px4 -s etc/init.d-posix/rcS`
+
+  SIH 自动启动（`[sih] SYS_HITL=2: SIH replaces sensor pipeline`，无需手动
+  `sih start`/`sensors start`——实测报 Task already running，无害）。
+- cloud-backend（WSL 内）：`java -jar ... --spring.profiles.active=dev --aerofleet.udp-port=14550`。
+- 闭环结果（dev 无 auth，REST）：
+
+| 步骤 | 结果 | 证据 |
+|------|------|------|
+| 设备上线 | ✅ | `/drones` sysid=1 online=true，**Montreal 家坐标 45.4671,-73.7578**（SIH 模型特征，区别于 jmavsim 的 Zurich） |
+| 任务上传 | ✅ | `POST /mission`（字符串 cmd `takeoff`/`waypoint`/`rtl`）→ `{"uploaded":3,"status":"ok"}` |
+| ARM | ✅ | `{"status":"ok","result":"ACCEPTED"}`（SIH 有 sensors → EKF 就绪；jmavsim 下必拒） |
+| start_mission | ✅ | ACCEPTED → mode=`MISSION`(0x04040000)、landedStateName=起飞中、vz=-1.38 爬升 |
+| RTL | ✅ | ACCEPTED → mode=`RTL`(0x05040000)、landedStateName=降落中、throttle=50 |
+
+**结论**：NexusSky 与真实 PX4 v1.13 固件的命令闭环（任务/模式/ARM/RTL）在 SIH 模式
+**6/6 全通**；`e2e-px4-sitl.ps1` 的 WSL 模式已改用本配方（不再依赖 jmavsim / ant /
+HEADLESS）。**jmavsim 路径不可用于 ARM 验证**（无 sensor 管线），仅可验证心跳/遥测/任务上传。

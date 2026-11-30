@@ -143,26 +143,15 @@ if ($sitlAvailable) {
         #    伪终端（-qec）并配合 tail -f 保持打开，SITL 才能常驻。
         # ⑤ Start-Process 的 -ArgumentList 数组元素含空格时不加引号（PowerShell 已知行为），
         #    `bash -c "<含空格的整段>"` 会被拆散、管道/重定向丢失 → 改为写临时 .sh 执行。
-        $antOk = $false
-        try {
-            $antLines = @(wsl -e bash -c 'command -v ant >/dev/null 2>&1 && echo ANT_OK || echo ANT_MISSING' 2>$null)
-            foreach ($line in $antLines) { if ("$line".Trim() -eq 'ANT_OK') { $antOk = $true } }
-        } catch {}
-        if (-not $antOk) {
-            Write-Host '   FAIL: WSL 内缺少 ant（jMAVSim 构建依赖）' -ForegroundColor Red
-            Write-Host '   请先执行: wsl -e bash -c "sudo apt-get install -y ant"' -ForegroundColor Yellow
-            Cleanup
-            Write-Host 'PX4 SITL E2E FAILED（前置条件缺失：WSL 内缺 ant，非协议缺陷）' -ForegroundColor Red
-            exit 1
-        }
-        # SITL 无 RC 输入：PX4 默认 "Arming denied! manual control lost"（实测 v1.13.3），
-        # 预置 COM_RC_IN_MODE=1（Joystick/No RC Checks）与 NAV_RCL_ACT=0（关 RC loss failsafe）。
-        $wslCmd = 'P=~/PX4-Autopilot/build/px4_sitl_default/eeprom/parameters_10016; ' +
-                  'mkdir -p $(dirname $P); ' +
-                  'grep -q "^COM_RC_IN_MODE" $P 2>/dev/null || echo "COM_RC_IN_MODE 1" >> $P; ' +
-                  'grep -q "^NAV_RCL_ACT" $P 2>/dev/null || echo "NAV_RCL_ACT 0" >> $P; ' +
-                  'cd ~/PX4-Autopilot && ' +
-                  'tail -f /dev/null | script -qec "HEADLESS=1 make px4_sitl jmavsim" /dev/null ' +
+        # （ant/jmavsim 前置检查已移除：WSL 模式改用 SIH，不再构建 jmavsim）
+        # 2026-11-30 纠正：jmavsim 无 sensor 管线 → EKF2 未就绪 → ARM 被 PX4 preflight
+        # 拒（MAV_RESULT=1；docs/sitl-integration.md §12.2-⑥ 早已记载 SIH 必须起 sensors）。
+        # §12 的 SIH 配方（SYS_HITL=2 自动替换 sensor 管线）已于 10-30 走通 ARM/RTL
+        # 全闭环；本轮复验确认：任务上传 uploaded=3 → start_mission ACCEPTED
+        # （mode=MISSION/爬升）→ RTL ACCEPTED（mode=RTL/降落）。故 WSL 模式改用 SIH
+        # （不再依赖 jmavsim / ant / HEADLESS）。cwd 必须是 build 目录（PX4 以 cwd 判 rootfs）。
+        $wslCmd = 'cd ~/PX4-Autopilot/build/px4_sitl_default && ' +
+                  'tail -f /dev/null | script -qec "PX4_SIM_MODEL=sihsim_quadx ENABLE_LOCKSTEP_SCHEDULER=no ./bin/px4 -s etc/init.d-posix/rcS" /dev/null ' +
                   "> /tmp/nexus-px4-sitl.log 2>&1"
         # Start-Process 的 -ArgumentList 数组元素含空格时不加引号（PowerShell 已知行为）：
         # `bash -c "<含空格的整段>"` 会被拆散、管道/重定向丢失 → PX4 起不来或立刻退出
@@ -217,7 +206,7 @@ if ($sitlAvailable) {
             } elseif (Test-Path $SITLLogPath) {
                 $logContent = Get-Content $SITLLogPath -Tail 50 -ErrorAction SilentlyContinue -Raw
             }
-            if ($logContent -match 'Ready for takeoff|Starting commander|px4io starting|Simulator connected') {
+            if ($logContent -match 'Ready for takeoff|Starting commander|px4io starting|Simulator connected|SYS_HITL|home set') {
                 Write-Host "   SITL 就绪 (${i}s)" -ForegroundColor Green
                 $sitlReady = $true
                 $sitlStarted = $true
