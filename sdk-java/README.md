@@ -1,6 +1,6 @@
 # NexusSky Java SDK
 
-NexusSky Java SDK 是 NexusSky 无人机智能飞控中间件的 Java 客户端 SDK，封装了无人机管理、遥测查询、飞行命令下发、航点任务上传、编队操作和飞行日志查询等核心 API，内部使用 JDK 11+ 内置 `HttpClient`，自动添加 `X-API-Key` 认证头。
+NexusSky Java SDK 是 NexusSky 无人机智能飞控中间件的 Java 客户端 SDK，封装了无人机管理、遥测查询、飞行命令下发、航点任务上传、编队操作、飞行日志查询、集群调度（M10）与应急任务编排（M9）等核心 API，内部使用 JDK 11+ 内置 `HttpClient`，自动添加 `X-API-Key` 认证头。
 
 ## 安装
 
@@ -197,6 +197,8 @@ NexusSkyClient client = NexusSkyClient.builder()
 | `drones()` | `DroneApi` | 无人机 API 模块 |
 | `missions()` | `MissionApi` | 任务 API 模块 |
 | `flightLogs()` | `FlightLogApi` | 飞行日志 API 模块 |
+| `scheduling()` | `SchedulingApi` | 集群调度 API 模块（M10 多机协同作业） |
+| `emergency()` | `EmergencyOrchApi` | 应急任务编排 API 模块（M9 应急组网指挥） |
 
 ### DroneApi
 
@@ -246,6 +248,104 @@ Waypoint wp = new Waypoint(39.9042, 116.4074, 50);
 |---|---|---|
 | `list()` | 查询飞行日志列表 | - |
 | `get(String logId)` | 获取指定飞行日志详情 | `logId`：日志 ID |
+
+### SchedulingApi
+
+集群调度 API（M10 多机协同作业），通过 `client.scheduling()` 获取实例。
+调度器按电池/负载/距离评分自动选机并跳过忙碌中的无人机；任务完成后归还无人机，
+后续任务可回填到该机。
+
+| 方法 | 说明 |
+|---|---|
+| `submit(Task task)` / `submit(taskId, taskType, priority, lat, lon, alt)` | 提交任务并自动分配 |
+| `list()` | 查询全部任务分配结果 |
+| `cancel(String taskId)` | 取消任务（移除记录） |
+| `start(String taskId)` | 标记执行中 |
+| `complete(String taskId)` | 标记完成（归还无人机） |
+| `fail(String taskId)` | 标记执行失败（记录保留可查） |
+| `retry(String taskId)` | 失败重试（重新评分，可能换机） |
+| `checkConflict(ConflictSample, ConflictSample)` | 两机 4D 航迹冲突检测 |
+| `scanConflicts()` | 机队冲突扫描（两两检测） |
+| `reserve(AirspaceReservation)` | 提交 4D 空域预约（冲突时抛 409） |
+| `reservations()` | 查询空域预约快照 |
+| `releaseReservations(int sysid)` | 释放某机全部空域预约 |
+| `status()` | 调度器状态摘要 |
+
+#### Task 类
+
+任务请求对象，字段约束与后端一致：
+
+```java
+import io.aerofleet.sdk.scheduling.SchedulingApi.Task;
+
+ApiResponse resp = client.scheduling().submit(
+        new Task("T-A", "SURVEY", 5, 45.467, -73.757, 20));
+int sysid = resp.getDataAsMap().get("assignedSysid");  // 调度器选中的无人机
+```
+
+| 字段 | 类型 | 有效范围 |
+|---|---|---|
+| `taskId` | `String` | 1~64 字符 |
+| `taskType` | `String` | `SURVEY` / `SPRAY` / `RELAY` / `RESCUE` |
+| `priority` | `int` | 0~10（越高压越先） |
+| `targetLat` | `double` | [-90, 90] |
+| `targetLon` | `double` | [-180, 180] |
+| `targetAlt` | `double` | 米 |
+
+#### AirspaceReservation 类
+
+4D 空域预约对象：
+
+```java
+import io.aerofleet.sdk.scheduling.SchedulingApi.AirspaceReservation;
+
+try {
+    client.scheduling().reserve(
+            new AirspaceReservation(1, 45.0, -73.0, 100, 1000, 1300, 50));
+} catch (SdkException e) {
+    if (e.getStatusCode() == 409) {
+        // 空域冲突：后端同时发布 ConflictAlert(AIRSPACE) 帧
+    }
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `sysid` | `int` | 无人机系统 ID |
+| `lat` / `lon` | `double` | 区块中心坐标 |
+| `alt` | `double` | 区块高度（米） |
+| `startTime` / `endTime` | `double` | 预约时间窗（秒），`endTime` 必须大于 `startTime` |
+| `radius` | `double` | 保护半径（米，必须为正） |
+
+### EmergencyOrchApi
+
+应急任务编排 API（M9 应急组网指挥），通过 `client.emergency()` 获取实例。
+编排计划按五阶段推进：灾情测绘 → 覆盖规划 → 组网部署 → 持续服务 → 自愈。
+
+| 方法 | 说明 |
+|---|---|
+| `start(scenarioType, centerLat, centerLon, radius, droneIds)` | 启动编排计划（自定义参数） |
+| `abort(long planId)` | 中止编排计划 |
+| `getPlan(long planId)` | 查询计划状态 |
+| `progress(long planId)` | 查询五阶段进度 |
+| `coverage(long planId)` | 查询覆盖信息 |
+| `replan(long planId, String reason)` | 重规划（返回新 planId） |
+| `adjustPriority(long planId, long taskId, int priority, String reason)` | 调整任务优先级 |
+| `priorityQueue(long planId)` | 查询优先级队列 |
+| `scenarios()` | 查询场景预设列表 |
+| `startScenario(type, centerLat, centerLon, radius, droneIds)` | 加载预设并启动（缺失参数用预设默认值） |
+
+```java
+// 自定义参数启动：场景 3、灾区中心 (45, -73)、半径 1000 米、两机参与
+ApiResponse started = client.emergency().start(3, 45, -73, 1000, List.of(1, 2));
+int planId = ((Number) started.getDataAsMap().get("planId")).intValue();
+
+ApiResponse progress = client.emergency().progress(planId);
+String phase = progress.getString("phase");   // 五阶段之一
+```
+
+> 说明：`centerLat`/`centerLon` 为整数度（与后端 DTO 一致）；计划不存在时
+> 各端点统一抛 `SdkException`（statusCode=404）。
 
 ### ApiResponse
 
@@ -304,7 +404,8 @@ try {
 | `200-299` | 不会抛出异常 |
 | `400` | 请求参数错误 |
 | `401/403` | 认证失败（API Key 无效或权限不足） |
-| `404` | 资源不存在 |
+| `404` | 资源不存在（如 planId 不存在） |
+| `409` | 空域预约冲突（`SchedulingApi.reserve`） |
 | `>= 500` | 服务器内部错误 |
 | `-1` | 非 HTTP 错误（网络中断、JSON 解析失败等） |
 
