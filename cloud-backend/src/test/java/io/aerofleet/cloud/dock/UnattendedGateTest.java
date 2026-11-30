@@ -1,6 +1,7 @@
 package io.aerofleet.cloud.dock;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.aerofleet.cloud.gate.AutoCommandGate;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.inspection.InspectionTaskService;
@@ -40,7 +41,8 @@ class UnattendedGateTest {
                 mock(DockScheduleRepository.class), runLogs,
                 mock(DockRepository.class), mock(DockService.class),
                 mock(DroneCommandService.class), registry,
-                new DockProperties(), new ObjectMapper(), mock(InspectionTaskService.class));
+                new DockProperties(), new ObjectMapper(), mock(InspectionTaskService.class),
+                new AutoCommandGate(false));
 
         dock = new DockEntity();
         dock.id = 1L;

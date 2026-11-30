@@ -2,6 +2,7 @@ package io.aerofleet.cloud.dock;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.aerofleet.cloud.gate.AutoCommandGate;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.inspection.InspectionTask;
@@ -48,6 +49,8 @@ public class UnattendedScheduler {
     private final DeviceRegistry registry;
     private final DockProperties props;
     private final ObjectMapper mapper;
+    /** 自动命令审批门：无人值守的 ARM/启动任务默认需人工确认（2026-11-30）。 */
+    private final AutoCommandGate autoGate;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "dock-unattended");
@@ -59,7 +62,7 @@ public class UnattendedScheduler {
                                DockRepository docks, DockService dockService,
                                DroneCommandService droneCmd, DeviceRegistry registry,
                                DockProperties props, ObjectMapper mapper,
-                               InspectionTaskService inspectionTasks) {
+                               InspectionTaskService inspectionTasks, AutoCommandGate autoGate) {
         this.schedules = schedules;
         this.runLogs = runLogs;
         this.docks = docks;
@@ -69,6 +72,7 @@ public class UnattendedScheduler {
         this.registry = registry;
         this.props = props;
         this.mapper = mapper;
+        this.autoGate = autoGate;
     }
 
     // ------------------------------------------------------------------
@@ -203,6 +207,16 @@ public class UnattendedScheduler {
             }
             List<MissionItemInt> items = droneCmd.toMissionItems(requests, sysid);
             droneCmd.uploadMission(sysid, items);
+            // 危险动作（ARM/启动任务）默认经审批门（2026-11-30）：无人值守的自动起飞
+            // 必须有可见的人工确认痕迹；置 require-approval=false 或人工下发可放行。
+            if (!autoGate.allowDangerousAutoCommand(sysid, "ARM_START_MISSION", "unattended-schedule")) {
+                run.result = "BLOCKED_PENDING_APPROVAL";
+                runLogs.save(run);
+                log.warn("unattended schedule blocked by approval gate: dock={} schedule={} sysid={} "
+                                + "（任务已上传未启动，需人工确认或置 require-approval=false）",
+                        dock.sn, s.id, sysid);
+                return;
+            }
             droneCmd.arm(sysid);
             droneCmd.startMission(sysid);
             log.info("unattended mission started dock={} schedule={} sysid={} inspectionTask={}",

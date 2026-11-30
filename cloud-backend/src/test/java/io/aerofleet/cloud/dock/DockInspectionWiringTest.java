@@ -45,7 +45,8 @@ class DockInspectionWiringTest {
                 mock(DockScheduleRepository.class), runLogs,
                 mock(DockRepository.class), mock(DockService.class),
                 mock(DroneCommandService.class), mock(DeviceRegistry.class),
-                new DockProperties(), new ObjectMapper(), inspectionTasks);
+                new DockProperties(), new ObjectMapper(), inspectionTasks,
+                new io.aerofleet.cloud.gate.AutoCommandGate(false));
 
         dock = new DockEntity();
         dock.id = 1L;
