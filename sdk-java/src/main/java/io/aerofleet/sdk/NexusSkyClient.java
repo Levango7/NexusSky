@@ -4,8 +4,10 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.aerofleet.sdk.drone.DroneApi;
+import io.aerofleet.sdk.emergency.EmergencyOrchApi;
 import io.aerofleet.sdk.flightlog.FlightLogApi;
 import io.aerofleet.sdk.mission.MissionApi;
+import io.aerofleet.sdk.scheduling.SchedulingApi;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -45,6 +47,8 @@ public class NexusSkyClient {
     private volatile DroneApi droneApi;
     private volatile MissionApi missionApi;
     private volatile FlightLogApi flightLogApi;
+    private volatile SchedulingApi schedulingApi;
+    private volatile EmergencyOrchApi emergencyOrchApi;
 
     /**
      * 构造一个 NexusSky API 客户端。
@@ -201,6 +205,38 @@ public class NexusSkyClient {
         return flightLogApi;
     }
 
+    /**
+     * 获取集群调度 API 模块（M10 多机协同作业，懒加载缓存，线程安全）。
+     *
+     * @return SchedulingApi 实例
+     */
+    public SchedulingApi scheduling() {
+        if (schedulingApi == null) {
+            synchronized (this) {
+                if (schedulingApi == null) {
+                    schedulingApi = new SchedulingApi(this);
+                }
+            }
+        }
+        return schedulingApi;
+    }
+
+    /**
+     * 获取应急任务编排 API 模块（M9 应急组网指挥，懒加载缓存，线程安全）。
+     *
+     * @return EmergencyOrchApi 实例
+     */
+    public EmergencyOrchApi emergency() {
+        if (emergencyOrchApi == null) {
+            synchronized (this) {
+                if (emergencyOrchApi == null) {
+                    emergencyOrchApi = new EmergencyOrchApi(this);
+                }
+            }
+        }
+        return emergencyOrchApi;
+    }
+
     // ===================================================================
     // 供 API 模块使用的请求方法
     // ===================================================================
@@ -226,6 +262,17 @@ public class NexusSkyClient {
      */
     public ApiResponse post(String path, Map<String, Object> body) throws SdkException {
         return requestApiResponse(path, "POST", body);
+    }
+
+    /**
+     * 发送 DELETE 请求并返回 ApiResponse。
+     *
+     * @param path API 路径（不含 /api/v1 前缀）
+     * @return ApiResponse 对象
+     * @throws SdkException 如果请求失败
+     */
+    public ApiResponse delete(String path) throws SdkException {
+        return requestApiResponse(path, "DELETE", null);
     }
 
     private ApiResponse requestApiResponse(String path, String method, Map<String, Object> body)
@@ -478,6 +525,8 @@ public class NexusSkyClient {
                     .POST(HttpRequest.BodyPublishers.ofString(json));
         } else if ("POST".equals(method)) {
             builder.POST(HttpRequest.BodyPublishers.noBody());
+        } else if ("DELETE".equals(method)) {
+            builder.DELETE();
         } else {
             builder.GET();
         }
@@ -488,15 +537,25 @@ public class NexusSkyClient {
     private void checkStatus(HttpResponse<String> resp) throws SdkException {
         if (resp.statusCode() >= 400) {
             String errorMsg = "HTTP " + resp.statusCode();
+            String body = resp.body();
+            boolean foundError = false;
             try {
                 Map<String, Object> errBody = MAPPER.readValue(
-                        resp.body(), new TypeReference<Map<String, Object>>() {});
+                        body, new TypeReference<Map<String, Object>>() {});
                 Object err = errBody.get("error");
                 if (err != null) {
                     errorMsg = err.toString();
+                    foundError = true;
                 }
             } catch (Exception ignored) {
                 // 响应体不是 JSON，使用默认错误消息
+            }
+            // 后端部分错误体没有 error 键（如空域预约 409 返回
+            // {"status":"rejected","conflictType":"AIRSPACE",...}），
+            // 把原文带上，否则调用方只能看到 "HTTP 409"、丢失拒绝详情。
+            if (!foundError && body != null && !body.isEmpty()) {
+                String detail = body.length() > 300 ? body.substring(0, 300) + "..." : body;
+                errorMsg = "HTTP " + resp.statusCode() + ": " + detail;
             }
             throw new SdkException(errorMsg, resp.statusCode());
         }
