@@ -1,6 +1,7 @@
 package io.aerofleet.sim;
 
 import io.aerofleet.mavlink.enums.ThreatLevel;
+import io.aerofleet.orch.BudgetMode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

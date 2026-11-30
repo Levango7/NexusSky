@@ -65,8 +65,8 @@ MAJOR_TO_JAVA = {
     66: '22', 67: '23', 68: '24', 69: '25', 70: '26', 71: '27',
 }
 
-MODULES = ['mavlink-core', 'drone-sim', 'link-sim', 'cloud-backend',
-           'sdk-java', 'regulator-sim']
+MODULES = ['mavlink-core', 'orchestration-core', 'drone-sim', 'link-sim',
+           'cloud-backend', 'sdk-java', 'regulator-sim']
 
 # javap 从哪个 JDK 取：优先用环境变量 JAVA_HOME，其次 PATH
 def javap_cmd():

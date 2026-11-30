@@ -1,7 +1,7 @@
 package io.aerofleet.sim.mesh;
 
 import io.aerofleet.mavlink.MavlinkFrame;
-import io.aerofleet.sim.BudgetMode;
+import io.aerofleet.orch.BudgetMode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

@@ -28,7 +28,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODULES_DEFAULT=(mavlink-core drone-sim link-sim cloud-backend sdk-java regulator-sim)
+MODULES_DEFAULT=(mavlink-core orchestration-core drone-sim link-sim cloud-backend sdk-java regulator-sim)
 STRICT=0
 
 if [ "${1:-}" = "--strict" ]; then

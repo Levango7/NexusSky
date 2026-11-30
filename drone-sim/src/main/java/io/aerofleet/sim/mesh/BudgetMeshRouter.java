@@ -1,7 +1,7 @@
 package io.aerofleet.sim.mesh;
 
 import io.aerofleet.mavlink.MavlinkFrame;
-import io.aerofleet.sim.BudgetMode;
+import io.aerofleet.orch.BudgetMode;
 import io.aerofleet.sim.SimLog;
 
 import java.util.Collections;

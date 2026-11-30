@@ -1,5 +1,7 @@
 package io.aerofleet.sim;
 
+import io.aerofleet.orch.BudgetMode;
+
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;

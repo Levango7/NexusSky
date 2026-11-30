@@ -25,6 +25,7 @@
 | 模块 | 技术 | 职责 | 替换为真硬件时 |
 |---|---|---|---|
 | `mavlink-core` | 纯 Java 17 | MAVLink v1/v2 二进制协议栈（帧/CRC/消息编解码/UDP 传输，标准消息 + M0a–P2 扩展消息 30000–30064，共 52 条），**529 个单测，CRC 与官方逐字节一致** | 不需要换——PX4 原生说 MAVLink |
+| `orchestration-core` | 纯 Java 17（仅 JDK） | 应急任务编排引擎（M9）：五阶段计划器（灾情测绘→覆盖规划→组网部署→持续服务→自愈）+ 覆盖优化 + 优先级/重规划，与仿真/云端解耦，宿主经端口接入 | 不需要换——真机执行由 cloud-backend 端口注入 |
 | `drone-sim` | 纯 Java 17 | 虚拟四轴：任务上传(Mission Protocol)、ARM/起飞/航点飞行/RTL 状态机、遥测 1-5Hz 广播 | 换成真飞控，UDP 端口不变 |
 | `cloud-backend` | Spring Boot 3.5 | MAVLink 设备网关、机队注册表、任务上传客户端、REST API（429 端点）、WebSocket 推送、JWT 安全认证、多租户隔离、应急编排引擎 | 不需要换 |
 | `gcs-web` | React 18 + MapLibre | Web 地面站：实时地图轨迹、飞行仪表 HUD、任务规划、命令下发、告警流、编队/喷洒/安防/应急等 45 个功能面板（顶栏按 8 个业务域分组导航） | 不需要换 |
@@ -33,7 +34,7 @@
 | `sdk-java` | 纯 Java 11 | Java 客户端 SDK（drones / missions / flightLogs 三域 + 20 余便捷方法），12 单测 | 不需要换 |
 | `sdk-python` | Python 3 | Python 客户端 SDK（drones / missions / flightlog + exceptions），7 文件、**27 个用例** | 不需要换 |
 
-> Maven reactor 含前 6 个 Java 模块（见根 `pom.xml` 的 `<modules>`）；`gcs-web` 与
+> Maven reactor 含前 7 个 Java 模块（见根 `pom.xml` 的 `<modules>`）；`gcs-web` 与
 > `sdk-python` 不在 reactor 内（前者由 npm 构建，后者由 `setup.py` 打包）。
 
 > **M0a–M4 能力扩展**：组网/环境/编队/喷洒/成像/硬件抽象均在上述四模块内叠加，
@@ -712,6 +713,7 @@ NexusSky/
 │   ├── messages/        标准 MAVLink 消息 + 扩展消息（30000–30063 段）
 │   ├── enums/MavEnums  官方枚举常量
 │   └── transport/      UDP 传输
+├── orchestration-core/  应急任务编排引擎（M9 五阶段计划器；仅依赖 JDK，与仿真/云端解耦）
 ├── drone-sim/           虚拟无人机（状态机 + 任务协议服务端 + 物理引擎 v2）
 ├── link-sim/            链路损伤代理（延迟/丢包/带宽/分区 + Mesh 中继）
 ├── regulator-sim/       UOM 监管平台模拟器（/apin 实名验证/激活/遥测 + 延迟/错误率注入）
@@ -742,7 +744,8 @@ NexusSky/
 | 模块 | 单测数 |
 |---|---|
 | `mavlink-core` | 529 |
-| `drone-sim` | 1478 |
+| `orchestration-core` | 114 |
+| `drone-sim` | 1364 |
 | `link-sim` | 139 |
 | `cloud-backend` | 4006 |
 | `sdk-java` | 24 |
