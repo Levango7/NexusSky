@@ -920,3 +920,25 @@ cloud-backend dev profile 监听 14550、`--aerofleet.drone-port=18570`（PX4 No
 **结论**：NexusSky 与真实 PX4 v1.13 固件的命令闭环（任务/模式/ARM/RTL）在 SIH 模式
 **6/6 全通**；`e2e-px4-sitl.ps1` 的 WSL 模式已改用本配方（不再依赖 jmavsim / ant /
 HEADLESS）。**jmavsim 路径不可用于 ARM 验证**（无 sensor 管线），仅可验证心跳/遥测/任务上传。
+
+---
+
+### 12.8 2026-12-01 多机 SIH 复验（双实例独立控制）
+
+**卖点「多机协同作业」的 T2 级基础证据**：两个 PX4 SIH 实例
+（`-i 0`/`-i 1` → sysid=1/2；GCS 端口 18570/18571）同时接入 cloud-backend
+（`--aerofleet.drone-port=18570 --aerofleet.drone-extra-ports=18571`），
+验证多机注册与按 sysid 独立控制互不干扰。
+
+| 步骤 | 结果 | 证据 |
+|------|------|------|
+| 双实例注册 | ✅ | `/drones`：sysid=1 Drone-1 online + sysid=2 Drone-2 online（均 Montreal 坐标=SIH 特征） |
+| 任务上传（仅 sysid=2） | ✅ | `uploaded=2` |
+| ARM（仅 sysid=2） | ✅ | ACCEPTED |
+| start_mission（仅 sysid=2） | ✅ | ACCEPTED → **sysid=2 mode=MISSION、armed=true、relativeAlt=3.745（爬升）**；**sysid=1 仍 mode=HOLD、armed=false、相对高度≈0（原地未动）** |
+| RTL（仅 sysid=2） | ✅ | ACCEPTED → **sysid=2 mode=RTL、relativeAlt=1.867（降落中）**；sysid=1 不变 |
+
+**结论**：多机注册 + 按 sysid 独立任务/ARM/飞行/RTL 端到端可用、互不干扰
+（T2 级；真机多机仍为 T1 待办）。启动配方：两实例各自
+`PX4_SIM_MODEL=sihsim_quadx ENABLE_LOCKSTEP_SCHEDULER=no ./bin/px4 -i <0|1> -s etc/init.d-posix/rcS`
+（cwd 必须是 `build/px4_sitl_default`）。
