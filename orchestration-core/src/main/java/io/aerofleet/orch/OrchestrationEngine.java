@@ -38,8 +38,11 @@ public class OrchestrationEngine {
     private final SatRelayIntegration satIntegration;
     private final TerrainIntegration terrainIntegration;
 
+    // 机队状态端口（可为 null：回退到「电量 100%、位置=灾区中心」占位默认值）
+    private final FleetStateProvider fleetStateProvider;
+
     /**
-     * 构造器。
+     * 构造器（无机队状态端口：覆盖规划使用占位默认值，行为与迁移前一致）。
      *
      * @param config             编排配置
      * @param meshIntegration    mesh 集成接口（可 null）
@@ -52,6 +55,25 @@ public class OrchestrationEngine {
                                CellTowerIntegration cellIntegration,
                                SatRelayIntegration satIntegration,
                                TerrainIntegration terrainIntegration) {
+        this(config, meshIntegration, cellIntegration, satIntegration, terrainIntegration, null);
+    }
+
+    /**
+     * 构造器（可注入机队状态端口）。
+     *
+     * @param config             编排配置
+     * @param meshIntegration    mesh 集成接口（可 null）
+     * @param cellIntegration    基站集成接口（可 null）
+     * @param satIntegration     卫星中继集成接口（可 null）
+     * @param terrainIntegration 地形集成接口（可 null）
+     * @param fleetStateProvider 机队状态端口（可 null；null 时覆盖规划用占位默认值）
+     */
+    public OrchestrationEngine(OrchestrationConfig config,
+                               MeshIntegration meshIntegration,
+                               CellTowerIntegration cellIntegration,
+                               SatRelayIntegration satIntegration,
+                               TerrainIntegration terrainIntegration,
+                               FleetStateProvider fleetStateProvider) {
         if (config == null) {
             throw new IllegalArgumentException("config must not be null");
         }
@@ -62,6 +84,7 @@ public class OrchestrationEngine {
         this.cellIntegration = cellIntegration;
         this.satIntegration = satIntegration;
         this.terrainIntegration = terrainIntegration;
+        this.fleetStateProvider = fleetStateProvider;
     }
 
     /**
@@ -114,6 +137,19 @@ public class OrchestrationEngine {
         current.abort();
         logEvent(plan, "PlanAborted phase=" + current.getPhase().label);
         ORCH_LOG.info("Orchestration plan " + planId + " aborted at phase " + current.getPhase().label);
+    }
+
+    /**
+     * 移除计划（释放计划表）。用于宿主侧计划生命周期管理（云端 abort/淘汰后不再需要
+     * 引擎侧状态），避免 plans 只增不减导致 maxConcurrentPlans 被永久占满。
+     * <p>
+     * 幂等：计划不存在返回 false。
+     *
+     * @param planId 计划 ID
+     * @return true=已移除；false=计划不存在
+     */
+    public boolean removePlan(long planId) {
+        return plans.remove(planId) != null;
     }
 
     /**
@@ -257,12 +293,24 @@ public class OrchestrationEngine {
         int radius = plan.getDisasterRadius();
         List<Integer> droneIds = plan.getDroneIds();
 
-        // 构建 DroneInfo 列表：编排引擎仅有 droneId，用默认属性填充
-        // 电量默认 100%（满电），位置默认灾区中心，基站类型默认 LTE + WiFi
+        // 构建 DroneInfo 列表：优先用宿主注入的机队状态端口（真实电量/位置/能力）；
+        // 未注入或端口返回空时回退到占位默认值（电量 100%、位置=灾区中心、LTE+WiFi），
+        // 保证既有仿真/单测行为不变。
         Set<Integer> defaultCellTypes = new HashSet<>(Arrays.asList(1, 2));
-        List<DroneInfo> drones = new ArrayList<>();
-        for (int id : droneIds) {
-            drones.add(new DroneInfo(id, 100, centerLat, centerLon, defaultCellTypes));
+        List<DroneInfo> drones = null;
+        if (fleetStateProvider != null) {
+            List<DroneInfo> snapshot = fleetStateProvider.snapshot(droneIds);
+            if (snapshot != null && !snapshot.isEmpty()) {
+                drones = snapshot;
+                logEvent(plan, "CoveragePlanning fleetSnapshot drones=" + snapshot.size()
+                        + "/" + droneIds.size());
+            }
+        }
+        if (drones == null) {
+            drones = new ArrayList<>();
+            for (int id : droneIds) {
+                drones.add(new DroneInfo(id, 100, centerLat, centerLon, defaultCellTypes));
+            }
         }
 
         // 用配置参数构造 CoverageOptimizer 并执行覆盖优化

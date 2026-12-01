@@ -34,9 +34,11 @@ public class OrchestrationState {
     public static final int MAX_RETRY = 3;
 
     private final OrchestrationPhase phase;
-    private Status status;
-    private long startTimeMs;
-    private long endTimeMs;
+    // volatile：状态机由调用线程（start/tick）写、由投影线程（云端 REST/tick）读，
+    // 无 volatile 时投影可能用过期 RUNNING 覆盖已发生的 ABORTED（2026-12-01 PR2 审查 #4）。
+    private volatile Status status;
+    private volatile long startTimeMs;
+    private volatile long endTimeMs;
     private String failReason;
     private int retryCount;
 
