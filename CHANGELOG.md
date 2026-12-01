@@ -26,11 +26,12 @@
   保留旧值）；**未归属机巢不再被 OSD 认领**（低可信输入不得改归属，需管理员显式绑定）。
 - **`DockController` OSD 写入口**：先过租户可见性（`getVisibleBySn`，不可见=404），
   不能凭 sn 写别家机巢状态/温度/电量/绑定。
-- **`DeviceProvisioningController` 归属变更**：跨租户改归属只允许全局管理员
-  （租户 ADMIN → 403；只能确认/解绑本租户设备），堵住「改归属→绑定 dock」绕过链。
-- **测试 +16**（EnsureGuidedTest 6 / DockOwnershipValidationTest 8 /
-  ObstacleAvoidanceControllerTest +1 / DeviceProvisioningControllerTest +1）；
-  全仓计数 6296→6312（cloud-backend 4045→4061）。
+- **`DeviceProvisioningController` 属主作用域**：跨租户改归属、预登记未知 sysid
+  （`POST /devices`）、撤销别家设备（`DELETE /devices`）只允许全局管理员；租户 ADMIN
+  只能操作本租户设备（不可见=404，不泄露存在性），堵住「预挂/改归属→绑定 dock」绕过链。
+- **测试 +18**（EnsureGuidedTest 6 / DockOwnershipValidationTest 8 /
+  ObstacleAvoidanceControllerTest +1 / DeviceProvisioningControllerTest +3）；
+  全仓计数 6296→6314（cloud-backend 4045→4063）。
 
 ## [Unreleased] — feat(approval): 自动命令审批工作流（用户决策 1A：全部需人工确认）
 

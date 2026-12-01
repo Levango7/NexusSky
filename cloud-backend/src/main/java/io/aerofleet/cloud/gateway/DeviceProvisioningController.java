@@ -92,6 +92,23 @@ public class DeviceProvisioningController {
         }
 
         boolean created;
+        // 非全局管理员不得预登记「未知 sysid」（抢注未来飞机/跨租户挂靠），
+        // 也不得把设备挂到别的租户（安全审查 PR3b-1）。
+        Integer scope = TenantContext.getEffectiveTenantId();
+        if (scope != null) {
+            if (!registry.isKnownDevice(sysid)) {
+                return errorResponse(HttpStatus.FORBIDDEN,
+                        "provisioning a new device requires global admin; "
+                                + "tenant admin may only confirm known devices");
+            }
+            if (!scope.equals(registry.tenantOf(sysid))) {
+                return errorResponse(HttpStatus.NOT_FOUND, "device unknown: sysid=" + sysid);
+            }
+            if (tenantId != null && !tenantId.equals(scope)) {
+                return errorResponse(HttpStatus.FORBIDDEN,
+                        "cannot assign device to another tenant");
+            }
+        }
         try {
             created = registry.provision(sysid, tenantId);
         } catch (IllegalArgumentException e) {
@@ -115,6 +132,12 @@ public class DeviceProvisioningController {
     @DeleteMapping("/{sysid}")
     @RequireRole(Role.ADMIN)
     public ResponseEntity<?> deregister(@PathVariable int sysid) {
+        // 非全局管理员只能撤销本租户设备；不可见与不存在同样 404（不泄露存在性）
+        Integer scope = TenantContext.getEffectiveTenantId();
+        if (scope != null
+                && (!registry.isKnownDevice(sysid) || !scope.equals(registry.tenantOf(sysid)))) {
+            return errorResponse(HttpStatus.NOT_FOUND, "device unknown: sysid=" + sysid);
+        }
         if (!registry.deregister(sysid)) {
             return errorResponse(HttpStatus.NOT_FOUND, "device unknown: sysid=" + sysid);
         }

@@ -88,6 +88,40 @@ class DeviceProvisioningControllerTest {
     }
 
     @Test
+    @DisplayName("POST 租户 ADMIN 不得预登记未知 sysid（403），也不能挂到别的租户")
+    void tenantAdminCannotProvisionUnknownDevice() throws Exception {
+        TenantContext.setTenantId(1);
+        mockMvc.perform(post("/api/v1/devices/77")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tenantId\":1}"))
+                .andExpect(status().isForbidden());
+        assertThat(registry.isKnownDevice(77)).isFalse();
+
+        // 已知但属于租户 2 的设备：不可见 → 404
+        registry.assignTenant(8, 2);
+        mockMvc.perform(post("/api/v1/devices/8")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tenantId\":1}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("DELETE 租户 ADMIN 不得撤销别家设备（404），全局管理员可撤销")
+    void tenantAdminCannotDeregisterForeignDevice() throws Exception {
+        registry.assignTenant(8, 2);
+
+        TenantContext.setTenantId(1);
+        mockMvc.perform(delete("/api/v1/devices/8"))
+                .andExpect(status().isNotFound());
+        assertThat(registry.isKnownDevice(8)).isTrue();
+
+        TenantContext.clear(); // 全局管理员
+        mockMvc.perform(delete("/api/v1/devices/8"))
+                .andExpect(status().isOk());
+        assertThat(registry.isKnownDevice(8)).isFalse();
+    }
+
+    @Test
     @DisplayName("PUT 未知 sysid 返回 404")
     void assignUnknownDeviceReturnsNotFound() throws Exception {
         mockMvc.perform(put("/api/v1/devices/99/tenant")
