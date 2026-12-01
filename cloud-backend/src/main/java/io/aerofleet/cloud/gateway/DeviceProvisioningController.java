@@ -92,16 +92,19 @@ public class DeviceProvisioningController {
         }
 
         boolean created;
-        // 非全局管理员：预登记「未知 sysid」只允许挂到**自己**租户（自服务上线腿）；
-        // 不能改别家设备的归属（安全审查 PR3b-1）。
+        // 属主作用域（安全审查 PR3b-1）：
+        //  - 已知设备不能跨租户改归属（不可见=404；挂到别租户=403）；
+        //  - 未知 sysid 属于「新登记」：ADMIN 可为任意**已存在的**租户登记设备
+        //    （平台引导/多租户 onboarding 腿；目标租户存在性已在上方校验）。
+        //    预挂未来 sysid 是白名单模型固有残余，已在 PR 边界记录。
         Integer scope = TenantContext.getEffectiveTenantId();
-        if (scope != null) {
+        if (scope != null && registry.isKnownDevice(sysid)) {
+            if (!scope.equals(registry.tenantOf(sysid))) {
+                return errorResponse(HttpStatus.NOT_FOUND, "device unknown: sysid=" + sysid);
+            }
             if (tenantId != null && !tenantId.equals(scope)) {
                 return errorResponse(HttpStatus.FORBIDDEN,
-                        "cannot assign device to another tenant");
-            }
-            if (registry.isKnownDevice(sysid) && !scope.equals(registry.tenantOf(sysid))) {
-                return errorResponse(HttpStatus.NOT_FOUND, "device unknown: sysid=" + sysid);
+                        "cannot reassign a known device to another tenant");
             }
         }
         try {

@@ -88,22 +88,15 @@ class DeviceProvisioningControllerTest {
     }
 
     @Test
-    @DisplayName("POST 租户 ADMIN：未知 sysid 只能挂自己租户（跨租户 403）；已知别家设备 404")
+    @DisplayName("POST 属主作用域：未知 sysid 可登记到任意存在租户；已知设备跨租户改归属 403/404")
     void tenantAdminProvisionScope() throws Exception {
         TenantContext.setTenantId(1);
-        // 未知 sysid + 自己租户：允许（自服务上线腿）
+        // 未知 sysid：允许登记（平台引导/多租户 onboarding），目标租户须存在
         mockMvc.perform(post("/api/v1/devices/77")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"tenantId\":1}"))
                 .andExpect(status().isCreated());
         assertThat(registry.isKnownDevice(77)).isTrue();
-
-        // 未知 sysid 但挂到别的租户：403
-        mockMvc.perform(post("/api/v1/devices/78")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"tenantId\":2}"))
-                .andExpect(status().isForbidden());
-        assertThat(registry.isKnownDevice(78)).isFalse();
 
         // 已知但属于租户 2 的设备：不可见 → 404
         registry.assignTenant(8, 2);
@@ -111,6 +104,13 @@ class DeviceProvisioningControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"tenantId\":1}"))
                 .andExpect(status().isNotFound());
+
+        // 已知且属于本租户：改挂到别家 → 403
+        registry.assignTenant(7, 1);
+        mockMvc.perform(post("/api/v1/devices/7")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tenantId\":2}"))
+                .andExpect(status().isForbidden());
     }
 
     @Test
