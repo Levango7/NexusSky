@@ -3,20 +3,30 @@ package io.aerofleet.cloud.gate;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * AutoCommandGate 单测（2026-11-30 安全缺口后半段）。
+ * AutoCommandGate 单测。
  *
- * <p>自动路径的「危险动作」（避障位置变更 / 无人值守 ARM+启动任务）默认必须被
- * 审批门拦截；仅显式 require-approval=false 才放行。安全动作（悬停/限速）不经过
- * 此门（在调用点直接放行），本测试只钉门本身的两态语义。
+ * <p>两代语义都钉住：
+ * <ul>
+ *   <li>2026-11-30 旧接口 allowDangerousAutoCommand：默认拒绝、显式关闭放行；</li>
+ *   <li>2026-12-01 审批工作流 decide（用户决策 1A）：首次 → QUEUED；
+ *       人工批准后下一次 decide 消费批准 → ALLOWED（携带 approvalId）；
+ *       执行回写后再次 decide → 重新入队；未纳入审批管理的动作保持 DENIED。</li>
+ * </ul>
  */
-@DisplayName("自动命令审批门：默认拒绝 / 显式关闭放行")
+@DisplayName("自动命令审批门：拒绝 / 入队 / 消费批准 / 放行")
 class AutoCommandGateTest {
 
+    private static ApprovalService approvalService() {
+        return new ApprovalService(300, 100, 3600, 604800);
+    }
+
     @Test
-    @DisplayName("默认（require-approval=true）：危险动作被拒绝")
+    @DisplayName("默认（require-approval=true）：旧接口危险动作被拒绝")
     void defaultDeniesDangerousAutoCommand() {
         AutoCommandGate gate = new AutoCommandGate(true);
         assertThat(gate.isRequireApproval()).isTrue();
@@ -25,11 +35,81 @@ class AutoCommandGateTest {
     }
 
     @Test
-    @DisplayName("显式关闭（require-approval=false）：危险动作放行（逃生阀）")
+    @DisplayName("显式关闭（require-approval=false）：旧接口危险动作放行（逃生阀）")
     void explicitDisableAllowsDangerousAutoCommand() {
         AutoCommandGate gate = new AutoCommandGate(false);
         assertThat(gate.isRequireApproval()).isFalse();
         assertThat(gate.allowDangerousAutoCommand(1, "DO_REPOSITION", "obstacle-avoidance")).isTrue();
         assertThat(gate.allowDangerousAutoCommand(1, "ARM_START_MISSION", "unattended-schedule")).isTrue();
+    }
+
+    @Test
+    @DisplayName("decide：默认拒绝 + 无审批服务（纯单测构造）→ DENIED")
+    void decideDeniedWithoutApprovalService() {
+        AutoCommandGate gate = new AutoCommandGate(true);
+        AutoCommandGate.Decision decision =
+                gate.decide(9, "ARM_START_MISSION", "unattended-schedule", Map.of(), 7);
+        assertThat(decision.verdict()).isEqualTo(AutoCommandGate.Decision.Verdict.DENIED);
+        assertThat(decision.approvalId()).isNull();
+    }
+
+    @Test
+    @DisplayName("decide：首次 QUEUED → 批准后 ALLOWED（消费批准）→ 执行回写后重新 QUEUED")
+    void decideQueuesThenConsumesApproval() {
+        AutoCommandGate gate = new AutoCommandGate(true);
+        ApprovalService approvals = approvalService();
+        gate.approvalService = approvals;
+        Map<String, Object> params = Map.of("dockId", 1L, "scheduleId", 2L);
+
+        AutoCommandGate.Decision first =
+                gate.decide(9, "ARM_START_MISSION", "unattended-schedule", params, 7);
+        assertThat(first.verdict()).isEqualTo(AutoCommandGate.Decision.Verdict.QUEUED);
+        assertThat(first.approvalId()).isNotNull();
+
+        // 重复请求去重
+        AutoCommandGate.Decision again =
+                gate.decide(9, "ARM_START_MISSION", "unattended-schedule", params, 7);
+        assertThat(again.approvalId()).isEqualTo(first.approvalId());
+        assertThat(approvals.size()).isEqualTo(1);
+
+        // 批准后：下一次 decide 消费批准 → ALLOWED
+        approvals.approve(first.approvalId(), "alice", "ok", "", 7);
+        AutoCommandGate.Decision consumed =
+                gate.decide(9, "ARM_START_MISSION", "unattended-schedule", params, 7);
+        assertThat(consumed.verdict()).isEqualTo(AutoCommandGate.Decision.Verdict.ALLOWED);
+        assertThat(consumed.approvalId()).isEqualTo(first.approvalId());
+
+        // 执行成功回写后：不再消费，重新入队
+        gate.recordApprovalAttempt(consumed.approvalId(), true, "accepted");
+        AutoCommandGate.Decision requeued =
+                gate.decide(9, "ARM_START_MISSION", "unattended-schedule", params, 7);
+        assertThat(requeued.verdict()).isEqualTo(AutoCommandGate.Decision.Verdict.QUEUED);
+        assertThat(requeued.approvalId()).isNotEqualTo(first.approvalId());
+    }
+
+    @Test
+    @DisplayName("decide：未纳入审批管理的动作（DO_REPOSITION）保持 DENIED，不入队")
+    void decideDeniesUnmanagedAction() {
+        AutoCommandGate gate = new AutoCommandGate(true);
+        gate.approvalService = approvalService();
+
+        AutoCommandGate.Decision decision =
+                gate.decide(9, "DO_REPOSITION", "obstacle-avoidance", Map.of(), 7);
+
+        assertThat(decision.verdict()).isEqualTo(AutoCommandGate.Decision.Verdict.DENIED);
+        assertThat(gate.approvalService.size()).isZero();
+    }
+
+    @Test
+    @DisplayName("decide：逃生阀关闭（require-approval=false）→ ALLOWED，不入队")
+    void decideAllowedWhenGateDisabled() {
+        AutoCommandGate gate = new AutoCommandGate(false);
+        gate.approvalService = approvalService();
+
+        AutoCommandGate.Decision decision =
+                gate.decide(9, "ARM_START_MISSION", "unattended-schedule", Map.of(), 7);
+
+        assertThat(decision.isAllowed()).isTrue();
+        assertThat(gate.approvalService.size()).isZero();
     }
 }
