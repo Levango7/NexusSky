@@ -203,8 +203,8 @@ public class EmergencyOrchEngineService {
             for (TrackedPlan tp : tracked.values()) {
                 project(tp);
                 Object status = tp.plan.get("status");
-                // 云端计划已终止（ABORTED）则停止跟踪，避免计划表无界增长
-                if (status != null && !"RUNNING".equals(status)) {
+                // 仅终态停止跟踪（PAUSED 等中间态继续投影，避免误停）
+                if ("ABORTED".equals(status) || "COMPLETED".equals(status)) {
                     tracked.remove(tp.cloudPlanId);
                 }
             }
