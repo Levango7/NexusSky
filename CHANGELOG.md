@@ -1,5 +1,26 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(m9-safety): PR3b-1 安全底座（ensureGuided + dock 飞机归属校验）
+
+### 问题
+
+- `DO_REPOSITION` 在 ArduPilot AUTO 下会被拒（需 GUIDED），此前没有统一的「确保模式」入口；
+  自动避障/编队/引擎派发各自为战，切模式失败也没有一致的 fail-closed 语义。
+- dock 的 `register`/`ingestOsd` 可写入任意 `droneSysid`：调度器在无 TenantContext 的
+  线程执行，`registry` 可见性会退化为全局 ⇒ 机巢若被写成别家飞机，自动任务会 arm/起飞
+  别家资产（跨租户控制面缺口）。
+
+### 改
+
+- **`DroneCommandService.ensureGuided`**：ArduPilot 非 GUIDED → `DO_SET_MODE(custom=1,
+  guided=4)`；拒绝/超时/未知设备返回 false（调用方不得下发位置命令）；PX4/未知固件 no-op。
+- **`DockService.register`**：未知 sysid → 400；指定租户与飞机归属不一致 → 400；
+  未归属机巢绑定已归属飞机时采纳飞机租户（fail-closed）。
+- **`DockService.ingestOsd`**：跨租户/未知托管机**忽略该字段并 WARN**（MQTT 线程不抛，
+  保留旧值）；未归属机巢收到已归属飞机时采纳归属。
+- **测试 +13**（EnsureGuidedTest 6 / DockOwnershipValidationTest 7）；
+  全仓计数 6296→6309（cloud-backend 4045→4058）。
+
 ## [Unreleased] — feat(approval): 自动命令审批工作流（用户决策 1A：全部需人工确认）
 
 ### 问题
@@ -3787,7 +3808,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-01 共有 331 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-01 共有 332 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -3814,7 +3835,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 331 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 332 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
