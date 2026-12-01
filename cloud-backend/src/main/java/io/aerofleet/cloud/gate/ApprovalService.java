@@ -59,15 +59,19 @@ public class ApprovalService {
     private volatile AuditService auditService;
     private final int ttlSeconds;
     private final int maxPending;
+    /** 终态申请单保留期（秒）：超期清理，防止 requests 无限增长。 */
+    private final int retentionSeconds;
     private final AtomicLong idGenerator = new AtomicLong(1);
     private final ConcurrentHashMap<Long, ApprovalRequest> requests = new ConcurrentHashMap<>();
 
     public ApprovalService(ApprovedCommandExecutor executor,
                            @Value("${aerofleet.approval.ttl-seconds:300}") int ttlSeconds,
-                           @Value("${aerofleet.approval.max-pending:100}") int maxPending) {
+                           @Value("${aerofleet.approval.max-pending:100}") int maxPending,
+                           @Value("${aerofleet.approval.retention-seconds:3600}") int retentionSeconds) {
         this.executor = executor;
         this.ttlSeconds = Math.max(1, ttlSeconds);
         this.maxPending = Math.max(1, maxPending);
+        this.retentionSeconds = Math.max(1, retentionSeconds);
     }
 
     /** 审计服务（可空：纯单测不注入；缺失时审批照常工作、仅少审计记录）。 */
@@ -215,7 +219,10 @@ public class ApprovalService {
     }
 
     /**
-     * 后台清理：PENDING 超时 → EXPIRED（默认每 30s 一次，可配）。
+     * 后台清理：PENDING 超时 → EXPIRED；终态申请单超过保留期 → 移除（默认每 30s 一次，可配）。
+     * <p>
+     * 审计哈希链保留历史，内存态申请单只需覆盖「近期可查」窗口——否则 requests
+     * 会随运行时长无限增长（安全审查项：有界资源）。
      */
     @Scheduled(fixedDelayString = "${aerofleet.approval.cleanup-interval-ms:30000}")
     public void expirePending() {
@@ -237,6 +244,16 @@ public class ApprovalService {
                     "sysid=" + r.getSysid() + " action=" + r.getAction()
                             + " ttl=" + ttlSeconds + "s", null);
         }
+        // 终态保留期清理（按 decidedAt/createdAt）
+        long cutoff = now - retentionSeconds * 1000L;
+        requests.entrySet().removeIf(e -> {
+            ApprovalRequest r = e.getValue();
+            if (r.getStatus() == ApprovalRequest.Status.PENDING) {
+                return false;
+            }
+            long touched = r.getDecidedAt() > 0 ? r.getDecidedAt() : r.getCreatedAt();
+            return touched < cutoff;
+        });
     }
 
     /** 当前 PENDING 数量。 */

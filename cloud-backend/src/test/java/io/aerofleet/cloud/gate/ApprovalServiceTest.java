@@ -53,7 +53,7 @@ class ApprovalServiceTest {
     @BeforeEach
     void setUp() {
         executor = new FakeExecutor();
-        service = new ApprovalService(executor, 300, 100);
+        service = new ApprovalService(executor, 300, 100, 3600);
     }
 
     private Map<String, Object> params() {
@@ -94,7 +94,7 @@ class ApprovalServiceTest {
     @Test
     @DisplayName("提交：PENDING 达上限后拒绝（fail-closed）")
     void submitRespectsMaxPending() {
-        ApprovalService capped = new ApprovalService(executor, 300, 1);
+        ApprovalService capped = new ApprovalService(executor, 300, 1, 3600);
         assertThat(capped.submit(1, "ARM_START_MISSION", "a", params(), 7)).isNotNull();
         assertThat(capped.submit(2, "ARM_START_MISSION", "b", params(), 7)).isNull();
     }
@@ -157,7 +157,7 @@ class ApprovalServiceTest {
     @Test
     @DisplayName("过期：TTL 到期的 PENDING 自动 EXPIRED，不能再批")
     void expirePending() throws InterruptedException {
-        ApprovalService shortTtl = new ApprovalService(executor, 1, 100);
+        ApprovalService shortTtl = new ApprovalService(executor, 1, 100, 3600);
         ApprovalRequest request = shortTtl.submit(9, "ARM_START_MISSION", "s", params(), 7);
         Thread.sleep(1100);
 
@@ -167,6 +167,20 @@ class ApprovalServiceTest {
         assertThat(shortTtl.approve(request.getId(), "alice", "", "", 7).code())
                 .isEqualTo(ApprovalService.Code.CONFLICT);
         assertThat(executor.calls).isZero();
+    }
+
+    @Test
+    @DisplayName("保留期：终态申请单超期清理，requests 保持有界")
+    void purgesTerminalBeyondRetention() throws InterruptedException {
+        ApprovalService shortRetention = new ApprovalService(executor, 300, 100, 1);
+        ApprovalRequest request = shortRetention.submit(9, "ARM_START_MISSION", "s", params(), 7);
+        shortRetention.reject(request.getId(), "bob", "no", "", 7);
+        assertThat(shortRetention.size()).isEqualTo(1);
+
+        Thread.sleep(1100);
+        shortRetention.expirePending();
+
+        assertThat(shortRetention.size()).isZero();
     }
 
     @Test

@@ -20,8 +20,8 @@
 - **`AutoCommandGate.decide` 三态**：ALLOWED（逃生阀关闭）/ QUEUED（已入审批队列）/
   DENIED（无执行实现/队列满）；调用方（无人值守调度、自动避障）适配。
   自动避障 `DO_REPOSITION` 因目标坐标尚未计算，保持 DENIED（重开条件见决策文档）。
-- **测试 +20**（ApprovalServiceTest 10 / ApprovalControllerTest 6 /
-  AutoCommandGateTest 6 替换旧 2）；全仓计数 6263→6283（cloud-backend 4012→4032）。
+- **测试 +21**（ApprovalServiceTest 11 / ApprovalControllerTest 6 /
+  AutoCommandGateTest 6 替换旧 2）；全仓计数 6263→6284（cloud-backend 4012→4033）。
 - **M9 多机 E2E 证据**：新增 `scripts/e2e-emergency-orch-engine.ps1`
   （双 drone-sim + 云端引擎开启，五阶段 0–2 COMPLETED/3 RUNNING、覆盖率投影、
   不投影假连通率、abort 收口）本机实跑 **19/19 PASS**（T2 级，零飞控命令）。

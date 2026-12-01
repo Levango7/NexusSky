@@ -38,7 +38,7 @@ class AutoCommandGateTest {
     }
 
     private static ApprovalService approvalService() {
-        return new ApprovalService(new FakeExecutor(), 300, 100);
+        return new ApprovalService(new FakeExecutor(), 300, 100, 3600);
     }
 
     @Test

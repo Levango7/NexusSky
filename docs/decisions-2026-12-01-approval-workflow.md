@@ -37,7 +37,8 @@
 - 非 PENDING 再次决策 → 409；不可见申请 → 404（不泄露存在性）；非法 status 参数 → 400。
 
 **有界/过期**：TTL `aerofleet.approval.ttl-seconds=300`（后台每 30s 扫过期）、
-PENDING 上限 `aerofleet.approval.max-pending=100`（满则新申请 `DENIED`，fail-closed）。
+PENDING 上限 `aerofleet.approval.max-pending=100`（满则新申请 `DENIED`，fail-closed）、
+终态申请单保留 `aerofleet.approval.retention-seconds=3600`（超期移出内存，审计哈希链保留历史）。
 
 **已知边界**（诚实记录）：
 1. 申请单为**内存态**（重启丢失 PENDING；审计哈希链保留历史）——持久化与多实例共享属后续；
