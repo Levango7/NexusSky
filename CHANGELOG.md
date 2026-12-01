@@ -32,9 +32,9 @@
 - **`DockController` 新增 `PUT /api/v1/docks/{id}/tenant`**（ADMIN）：OSD 不再认领后，
   未归属机巢的绑定/纠错唯一入口；已绑定飞机时新租户必须与飞机归属一致。
   端点总数 433→434（PUT 17→18）。
-- **测试 +23**（EnsureGuidedTest 8 / DockOwnershipValidationTest 10 /
+- **测试 +24**（EnsureGuidedTest 8 / DockOwnershipValidationTest 11 /
   ObstacleAvoidanceControllerTest +2 / DeviceProvisioningControllerTest +3）；
-  全仓计数 6296→6319（cloud-backend 4045→4068）。
+  全仓计数 6296→6320（cloud-backend 4045→4069）。
 
 ## [Unreleased] — feat(approval): 自动命令审批工作流（用户决策 1A：全部需人工确认）
 

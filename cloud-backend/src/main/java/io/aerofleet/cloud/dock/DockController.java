@@ -102,6 +102,16 @@ public class DockController {
         }
         Object raw = body.get("tenantId");
         String tenantId = raw == null ? null : String.valueOf(raw);
+        if (tenantId != null && !tenantId.matches("[0-9]+")) {
+            return ResponseEntity.badRequest().body(error("tenantId must be a numeric string"));
+        }
+        // 非全局管理员只能把机巢绑到/解绑在本租户内（防止把未绑定飞机的自有巢
+        // 注入/移出他人租户列表——安全审查 PR3b-1 Minor）
+        Integer scope = TenantContext.getEffectiveTenantId();
+        if (scope != null && tenantId != null && !tenantId.equals(String.valueOf(scope))) {
+            return ResponseEntity.status(403)
+                    .body(error("cross-tenant dock assignment requires global admin"));
+        }
         try {
             docks.get(id); // 不存在/不可见 → 404（不泄露存在性）
         } catch (IllegalArgumentException e) {

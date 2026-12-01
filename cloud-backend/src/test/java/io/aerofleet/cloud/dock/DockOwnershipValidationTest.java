@@ -6,7 +6,9 @@ import io.aerofleet.cloud.security.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.ResponseEntity;
 
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -73,6 +75,27 @@ class DockOwnershipValidationTest {
             assertThatThrownBy(() -> service.getVisibleBySn("DOCK-001"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("unknown dock sn");
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    @Test
+    @DisplayName("PUT /docks/{id}/tenant：租户 ADMIN 不能移入他租户（403）；非数字 400")
+    void dockTenantAssignScopeGuards() {
+        stored.droneSysid = null;
+        stored.tenantId = "1";
+        DockController controller = new DockController(service,
+                mock(DockMetricsService.class), new com.fasterxml.jackson.databind.ObjectMapper());
+        TenantContext.setTenantId(1);
+        try {
+            ResponseEntity<Map<String, Object>> cross =
+                    controller.assignTenant(1L, Map.of("tenantId", "2"));
+            assertThat(cross.getStatusCode().value()).isEqualTo(403);
+
+            ResponseEntity<Map<String, Object>> bad =
+                    controller.assignTenant(1L, Map.of("tenantId", "abc"));
+            assertThat(bad.getStatusCode().value()).isEqualTo(400);
         } finally {
             TenantContext.clear();
         }
