@@ -30,7 +30,8 @@
   <build>
     <plugins>
       <!-- 覆盖率门禁（BUNDLE LINE ≥ 阈值，verify 阶段阻断）。
-           阈值 0.70 = 实测 LINE 覆盖率 74.78%（114 个用例全绿）向下取整到 5%
+           阈值 0.70：实测 LINE 覆盖率 75%（118 个用例全绿）向下取整到 5% = 75%，
+           声明保守一档（0.70）以吸收 CI -am 跨 job 波动（门禁容忍 ≤5% 保守差）。
            （scripts/ci-coverage-threshold.sh 口径）。
            jacoco:check 在 jacoco.exec 缺失时会静默跳过，CI 步骤已加显式断言兜底。 -->
       <plugin>

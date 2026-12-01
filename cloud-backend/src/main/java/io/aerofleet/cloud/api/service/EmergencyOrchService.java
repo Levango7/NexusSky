@@ -213,12 +213,14 @@ public class EmergencyOrchService {
         plan.put("timestamp", System.currentTimeMillis());
         addEvent(plan, "plan aborted");
         updatePhaseStatus(plan, phaseOf(plan), PHASE_STATUS_ABORTED); // ABORTED
-        persistPlan(planId, plan);
-        log.info("emergency plan aborted: planId={}", planId);
-        pushPlan(planId, plan);
+        // 先中止引擎并做最后一次投影，再落库/推送——否则 DB/WS 看不到引擎侧的
+        // ABORTED 阶段状态（PR2 审查 Important #3）。
         if (engineService != null) {
             engineService.abortForPlan(planId);
         }
+        persistPlan(planId, plan);
+        log.info("emergency plan aborted: planId={}", planId);
+        pushPlan(planId, plan);
         eventPublisher.publishEvent(new EmergencyEndEvent(this, planId));
         return true;
     }

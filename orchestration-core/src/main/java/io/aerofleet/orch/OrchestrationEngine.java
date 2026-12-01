@@ -140,6 +140,19 @@ public class OrchestrationEngine {
     }
 
     /**
+     * 移除计划（释放计划表）。用于宿主侧计划生命周期管理（云端 abort/淘汰后不再需要
+     * 引擎侧状态），避免 plans 只增不减导致 maxConcurrentPlans 被永久占满。
+     * <p>
+     * 幂等：计划不存在返回 false。
+     *
+     * @param planId 计划 ID
+     * @return true=已移除；false=计划不存在
+     */
+    public boolean removePlan(long planId) {
+        return plans.remove(planId) != null;
+    }
+
+    /**
      * 查询计划。
      *
      * @param planId 计划 ID

@@ -2,6 +2,7 @@ package io.aerofleet.cloud.api.service;
 
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
+import io.aerofleet.cloud.security.TenantContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
@@ -82,8 +83,10 @@ class EmergencyOrchEngineServiceTest {
         assertThat(phases.get(2).get("status")).isEqualTo("COMPLETED");
         assertThat(phases.get(3).get("status")).isEqualTo("RUNNING");
         assertThat(phases.get(4).get("status")).isEqualTo("PENDING");
-        // 覆盖率来自覆盖优化；连通率为引擎当前口径（命中部署阶段时 100）
+        // 覆盖率来自覆盖优化；connectRate 不投影（引擎在无组网集成时写占位 100%，
+        // 投影出去会显示「100% 连通」假证据 —— PR2 审查 Important #5）
         assertThat(((Number) plan.get("coverageRate")).intValue()).isGreaterThan(0);
+        assertThat(((Number) plan.get("connectRate")).intValue()).isZero();
         assertThat(plan.get("phase")).isEqualTo(3);
         assertThat(plan.get("phaseStatus")).isEqualTo(1); // RUNNING
 
@@ -112,6 +115,61 @@ class EmergencyOrchEngineServiceTest {
         // 当前阶段（持续服务）被引擎置为 ABORTED
         assertThat(phases.get(3).get("status")).isEqualTo("ABORTED");
         assertThat(plan.get("status")).isEqualTo("ABORTED");
+    }
+
+    @Test
+    @DisplayName("tick：ABORTED 后不再复活为 RUNNING（投影不回写运行态）")
+    void tickDoesNotResurrectAbortedPlan() {
+        EmergencyOrchEngineService engine =
+                new EmergencyOrchEngineService(registryWithDrones(), true);
+        EmergencyOrchService svc = newService(engine);
+
+        long planId = svc.start(0, 450000000, -730000000, 2000, List.of(101, 102));
+        assertThat(engine.awaitIdle(5000)).isTrue();
+        assertThat(svc.abort(planId)).isTrue();
+
+        engine.tick();
+
+        Map<String, Object> plan = svc.getPlan(planId);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> phases = (List<Map<String, Object>>) plan.get("phases");
+        assertThat(phases.get(3).get("status")).isEqualTo("ABORTED");
+        assertThat(plan.get("status")).isEqualTo("ABORTED");
+        assertThat(engine.trackedPlanCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("租户硬过滤：plan 租户只看得到自己的机队（端口快照 1/2）")
+    void fleetSnapshotIsTenantFiltered() {
+        DeviceRegistry registry = new DeviceRegistry();
+        DroneSnapshot own = registry.registerIfAbsent(201);
+        own.online = true;
+        own.battery = 80;
+        own.lat = 45.0;
+        own.lon = -73.0;
+        own.tenantId = 7;
+        DroneSnapshot other = registry.registerIfAbsent(202);
+        other.online = true;
+        other.battery = 80;
+        other.lat = 45.001;
+        other.lon = -73.001;
+        other.tenantId = 8;
+
+        EmergencyOrchEngineService engine = new EmergencyOrchEngineService(registry, true);
+        EmergencyOrchService svc = newService(engine);
+
+        Integer previous = TenantContext.getTenantId();
+        TenantContext.setTenantId(7);
+        long planId;
+        try {
+            planId = svc.start(0, 450000000, -730000000, 2000, List.of(201, 202));
+        } finally {
+            TenantContext.setTenantId(previous);
+        }
+        assertThat(engine.awaitIdle(5000)).isTrue();
+
+        assertThat(engine.engineEvents(planId))
+                .anyMatch(e -> e.contains("fleetSnapshot drones=1/2"));
     }
 
     @Test

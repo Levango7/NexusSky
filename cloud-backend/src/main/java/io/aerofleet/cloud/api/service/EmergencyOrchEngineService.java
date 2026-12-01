@@ -23,6 +23,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -35,8 +36,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *       注入覆盖规划（取代引擎内置的占位默认值），并按 plan 租户过滤；</li>
  *   <li><b>异步执行</b>：引擎阶段 0–2 是同步 CPU 计算（覆盖优化），不能占 HTTP 线程，
  *       统一在单线程执行器里跑；</li>
- *   <li><b>状态投影</b>：把引擎计划的五阶段状态/覆盖率/连通率写回既有 plan Map，
- *       对外 REST/WS 契约不变（{@code GET /emergency/orch/{id}/progress} 开始真实推进）；</li>
+ *   <li><b>状态投影</b>：把引擎计划的五阶段状态/覆盖率写回既有 plan Map，
+ *       对外 REST/WS 契约不变（{@code GET /emergency/orch/{id}/progress} 开始真实推进）。</li>
  *   <li><b>零飞控命令</b>：本服务不持有 DroneCommandService / AutoDispatchService，
  *       阶段 2 的部署仅记录在计划台账（mesh/cell/sat 集成接口为 null）；
  *       真链路执行是后续 PR，且必须先解决审批门与围栏覆盖（结构分析报告 E1/E2）。</li>
@@ -52,6 +53,13 @@ public class EmergencyOrchEngineService {
 
     /** 云端台账最多跟踪的活跃计划数（防止内存无界）。 */
     private static final int MAX_TRACKED_PLANS = 200;
+
+    /**
+     * plan 租户 ThreadLocal：端口实现用它做显式租户过滤。
+     * 不直接依赖 Spring 的 TenantContext/ApiKeyContext（后台线程可能有 ApiKey 残留遮蔽，
+     * 见 PR2 审查 Important #6），本 ThreadLocal 由 {@link #startTracked} 唯一写入。
+     */
+    private static final ThreadLocal<Integer> PLAN_TENANT = new ThreadLocal<>();
 
     private final DeviceRegistry registry;
     private final boolean enabled;
@@ -74,8 +82,8 @@ public class EmergencyOrchEngineService {
             this.executor = null;
             return;
         }
-        // 配置口径与 orchestration-core 的文档默认值一致（design.md M9 配置项取值策略）；
-        // maxConcurrentPlans 抬高到跟踪上限，避免引擎计划表只增不删导致长期运行后无法再启动。
+        // 配置口径与 orchestration-core 的文档默认值一致（design.md M9 配置项取值策略）。
+        // maxConcurrentPlans 与跟踪上限解耦：引擎计划在 abort/淘汰时显式 remove（见 #1 审查修复）。
         OrchestrationConfig config = new OrchestrationConfig(
                 true, MAX_TRACKED_PLANS, 50, 30000L, 30, 15, 3,
                 500.0, 100.0, 3, 2000.0, 10.0);
@@ -109,7 +117,8 @@ public class EmergencyOrchEngineService {
     public boolean startForPlan(Map<String, Object> plan, int scenarioType, int centerLat,
                                 int centerLon, int radius, List<Integer> droneIds,
                                 Integer tenantId) {
-        if (!enabled || plan == null || droneIds == null || droneIds.isEmpty()) {
+        if (!enabled || plan == null || droneIds == null || droneIds.isEmpty()
+                || !(plan.get("planId") instanceof Number)) {
             return false;
         }
         long cloudPlanId = ((Number) plan.get("planId")).longValue();
@@ -117,13 +126,20 @@ public class EmergencyOrchEngineService {
         tracked.put(cloudPlanId, tp);
         evictOverflow();
         inFlight.incrementAndGet();
-        executor.submit(() -> {
-            try {
-                startTracked(tp, scenarioType, centerLat, centerLon, radius, droneIds);
-            } finally {
-                inFlight.decrementAndGet();
-            }
-        });
+        try {
+            executor.submit(() -> {
+                try {
+                    startTracked(tp, scenarioType, centerLat, centerLon, radius, droneIds);
+                } finally {
+                    inFlight.decrementAndGet();
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            inFlight.decrementAndGet();
+            tracked.remove(cloudPlanId);
+            log.warn("M9 引擎执行器拒绝任务 cloudPlanId={}：{}", cloudPlanId, e.getMessage());
+            return false;
+        }
         return true;
     }
 
@@ -134,7 +150,8 @@ public class EmergencyOrchEngineService {
      */
     public Long startNow(Map<String, Object> plan, int scenarioType, int centerLat,
                          int centerLon, int radius, List<Integer> droneIds, Integer tenantId) {
-        if (!enabled || plan == null || droneIds == null || droneIds.isEmpty()) {
+        if (!enabled || plan == null || droneIds == null || droneIds.isEmpty()
+                || !(plan.get("planId") instanceof Number)) {
             return null;
         }
         long cloudPlanId = ((Number) plan.get("planId")).longValue();
@@ -146,31 +163,45 @@ public class EmergencyOrchEngineService {
 
     private Long startTracked(TrackedPlan tp, int scenarioType, int centerLat, int centerLon,
                               int radius, List<Integer> droneIds) {
+        if (tp.aborted) {
+            // abort 在启动前发生：不再创建引擎计划（竞态修复 #2）
+            return null;
+        }
+        long enginePlanId;
         try {
             // 引擎的覆盖规划在后台线程调用端口；TenantContext 必须显式绑定 plan 租户，
             // 否则 DeviceRegistry.get() 的可见性过滤会退化为「全局」（结构分析报告 E6）。
+            // PLAN_TENANT 是端口侧的独立硬过滤，不依赖 Spring 上下文链。
             Integer previous = TenantContext.getTenantId();
             TenantContext.setTenantId(tp.tenantId);
-            long enginePlanId;
+            PLAN_TENANT.set(tp.tenantId);
             try {
                 enginePlanId = engine.startOrchestration(
                         scenarioType, centerLat, centerLon, radius, droneIds);
             } finally {
                 TenantContext.setTenantId(previous);
+                PLAN_TENANT.remove();
             }
-            tp.enginePlanId = enginePlanId;
-            tp.plan.put("enginePlanId", enginePlanId);
-            project(tp);
-            return enginePlanId;
         } catch (Exception e) {
             // 诚实降级：引擎启动失败不改变云端台账（计划按既有语义停在初始阶段）
             log.warn("M9 引擎启动失败 cloudPlanId={}：{}", tp.cloudPlanId, e.getMessage());
             return null;
         }
+        tp.enginePlanId = enginePlanId;
+        if (tp.aborted) {
+            // start 期间收到 abort：立刻中止并回收引擎计划，不投影 RUNNING 状态
+            engine.abortOrchestration(enginePlanId);
+            engine.removePlan(enginePlanId);
+            tracked.remove(tp.cloudPlanId);
+            return null;
+        }
+        tp.plan.put("enginePlanId", enginePlanId);
+        project(tp);
+        return enginePlanId;
     }
 
     /**
-     * 中止云端计划对应的引擎计划（若存在），并做最后一次投影。
+     * 中止云端计划对应的引擎计划（若存在），并回收引擎计划表。
      *
      * @param cloudPlanId 云端计划 ID
      */
@@ -179,14 +210,22 @@ public class EmergencyOrchEngineService {
             return;
         }
         TrackedPlan tp = tracked.remove(cloudPlanId);
-        if (tp == null || tp.enginePlanId == null) {
+        if (tp == null) {
+            return;
+        }
+        tp.aborted = true;
+        Long enginePlanId = tp.enginePlanId;
+        if (enginePlanId == null) {
+            // 启动尚未完成：由 startTracked 在创建后立即中止（竞态修复 #2）
             return;
         }
         try {
-            engine.abortOrchestration(tp.enginePlanId);
+            engine.abortOrchestration(enginePlanId);
             project(tp);
         } catch (Exception e) {
             log.warn("M9 引擎中止失败 cloudPlanId={}：{}", cloudPlanId, e.getMessage());
+        } finally {
+            engine.removePlan(enginePlanId);
         }
     }
 
@@ -235,6 +274,19 @@ public class EmergencyOrchEngineService {
         return tracked.size();
     }
 
+    /** 引擎侧事件日志（测试/诊断用；计划不存在返回空列表）。 */
+    public List<String> engineEvents(long cloudPlanId) {
+        TrackedPlan tp = tracked.get(cloudPlanId);
+        if (!enabled || tp == null || tp.enginePlanId == null) {
+            return List.of();
+        }
+        OrchestrationPlan ep = engine.getPlan(tp.enginePlanId);
+        if (ep == null) {
+            return List.of();
+        }
+        return new ArrayList<>(ep.getEventLog());
+    }
+
     // =====================================================================
     // 机队状态端口实现（只读）
     // =====================================================================
@@ -242,20 +294,26 @@ public class EmergencyOrchEngineService {
     /**
      * {@link FleetStateProvider} 实现：DeviceRegistry 快照 → DroneInfo。
      * <p>
-     * 跳过位置未知（NaN）的无人机（无法参与覆盖规划）；电量未知按 100% 处理；
-     * 基站能力沿用引擎默认的 LTE+WiFi。调用线程的 TenantContext 已由 startTracked 绑定。
+     * 过滤规则：离线、位置未知（NaN）、不属于 plan 租户的无人机跳过（无法参与覆盖规划）；
+     * 电量未知按 100% 处理；基站能力沿用引擎默认的 LTE+WiFi。
      */
     private List<DroneInfo> snapshotFleet(List<Integer> droneIds) {
         List<DroneInfo> out = new ArrayList<>();
         Set<Integer> cellTypes = new HashSet<>();
         cellTypes.add(1);
         cellTypes.add(2);
+        Integer planTenant = PLAN_TENANT.get();
         for (Integer id : droneIds) {
             if (id == null) {
                 continue;
             }
+            // 显式租户硬过滤（不依赖 registry.get 的内部可见性链）
+            Integer owner = registry.tenantOf(id);
+            if (planTenant != null && !planTenant.equals(owner)) {
+                continue;
+            }
             DroneSnapshot s = registry.get(id);
-            if (s == null || Double.isNaN(s.lat) || Double.isNaN(s.lon)) {
+            if (s == null || !s.online || Double.isNaN(s.lat) || Double.isNaN(s.lon)) {
                 continue;
             }
             int battery = s.battery < 0 ? 100 : Math.min(100, s.battery);
@@ -268,7 +326,14 @@ public class EmergencyOrchEngineService {
     // 计划投影
     // =====================================================================
 
-    /** 把引擎计划状态写回云端 plan Map（字段形状与既有台账一致）。 */
+    /**
+     * 把引擎计划状态写回云端 plan Map（字段形状与既有台账一致）。
+     * <p>
+     * 只投影「五阶段状态 + 当前阶段 + 覆盖率」。<b>不投影 connectRate</b>：
+     * 引擎在 mesh/cell/sat 全 null 时仍写 connectRate=100（占位假值），
+     * 投影出去会把「没有组网证据」显示成「100% 连通」（PR2 审查 Important #5）。
+     * 连通率待 PR3/4 接入真实拓扑观测后再投影。
+     */
     @SuppressWarnings("unchecked")
     private void project(TrackedPlan tp) {
         if (engine == null || tp.enginePlanId == null) {
@@ -295,7 +360,6 @@ public class EmergencyOrchEngineService {
         plan.put("phase", ep.getCurrentPhaseIndex());
         plan.put("phaseStatus", ep.getCurrentPhaseState().getStatus().ordinal());
         plan.put("coverageRate", ep.getCoverageRate());
-        plan.put("connectRate", ep.getConnectRate());
     }
 
     private static long durationMs(OrchestrationState st) {
@@ -313,6 +377,7 @@ public class EmergencyOrchEngineService {
         final Map<String, Object> plan;
         final Integer tenantId;
         volatile Long enginePlanId;
+        volatile boolean aborted;
 
         TrackedPlan(long cloudPlanId, Map<String, Object> plan, Integer tenantId) {
             this.cloudPlanId = cloudPlanId;
@@ -325,8 +390,13 @@ public class EmergencyOrchEngineService {
         if (tracked.size() <= MAX_TRACKED_PLANS) {
             return;
         }
-        // 简单上限保护：移除最早插入的记录（ConcurrentHashMap 无序，按 cloudPlanId 最小者）
-        tracked.keySet().stream().sorted().findFirst()
-                .ifPresent(tracked::remove);
+        // 简单上限保护：移除最早插入的记录（ConcurrentHashMap 无序，按 cloudPlanId 最小者），
+        // 同时回收其引擎计划，避免引擎 plans 表只增不减（审查 #1）。
+        tracked.keySet().stream().sorted().findFirst().ifPresent(cloudPlanId -> {
+            TrackedPlan removed = tracked.remove(cloudPlanId);
+            if (removed != null && removed.enginePlanId != null) {
+                engine.removePlan(removed.enginePlanId);
+            }
+        });
     }
 }
