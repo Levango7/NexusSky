@@ -10,6 +10,7 @@ import io.aerofleet.cloud.inspection.InspectionTaskService;
 import io.aerofleet.cloud.inspection.Waypoint;
 import io.aerofleet.cloud.mission.common.DroneCommandService;
 import io.aerofleet.cloud.mission.common.MissionItemRequest;
+import io.aerofleet.cloud.mission.common.MissionUploadResult;
 import io.aerofleet.mavlink.messages.MissionItemInt;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -194,7 +195,37 @@ public class UnattendedScheduler {
         long start = System.currentTimeMillis();
         boolean airborneSeen = false;
         String inspectionTaskId = null;
+        Long consumedApprovalId = null;
         try {
+            // 审批门在**任何现场动作之前**（用户决策 1A；两次独立审查后的设计）：
+            // QUEUED/DENIED 时不开门、不上传、不建巡检任务——机巢保持原状，无半执行现场；
+            // 人工批准后由下一次调度周期按完整生命周期执行（批准=授权令牌，不是盲发命令）。
+            java.util.Map<String, Object> gateParams = new java.util.LinkedHashMap<>();
+            gateParams.put("dockId", dock.id);
+            gateParams.put("scheduleId", s.id);
+            AutoCommandGate.Decision decision = autoGate.decide(
+                    sysid, "ARM_START_MISSION", "unattended-schedule", gateParams,
+                    parseTenant(dock.tenantId));
+            if (!decision.isAllowed()) {
+                run.finishedAt = System.currentTimeMillis();
+                run.result = decision.verdict() == AutoCommandGate.Decision.Verdict.QUEUED
+                        ? "BLOCKED_PENDING_APPROVAL"
+                        : "BLOCKED_BY_APPROVAL_GATE";
+                run.reason = "approval " + decision.verdict() + ": " + decision.reason()
+                        + (decision.approvalId() != null
+                        ? " approvalId=" + decision.approvalId() : "");
+                runLogs.save(run);
+                s.lastResult = run.result;
+                schedules.save(s);
+                log.warn("unattended schedule blocked by approval gate: dock={} schedule={} sysid={} "
+                                + "verdict={} approvalId={} reason={}（未开门/未上传/未 arm）",
+                        dock.sn, s.id, sysid, decision.verdict(), decision.approvalId(),
+                        decision.reason());
+                return;
+            }
+            // 已消费人工批准（approvalId 非空）或逃生阀关闭（null）：执行完整生命周期
+            consumedApprovalId = decision.approvalId();
+
             dockService.sendCommand(dock.id, DockCommand.OPEN_DOOR);
             waitForState(dock.id, DockState.OPEN, 30_000);
 
@@ -206,35 +237,22 @@ public class UnattendedScheduler {
                 requests = missionFrom(s, dock);
             }
             List<MissionItemInt> items = droneCmd.toMissionItems(requests, sysid);
-            droneCmd.uploadMission(sysid, items);
-            // 危险动作（ARM/启动任务）经审批工作流（2026-12-01，用户决策 1A）：
-            // 无人值守的自动起飞必须有可见的人工确认痕迹。QUEUED=已落 PENDING 申请单；
-            // DENIED=该类动作无审批执行实现（保持拒绝）；ALLOWED=逃生阀关闭时的放行。
-            java.util.Map<String, Object> gateParams = new java.util.LinkedHashMap<>();
-            gateParams.put("dockId", dock.id);
-            gateParams.put("scheduleId", s.id);
-            if (inspectionTaskId != null) {
-                gateParams.put("inspectionTaskId", inspectionTaskId);
-            }
-            AutoCommandGate.Decision decision = autoGate.decide(
-                    sysid, "ARM_START_MISSION", "unattended-schedule", gateParams,
-                    parseTenant(dock.tenantId));
-            if (!decision.isAllowed()) {
-                run.result = decision.verdict() == AutoCommandGate.Decision.Verdict.QUEUED
-                        ? "BLOCKED_PENDING_APPROVAL"
-                        : "BLOCKED_BY_APPROVAL_GATE";
-                runLogs.save(run);
-                log.warn("unattended schedule blocked by approval gate: dock={} schedule={} sysid={} "
-                                + "verdict={} approvalId={} reason={}"
-                                + "（任务已上传未启动，需人工批准或置 require-approval=false）",
-                        dock.sn, s.id, sysid, decision.verdict(), decision.approvalId(),
-                        decision.reason());
-                return;
+            MissionUploadResult upload = droneCmd.uploadMission(sysid, items);
+            if (upload == null || !"ok".equals(upload.status())) {
+                // 围栏拒绝/超时只返回 failure 不抛异常：必须显式检查，否则批准后
+                // 会 arm 并启动机上旧任务/空任务（审查 Critical #1）。
+                throw new IllegalStateException("mission upload failed: "
+                        + (upload == null ? "null result" : upload.error()));
             }
             droneCmd.arm(sysid);
             droneCmd.startMission(sysid);
-            log.info("unattended mission started dock={} schedule={} sysid={} inspectionTask={}",
-                    dock.sn, s.id, sysid, inspectionTaskId);
+            if (consumedApprovalId != null) {
+                autoGate.recordApprovalAttempt(consumedApprovalId, true,
+                        "arm+startMission accepted (dock=" + dock.sn + ")");
+            }
+            log.info("unattended mission started dock={} schedule={} sysid={} inspectionTask={} "
+                            + "approval={}",
+                    dock.sn, s.id, sysid, inspectionTaskId, consumedApprovalId);
 
             long deadline = start + props.getUnattendedFlightTimeoutMin() * 60_000L;
             while (System.currentTimeMillis() < deadline) {
@@ -280,6 +298,10 @@ public class UnattendedScheduler {
                 inspectionTasks.failTask(inspectionTaskId, e.getMessage());
             }
             closeDoorQuietly(dock.id);
+            if (consumedApprovalId != null) {
+                // 已消费的批准对应一次执行尝试失败：申请单 FAILED，需重新批准后才能再自动执行
+                autoGate.recordApprovalAttempt(consumedApprovalId, false, e.getMessage());
+            }
             log.warn("unattended mission failed dock={}: {}", dock.sn, e.getMessage());
         }
     }

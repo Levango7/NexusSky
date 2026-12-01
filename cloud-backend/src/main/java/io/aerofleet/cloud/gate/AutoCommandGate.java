@@ -90,11 +90,19 @@ public class AutoCommandGate {
             return new Decision(Decision.Verdict.ALLOWED, null, "approval gate disabled");
         }
         if (approvalService == null || !approvalService.supports(action)) {
-            log.warn("自动命令被拒绝（无可审批执行实现）：sysid={} action={} source={} "
-                            + "（该类动作暂不允许自动执行，需人工经 GCS/API 下发）",
+            log.warn("自动命令被拒绝（该动作未纳入审批管理）：sysid={} action={} source={} "
+                            + "（不得自动执行；需人工经 GCS/API 下发）",
                     sysid, action, source);
             return new Decision(Decision.Verdict.DENIED, null,
-                    "no executable approval handler for " + action);
+                    "action is not approval-managed: " + action);
+        }
+        // 先消费已批准且未执行的申请单（人工批准后的下一周期按完整生命周期执行）
+        ApprovalRequest approved =
+                approvalService.consumeApproved(sysid, action, source, params, tenantId);
+        if (approved != null) {
+            log.info("自动命令使用已批准申请单执行：approval={} sysid={} action={} source={}",
+                    approved.getId(), sysid, action, source);
+            return new Decision(Decision.Verdict.ALLOWED, approved.getId(), "approved");
         }
         ApprovalRequest request = approvalService.submit(sysid, action, source, params, tenantId);
         if (request == null) {
@@ -105,6 +113,15 @@ public class AutoCommandGate {
         log.info("自动命令已入审批队列：approval={} sysid={} action={} source={}",
                 request.getId(), sysid, action, source);
         return new Decision(Decision.Verdict.QUEUED, request.getId(), "pending human approval");
+    }
+
+    /**
+     * 回写一次执行尝试结果（由消费了批准/逃生阀放行的自动路径调用）。
+     */
+    public void recordApprovalAttempt(Long approvalId, boolean success, String detail) {
+        if (approvalId != null && approvalService != null) {
+            approvalService.recordAttempt(approvalId, success, detail);
+        }
     }
 
     /**

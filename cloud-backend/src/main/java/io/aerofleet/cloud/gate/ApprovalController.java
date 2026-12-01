@@ -1,6 +1,7 @@
 package io.aerofleet.cloud.gate;
 
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException;
+import io.aerofleet.cloud.security.ApiKeyContext;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
 import io.aerofleet.cloud.security.TenantContext;
@@ -52,11 +53,12 @@ public class ApprovalController {
     public ResponseEntity<Map<String, Object>> list(
             @RequestParam(value = "status", required = false) String status) {
         ApprovalRequest.Status filter = parseStatus(status);
-        List<ApprovalRequest> requests =
-                service.list(filter, TenantContext.getEffectiveTenantId());
+        Integer tenant = TenantContext.getEffectiveTenantId();
+        List<ApprovalRequest> requests = service.list(filter, tenant);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("approvals", requests);
-        result.put("pending", service.pendingCount());
+        // 按可见范围计数（不能泄露其他租户的待批数量）
+        result.put("pending", service.pendingCount(tenant));
         return ResponseEntity.ok(result);
     }
 
@@ -70,15 +72,19 @@ public class ApprovalController {
         return ResponseEntity.ok(approvalView(request));
     }
 
-    /** 批准并执行。 */
+    /** 批准（仅标记 APPROVED；下一次调度周期按完整生命周期执行）。 */
     @PostMapping("/{id}/approve")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> approve(
             @PathVariable("id") long id,
             @RequestBody(required = false) Map<String, Object> body,
             HttpServletRequest httpRequest) {
-        String reason = str(body, "reason");
         String approver = resolveUser(httpRequest);
+        if (approver == null) {
+            return ResponseEntity.status(401).body(
+                    Map.of("error", "cannot identify approver (no JWT subject / API key id)"));
+        }
+        String reason = capReason(str(body, "reason"));
         ApprovalService.Outcome outcome = service.approve(
                 id, approver, reason, httpRequest.getRemoteAddr(),
                 TenantContext.getEffectiveTenantId());
@@ -92,8 +98,12 @@ public class ApprovalController {
             @PathVariable("id") long id,
             @RequestBody(required = false) Map<String, Object> body,
             HttpServletRequest httpRequest) {
-        String reason = str(body, "reason");
         String approver = resolveUser(httpRequest);
+        if (approver == null) {
+            return ResponseEntity.status(401).body(
+                    Map.of("error", "cannot identify approver (no JWT subject / API key id)"));
+        }
+        String reason = capReason(str(body, "reason"));
         ApprovalService.Outcome outcome = service.reject(
                 id, approver, reason, httpRequest.getRemoteAddr(),
                 TenantContext.getEffectiveTenantId());
@@ -123,19 +133,36 @@ public class ApprovalController {
         return v == null ? null : v.toString();
     }
 
-    /** 从 Authorization: Bearer JWT 提取操作人；API Key / 未认证时降级标识。 */
+    /** 说明文本上限（进审计 detail，防止超长输入） */
+    private static String capReason(String reason) {
+        if (reason == null) {
+            return null;
+        }
+        return reason.length() > 500 ? reason.substring(0, 500) + "..." : reason;
+    }
+
+    /**
+     * 解析操作人：JWT subject 优先；API Key 认证取 keyId；两者都不可解析时返回 null
+     * （调用方拒绝——审批是安全动作，不接受匿名/不可归属的操作人）。
+     */
     private String resolveUser(HttpServletRequest request) {
         String header = request.getHeader("Authorization");
-        if (header == null || !header.startsWith("Bearer ")) {
-            return "api-key-client";
+        if (header != null && header.startsWith("Bearer ")) {
+            try {
+                Jwt jwt = jwtDecoder.decode(header.substring(7));
+                String subject = jwt.getSubject();
+                if (subject != null && !subject.isEmpty()) {
+                    return subject;
+                }
+            } catch (Exception e) {
+                return null; // Bearer 存在但无效：不降级成可执行身份
+            }
         }
-        try {
-            Jwt jwt = jwtDecoder.decode(header.substring(7));
-            String subject = jwt.getSubject();
-            return subject != null && !subject.isEmpty() ? subject : "unknown";
-        } catch (Exception e) {
-            return "unknown";
+        String keyId = ApiKeyContext.getKeyId();
+        if (keyId != null && !keyId.isEmpty()) {
+            return "apikey:" + keyId;
         }
+        return null;
     }
 
     private static Map<String, Object> approvalView(ApprovalRequest r) {
@@ -166,7 +193,6 @@ public class ApprovalController {
             case NOT_FOUND -> ResponseEntity.status(404)
                     .body(Map.of("error", "approval not found"));
             case CONFLICT -> ResponseEntity.status(409).body(body);
-            case APPROVED_EXECUTION_FAILED -> ResponseEntity.status(502).body(body);
             default -> ResponseEntity.ok(body);
         };
     }

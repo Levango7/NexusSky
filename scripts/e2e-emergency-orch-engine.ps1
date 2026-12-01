@@ -59,6 +59,17 @@ try {
     $stale = Stop-E2eStaleProcesses -Marker $Marker
     if ($stale -gt 0) { Write-Host "  清理残留进程 $stale 个" -ForegroundColor Yellow }
 
+    # 端口预检：残留/常驻服务占用会让本轮假失败（先于构建，快速判错）
+    foreach ($port in @($BackendPort, $Sim1Port, $Sim2Port)) {
+        $udp = Get-NetUDPEndpoint -LocalPort $port -ErrorAction SilentlyContinue
+        $tcp = Get-NetTCPConnection -LocalPort $port -ErrorAction SilentlyContinue
+        if ($udp -or $tcp) {
+            Write-Host "  [FAIL] 端口 $port 已被占用（UDP/TCP 监听）" -ForegroundColor Red
+            $Fail++
+            throw "port busy: $port"
+        }
+    }
+
     # ---- 0. 构建缺失 jar ----
     $backendJar = Get-E2eJar -Root $Root -Module 'cloud-backend' -Jar 'aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar'
     $simJar = Get-E2eJar -Root $Root -Module 'drone-sim' -Jar 'aerofleet-drone-sim-0.1.0-SNAPSHOT-shaded.jar'

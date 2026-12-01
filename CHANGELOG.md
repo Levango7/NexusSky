@@ -10,23 +10,28 @@
 
 ### 改
 
-- **审批申请单 + `ApprovalService`**：PENDING→APPROVED/REJECTED/EXPIRED/FAILED；
-  去重（同目标+动作+来源+租户）、PENDING 上限（满则拒绝，fail-closed）、
-  TTL 过期扫描、租户可见性过滤；每个迁移写审计哈希链。
+- **审批申请单 + `ApprovalService`（异步消费语义）**：PENDING→APPROVED/REJECTED/
+  EXPIRED/FAILED；批准只标记授权，**不在批准线程执行命令**；下一次调度周期
+  `consumeApproved` 命中后由无人值守编排按完整生命周期执行（开门→上传→arm→起飞→
+  监测→关门），结果经 `recordAttempt` 回写（成功 executed=true；失败 FAILED 需重新批准）。
+- **有界与一致性**：去重键含参数快照（dockId/scheduleId）；PENDING 上限（fail-closed）、
+  TTL + 批准时锁内复核过期、终态保留期清理；每个状态迁移写审计哈希链；
+  租户可见性过滤（列表/查询/批准/待批计数同口径）。
 - **`ApprovalController`**：`GET/POST /api/v1/approvals`（OBSERVER 查询、
-  OPERATOR 批准/拒绝；409=重复决策、404=不存在/不可见、502=执行失败不假成功）。
-- **`ApprovedCommandExecutor`**：仅 `ARM_START_MISSION`（arm+startMission；
-  任务在 upload 时已过围栏预检，ARM 在命令内部再次预检）。
-- **`AutoCommandGate.decide` 三态**：ALLOWED（逃生阀关闭）/ QUEUED（已入审批队列）/
-  DENIED（无执行实现/队列满）；调用方（无人值守调度、自动避障）适配。
-  自动避障 `DO_REPOSITION` 因目标坐标尚未计算，保持 DENIED（重开条件见决策文档）。
-- **测试 +21**（ApprovalServiceTest 11 / ApprovalControllerTest 6 /
-  AutoCommandGateTest 6 替换旧 2）；全仓计数 6263→6284（cloud-backend 4012→4033）。
+  OPERATOR 批准/拒绝；401=身份不可归属、409=重复决策、404=不存在/不可见）。
+  操作人必须是 JWT subject 或 API Key ID（审计记 `apikey:<id>`），匿名/不可解析拒绝。
+- **`AutoCommandGate.decide` 三态**：ALLOWED（逃生阀/消费已批准单）/ QUEUED（入队）/
+  DENIED（未纳入审批管理/队列满）。无人值守路径把审批门放在**任何现场动作之前**：
+  QUEUED/DENIED 时不开门、不上传、不建巡检任务、run log 立即收口（无半执行现场）。
+  自动避障 `DO_REPOSITION` 因目标坐标尚未计算，未纳入审批管理（硬拒绝，重开条件见决策文档）。
+- **测试 +26**（ApprovalServiceTest 13 / ApprovalControllerTest 7 /
+  UnattendedSchedulerApprovalBlockedTest 2 / AutoCommandGateTest 6 替换旧 2）；
+  全仓计数 6263→6289（cloud-backend 4012→4038）。
 - **M9 多机 E2E 证据**：新增 `scripts/e2e-emergency-orch-engine.ps1`
-  （双 drone-sim + 云端引擎开启，五阶段 0–2 COMPLETED/3 RUNNING、覆盖率投影、
-  不投影假连通率、abort 收口）本机实跑 **19/19 PASS**（T2 级，零飞控命令）。
+  （双 drone-sim + 云端引擎开启，五阶段投影、覆盖率投影、不投影假连通率、abort 收口）
+  本机实跑 **17/17 PASS**（T2 级，零飞控命令；脚本含端口占用预检）。
 - **决策记录**：`docs/decisions-2026-12-01-approval-workflow.md`
-  （1A/2A/3A 裁决、接口语义、已知边界、重开条件）。
+  （1A/2A/3A 裁决、异步消费语义、已知边界、重开条件）。
 
 ## [Unreleased] — test(gcs-web): 覆盖率阈值门禁 + 36 个零测组件收口（#144）
 

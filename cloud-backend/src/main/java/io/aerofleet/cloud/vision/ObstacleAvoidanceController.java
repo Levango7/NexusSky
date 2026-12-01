@@ -145,8 +145,8 @@ public class ObstacleAvoidanceController {
                 case WAYPOINT_OFFSET -> {
                     // 位置变更属「危险动作」：经审批工作流（2026-12-01，决策 1A）。
                     // 注意：自动避障的 DO_REPOSITION 目标坐标尚未计算（p5/p6 占位 0，
-                    // 且 ArduPilot 需先切 GUIDED）⇒ 审批门对该动作返回 DENIED（无执行实现），
-                    // 保持与旧行为一致的硬拒绝；补齐目标计算与模式切换（PR3b）后才可批准执行。
+                    // 且 ArduPilot 需先切 GUIDED）⇒ 该动作未纳入审批管理，门返回 DENIED
+                    // （硬拒绝，不给"可批准执行"的假象）；补齐目标计算与模式切换（PR3b）后纳入。
                     double offsetDir = (directionDeg + 180) % 360;
                     java.util.Map<String, Object> gateParams = new java.util.LinkedHashMap<>();
                     gateParams.put("directionDeg", offsetDir);
@@ -155,8 +155,8 @@ public class ObstacleAvoidanceController {
                             sysid, "DO_REPOSITION", "obstacle-avoidance", gateParams,
                             registry.tenantOf(sysid));
                     if (!decision.isAllowed()) {
-                        status.lastMode = AvoidanceMode.WAYPOINT_OFFSET;
-                        log.info("obstacle avoidance: sysid={} HIGH WAYPOINT_OFFSET 被审批门拒绝/挂起"
+                        // DENY/QUEUED 均未下发命令：不置 lastMode，避免状态接口显示"避让中"
+                        log.info("obstacle avoidance: sysid={} HIGH WAYPOINT_OFFSET 被拒绝"
                                         + "（verdict={} reason={}）",
                                 sysid, decision.verdict(), decision.reason());
                         break;

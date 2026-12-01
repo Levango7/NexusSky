@@ -12,33 +12,17 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>两代语义都钉住：
  * <ul>
- *   <li>2026-11-30 旧接口 {@code allowDangerousAutoCommand}：默认拒绝、显式关闭放行；</li>
- *   <li>2026-12-01 审批工作流 {@code decide}（用户决策 1A）：有执行实现的动作入 PENDING
- *       队列（QUEUED + approvalId），无执行实现的动作保持 DENIED，逃生阀关闭时 ALLOWED。</li>
+ *   <li>2026-11-30 旧接口 allowDangerousAutoCommand：默认拒绝、显式关闭放行；</li>
+ *   <li>2026-12-01 审批工作流 decide（用户决策 1A）：首次 → QUEUED；
+ *       人工批准后下一次 decide 消费批准 → ALLOWED（携带 approvalId）；
+ *       执行回写后再次 decide → 重新入队；未纳入审批管理的动作保持 DENIED。</li>
  * </ul>
  */
-@DisplayName("自动命令审批门：拒绝 / 入队 / 放行")
+@DisplayName("自动命令审批门：拒绝 / 入队 / 消费批准 / 放行")
 class AutoCommandGateTest {
 
-    /** 支持 ARM_START_MISSION 的桩执行器。 */
-    private static final class FakeExecutor extends ApprovedCommandExecutor {
-        FakeExecutor() {
-            super(null);
-        }
-
-        @Override
-        public boolean supports(String action) {
-            return "ARM_START_MISSION".equals(action);
-        }
-
-        @Override
-        public String execute(ApprovalRequest request) {
-            return "accepted";
-        }
-    }
-
     private static ApprovalService approvalService() {
-        return new ApprovalService(new FakeExecutor(), 300, 100, 3600);
+        return new ApprovalService(300, 100, 3600);
     }
 
     @Test
@@ -70,26 +54,42 @@ class AutoCommandGateTest {
     }
 
     @Test
-    @DisplayName("decide：有执行实现的动作 → QUEUED + 可查询的 PENDING 申请单（去重）")
-    void decideQueuesExecutableAction() {
+    @DisplayName("decide：首次 QUEUED → 批准后 ALLOWED（消费批准）→ 执行回写后重新 QUEUED")
+    void decideQueuesThenConsumesApproval() {
         AutoCommandGate gate = new AutoCommandGate(true);
-        gate.approvalService = approvalService();
+        ApprovalService approvals = approvalService();
+        gate.approvalService = approvals;
+        Map<String, Object> params = Map.of("dockId", 1L, "scheduleId", 2L);
 
         AutoCommandGate.Decision first =
-                gate.decide(9, "ARM_START_MISSION", "unattended-schedule", Map.of("dockId", 1L), 7);
+                gate.decide(9, "ARM_START_MISSION", "unattended-schedule", params, 7);
         assertThat(first.verdict()).isEqualTo(AutoCommandGate.Decision.Verdict.QUEUED);
         assertThat(first.approvalId()).isNotNull();
-        assertThat(gate.approvalService.get(first.approvalId(), 7)).isNotNull();
 
+        // 重复请求去重
         AutoCommandGate.Decision again =
-                gate.decide(9, "ARM_START_MISSION", "unattended-schedule", Map.of("dockId", 1L), 7);
+                gate.decide(9, "ARM_START_MISSION", "unattended-schedule", params, 7);
         assertThat(again.approvalId()).isEqualTo(first.approvalId());
-        assertThat(gate.approvalService.size()).isEqualTo(1);
+        assertThat(approvals.size()).isEqualTo(1);
+
+        // 批准后：下一次 decide 消费批准 → ALLOWED
+        approvals.approve(first.approvalId(), "alice", "ok", "", 7);
+        AutoCommandGate.Decision consumed =
+                gate.decide(9, "ARM_START_MISSION", "unattended-schedule", params, 7);
+        assertThat(consumed.verdict()).isEqualTo(AutoCommandGate.Decision.Verdict.ALLOWED);
+        assertThat(consumed.approvalId()).isEqualTo(first.approvalId());
+
+        // 执行成功回写后：不再消费，重新入队
+        gate.recordApprovalAttempt(consumed.approvalId(), true, "accepted");
+        AutoCommandGate.Decision requeued =
+                gate.decide(9, "ARM_START_MISSION", "unattended-schedule", params, 7);
+        assertThat(requeued.verdict()).isEqualTo(AutoCommandGate.Decision.Verdict.QUEUED);
+        assertThat(requeued.approvalId()).isNotEqualTo(first.approvalId());
     }
 
     @Test
-    @DisplayName("decide：无执行实现的动作（DO_REPOSITION）保持 DENIED，不入队")
-    void decideDeniesUnsupportedAction() {
+    @DisplayName("decide：未纳入审批管理的动作（DO_REPOSITION）保持 DENIED，不入队")
+    void decideDeniesUnmanagedAction() {
         AutoCommandGate gate = new AutoCommandGate(true);
         gate.approvalService = approvalService();
 

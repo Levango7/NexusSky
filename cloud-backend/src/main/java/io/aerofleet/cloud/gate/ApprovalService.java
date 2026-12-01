@@ -13,36 +13,42 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 自动命令审批服务（2026-12-01，用户决策 1A：全部需人工确认）。
  * <p>
- * 职责：自动路径的危险动作被 {@link AutoCommandGate} 拦截时，落一张 PENDING 申请单；
- * 人工经 REST 批准后由 {@link ApprovedCommandExecutor} 执行，拒绝/超时则终止。
- * 每个状态迁移都写审计哈希链（谁、何时、批/拒了什么、执行结果）。
+ * <b>异步消费语义</b>（两次独立审查后的设计）：
+ * <ol>
+ *   <li>自动路径（无人值守调度）在**任何现场动作之前**调用 {@link AutoCommandGate#decide}；</li>
+ *   <li>无可用批准 → 落 PENDING 申请单（QUEUED），本次运行直接结束（不开门、不上传、不 arm）；</li>
+ *   <li>人工经 REST 批准 → 申请单变 APPROVED（<b>不在 HTTP 线程里执行任何命令</b>）；</li>
+ *   <li>下一次调度周期：{@link #consumeApproved} 匹配到 APPROVED 且未执行的同键申请单 →
+ *       门返回 ALLOWED（携带 approvalId），自动路径按**完整生命周期**执行
+ *       （开门→上传→arm→起飞→监测→关门）；</li>
+ *   <li>执行结果经 {@link #recordAttempt} 回写申请单（成功 executed=true；失败 → FAILED），
+ *       失败后需重新批准才能再次自动执行。</li>
+ * </ol>
+ * 这样「批准」是授权令牌而非盲发命令：执行始终发生在编排的完整现场流程里，
+ * 不会出现"只 arm 不监测/不关门"或"对已在飞行的飞机重启航线"。
  * <p>
- * 语义要点：
- * <ul>
- *   <li><b>去重</b>：同 sysid+action+source+租户 已有 PENDING 时复用，避免调度循环刷屏；</li>
- *   <li><b>有界</b>：PENDING 超上限（默认 100）时新请求被拒（门侧回 DENIED，不静默丢弃）；</li>
- *   <li><b>TTL</b>：默认 300s 未处理自动 EXPIRED（后台清理），防止陈旧申请被误批；</li>
- *   <li><b>租户</b>：申请单携带提交方租户；列表/审批按有效租户过滤，非管理员看不到
- *       其他租户的申请（null 租户仅全局管理员可见）——与设备注册表可见性同口径。</li>
- * </ul>
+ * 语义要点：去重（同键+同参数）、PENDING 上限（fail-closed）、TTL 过期、终态保留期、
+ * 租户可见性；每个状态迁移写审计哈希链。
  */
 @Component
 public class ApprovalService {
 
     private static final Logger log = LoggerFactory.getLogger(ApprovalService.class);
 
+    /** 受审批管理的动作（有自动路径消费方，可按完整生命周期执行）。 */
+    private static final Set<String> APPROVAL_MANAGED_ACTIONS = Set.of("ARM_START_MISSION");
+
     /** 审批结果码（Controller 映射 HTTP 状态）。 */
     public enum Code {
-        /** 已批准且执行成功。 */
-        APPROVED_EXECUTED,
-        /** 已批准但执行失败（命令被拒/无 ACK）。 */
-        APPROVED_EXECUTION_FAILED,
+        /** 已批准（等待下一次调度周期消费执行）。 */
+        APPROVED,
         /** 已拒绝。 */
         REJECTED,
         /** 申请不存在/对当前租户不可见。 */
@@ -55,20 +61,17 @@ public class ApprovalService {
     public record Outcome(Code code, ApprovalRequest request) {
     }
 
-    private final ApprovedCommandExecutor executor;
-    private volatile AuditService auditService;
     private final int ttlSeconds;
     private final int maxPending;
-    /** 终态申请单保留期（秒）：超期清理，防止 requests 无限增长。 */
     private final int retentionSeconds;
+    private volatile AuditService auditService;
     private final AtomicLong idGenerator = new AtomicLong(1);
     private final ConcurrentHashMap<Long, ApprovalRequest> requests = new ConcurrentHashMap<>();
 
-    public ApprovalService(ApprovedCommandExecutor executor,
-                           @Value("${aerofleet.approval.ttl-seconds:300}") int ttlSeconds,
-                           @Value("${aerofleet.approval.max-pending:100}") int maxPending,
-                           @Value("${aerofleet.approval.retention-seconds:3600}") int retentionSeconds) {
-        this.executor = executor;
+    public ApprovalService(
+            @Value("${aerofleet.approval.ttl-seconds:300}") int ttlSeconds,
+            @Value("${aerofleet.approval.max-pending:100}") int maxPending,
+            @Value("${aerofleet.approval.retention-seconds:3600}") int retentionSeconds) {
         this.ttlSeconds = Math.max(1, ttlSeconds);
         this.maxPending = Math.max(1, maxPending);
         this.retentionSeconds = Math.max(1, retentionSeconds);
@@ -80,32 +83,31 @@ public class ApprovalService {
         this.auditService = auditService;
     }
 
-    /** 该动作是否有可审批的执行实现。 */
+    /** 该动作是否受审批管理（有消费方可按完整生命周期执行）。 */
     public boolean supports(String action) {
-        return executor.supports(action);
+        return action != null && APPROVAL_MANAGED_ACTIONS.contains(action);
     }
 
     /**
      * 创建（或复用）一张 PENDING 申请单。
+     * <p>
+     * 去重键 = sysid + action + source + 租户 + <b>参数快照</b>（dockId/scheduleId 等）：
+     * 不同 schedule 共用同一 sysid 时不会复用旧单，审批所见与将要执行的任务一致。
      *
      * @return 申请单；动作不支持或队列满时返回 null（调用方保持"拒绝"语义）
      */
-    public ApprovalRequest submit(int sysid, String action, String source,
-                                  Map<String, Object> params, Integer tenantId) {
+    public synchronized ApprovalRequest submit(int sysid, String action, String source,
+                                               Map<String, Object> params, Integer tenantId) {
         if (!supports(action)) {
             return null;
         }
-        // 去重：同目标 + 同动作 + 同来源 + 同租户 已有 PENDING 则复用
         for (ApprovalRequest existing : requests.values()) {
             if (existing.getStatus() == ApprovalRequest.Status.PENDING
-                    && existing.getSysid() == sysid
-                    && existing.getAction().equals(action)
-                    && Objects.equals(existing.getSource(), source)
-                    && Objects.equals(existing.getTenantId(), tenantId)) {
+                    && sameKey(existing, sysid, action, source, params, tenantId)) {
                 return existing;
             }
         }
-        if (pendingCount() >= maxPending) {
+        if (pendingCount(null) >= maxPending) {
             log.warn("审批队列已满（{}），拒绝新的自动命令申请 sysid={} action={} source={}",
                     maxPending, sysid, action, source);
             return null;
@@ -117,17 +119,57 @@ public class ApprovalService {
         requests.put(id, request);
         audit("system", "APPROVAL_REQUESTED", id,
                 "sysid=" + sysid + " action=" + action + " source=" + source
-                        + " tenant=" + tenantId + " ttl=" + ttlSeconds + "s", null);
+                        + " tenant=" + tenantId + " params=" + params + " ttl=" + ttlSeconds + "s",
+                null);
         log.info("自动命令申请已入队：approval={} sysid={} action={} source={} ttl={}s",
                 id, sysid, action, source, ttlSeconds);
         return request;
     }
 
     /**
-     * 查询申请单（按有效租户过滤）。
+     * 消费一张已批准且未执行的申请单（由自动路径在完整生命周期开始前调用）。
      *
-     * @param statusFilter 可选状态过滤；null=全部
-     * @param effectiveTenant 有效租户（null=全局管理员；{@link TenantContext#NO_ACCESS}=无权）
+     * @return 匹配的 APPROVED 申请单；无可用批准时返回 null（调用方应走 submit/QUEUED）
+     */
+    public synchronized ApprovalRequest consumeApproved(int sysid, String action, String source,
+                                                       Map<String, Object> params, Integer tenantId) {
+        for (ApprovalRequest r : requests.values()) {
+            if (r.getStatus() == ApprovalRequest.Status.APPROVED
+                    && !r.isExecuted()
+                    && sameKey(r, sysid, action, source, params, tenantId)) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 回写一次执行尝试的结果（由自动路径在 arm+startMission 被接受/失败时调用）。
+     * <p>
+     * 成功 → executed=true（仍 APPROVED）；失败 → FAILED + executionError，需重新批准。
+     * 非 APPROVED 或已执行的申请单忽略（幂等）。
+     */
+    public void recordAttempt(long id, boolean success, String detail) {
+        ApprovalRequest r = requests.get(id);
+        if (r == null) {
+            return;
+        }
+        synchronized (r) {
+            if (r.getStatus() != ApprovalRequest.Status.APPROVED || r.isExecuted()) {
+                return;
+            }
+            r.setExecuted(true);
+            if (!success) {
+                r.setStatus(ApprovalRequest.Status.FAILED);
+                r.setExecutionError(detail);
+            }
+        }
+        audit("system", success ? "APPROVAL_EXECUTED" : "APPROVAL_EXECUTION_FAILED", id,
+                "sysid=" + r.getSysid() + " action=" + r.getAction() + " detail=" + detail, null);
+    }
+
+    /**
+     * 查询申请单（按有效租户过滤）。
      */
     public List<ApprovalRequest> list(ApprovalRequest.Status statusFilter, Integer effectiveTenant) {
         List<ApprovalRequest> out = new ArrayList<>();
@@ -150,10 +192,10 @@ public class ApprovalService {
     }
 
     /**
-     * 批准并执行申请单。
+     * 批准（仅标记 APPROVED；执行由下一次调度周期按完整生命周期完成）。
      *
      * @param id              申请单 ID
-     * @param approver        批准人（JWT subject）
+     * @param approver        批准人（JWT subject / API Key ID，已由 Controller 保证可解析）
      * @param reason          批准说明（可空）
      * @param ip              客户端 IP（审计）
      * @param effectiveTenant 有效租户
@@ -168,30 +210,27 @@ public class ApprovalService {
             if (r.getStatus() != ApprovalRequest.Status.PENDING) {
                 return new Outcome(Code.CONFLICT, r);
             }
+            long now = System.currentTimeMillis();
+            if (now > r.getExpiresAt()) {
+                // 过期扫描有间隔（默认 30s）：锁内复核，避免"已过期仍被批准"
+                r.setStatus(ApprovalRequest.Status.EXPIRED);
+                r.setDecidedAt(now);
+                r.setDecisionReason("expired before approve");
+                audit(approver, "APPROVAL_EXPIRED", id,
+                        "sysid=" + r.getSysid() + " expired before approve", ip);
+                return new Outcome(Code.CONFLICT, r);
+            }
             r.setStatus(ApprovalRequest.Status.APPROVED);
             r.setDecidedBy(approver);
-            r.setDecidedAt(System.currentTimeMillis());
+            r.setDecidedAt(now);
             r.setDecisionReason(reason);
         }
         audit(approver, "APPROVAL_APPROVED", id,
                 "sysid=" + r.getSysid() + " action=" + r.getAction()
                         + " reason=" + reason, ip);
-        try {
-            String detail = executor.execute(r);
-            r.setExecuted(true);
-            r.setExecutionError(null);
-            audit(approver, "APPROVAL_EXECUTED", id, detail, ip);
-            return new Outcome(Code.APPROVED_EXECUTED, r);
-        } catch (Exception e) {
-            // 已批准但执行失败：状态 FAILED，不假成功
-            r.setStatus(ApprovalRequest.Status.FAILED);
-            r.setExecutionError(e.getMessage());
-            audit(approver, "APPROVAL_EXECUTION_FAILED", id,
-                    "sysid=" + r.getSysid() + " error=" + e.getMessage(), ip);
-            log.warn("已批准自动命令执行失败：approval={} sysid={} error={}",
-                    id, r.getSysid(), e.getMessage());
-            return new Outcome(Code.APPROVED_EXECUTION_FAILED, r);
-        }
+        log.info("自动命令申请已批准（等待下一次调度周期执行）：approval={} sysid={} by={}",
+                id, r.getSysid(), approver);
+        return new Outcome(Code.APPROVED, r);
     }
 
     /** 拒绝申请单。 */
@@ -219,10 +258,7 @@ public class ApprovalService {
     }
 
     /**
-     * 后台清理：PENDING 超时 → EXPIRED；终态申请单超过保留期 → 移除（默认每 30s 一次，可配）。
-     * <p>
-     * 审计哈希链保留历史，内存态申请单只需覆盖「近期可查」窗口——否则 requests
-     * 会随运行时长无限增长（安全审查项：有界资源）。
+     * 后台清理：PENDING 超时 → EXPIRED；终态申请单超过保留期 → 移除。
      */
     @Scheduled(fixedDelayString = "${aerofleet.approval.cleanup-interval-ms:30000}")
     public void expirePending() {
@@ -244,7 +280,6 @@ public class ApprovalService {
                     "sysid=" + r.getSysid() + " action=" + r.getAction()
                             + " ttl=" + ttlSeconds + "s", null);
         }
-        // 终态保留期清理（按 decidedAt/createdAt）
         long cutoff = now - retentionSeconds * 1000L;
         requests.entrySet().removeIf(e -> {
             ApprovalRequest r = e.getValue();
@@ -256,11 +291,15 @@ public class ApprovalService {
         });
     }
 
-    /** 当前 PENDING 数量。 */
-    public int pendingCount() {
-        return (int) requests.values().stream()
-                .filter(r -> r.getStatus() == ApprovalRequest.Status.PENDING)
-                .count();
+    /** 可见范围内 PENDING 数量（Controller 的 pending 计数用；null=全局管理员）。 */
+    public int pendingCount(Integer effectiveTenant) {
+        int n = 0;
+        for (ApprovalRequest r : requests.values()) {
+            if (r.getStatus() == ApprovalRequest.Status.PENDING && visibleTo(r, effectiveTenant)) {
+                n++;
+            }
+        }
+        return n;
     }
 
     /** 全部申请单数量（测试/诊断）。 */
@@ -271,6 +310,15 @@ public class ApprovalService {
     // =====================================================================
     // 内部
     // =====================================================================
+
+    private static boolean sameKey(ApprovalRequest r, int sysid, String action, String source,
+                                   Map<String, Object> params, Integer tenantId) {
+        return r.getSysid() == sysid
+                && r.getAction().equals(action)
+                && Objects.equals(r.getSource(), source)
+                && Objects.equals(r.getTenantId(), tenantId)
+                && Objects.equals(r.getParams(), params == null ? Map.of() : params);
+    }
 
     private boolean visibleTo(ApprovalRequest r, Integer effectiveTenant) {
         if (effectiveTenant == null) {
