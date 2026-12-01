@@ -26,9 +26,9 @@
   保留旧值）；**未归属机巢不再被 OSD 认领**（低可信输入不得改归属，需管理员显式绑定）。
 - **`DockController` OSD 写入口**：先过租户可见性（`getVisibleBySn`，不可见=404），
   不能凭 sn 写别家机巢状态/温度/电量/绑定。
-- **`DeviceProvisioningController` 属主作用域**：跨租户改归属、预登记未知 sysid
-  （`POST /devices`）、撤销别家设备（`DELETE /devices`）只允许全局管理员；租户 ADMIN
-  只能操作本租户设备（不可见=404，不泄露存在性），堵住「预挂/改归属→绑定 dock」绕过链。
+- **`DeviceProvisioningController` 属主作用域**：跨租户改归属、跨租户预登记未知 sysid、
+  撤销别家设备只允许全局管理员；租户 ADMIN 可将未知 sysid 预登记到**本租户**
+  （自服务上线腿），但不能改别家设备归属（不可见=404，不泄露存在性）。
 - **`DockController` 新增 `PUT /api/v1/docks/{id}/tenant`**（ADMIN）：OSD 不再认领后，
   未归属机巢的绑定/纠错唯一入口；已绑定飞机时新租户必须与飞机归属一致。
   端点总数 433→434（PUT 17→18）。

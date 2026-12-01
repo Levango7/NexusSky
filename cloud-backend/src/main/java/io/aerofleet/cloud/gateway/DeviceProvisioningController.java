@@ -92,21 +92,16 @@ public class DeviceProvisioningController {
         }
 
         boolean created;
-        // 非全局管理员不得预登记「未知 sysid」（抢注未来飞机/跨租户挂靠），
-        // 也不得把设备挂到别的租户（安全审查 PR3b-1）。
+        // 非全局管理员：预登记「未知 sysid」只允许挂到**自己**租户（自服务上线腿）；
+        // 不能改别家设备的归属（安全审查 PR3b-1）。
         Integer scope = TenantContext.getEffectiveTenantId();
         if (scope != null) {
-            if (!registry.isKnownDevice(sysid)) {
-                return errorResponse(HttpStatus.FORBIDDEN,
-                        "provisioning a new device requires global admin; "
-                                + "tenant admin may only confirm known devices");
-            }
-            if (!scope.equals(registry.tenantOf(sysid))) {
-                return errorResponse(HttpStatus.NOT_FOUND, "device unknown: sysid=" + sysid);
-            }
             if (tenantId != null && !tenantId.equals(scope)) {
                 return errorResponse(HttpStatus.FORBIDDEN,
                         "cannot assign device to another tenant");
+            }
+            if (registry.isKnownDevice(sysid) && !scope.equals(registry.tenantOf(sysid))) {
+                return errorResponse(HttpStatus.NOT_FOUND, "device unknown: sysid=" + sysid);
             }
         }
         try {

@@ -88,14 +88,22 @@ class DeviceProvisioningControllerTest {
     }
 
     @Test
-    @DisplayName("POST 租户 ADMIN 不得预登记未知 sysid（403），也不能挂到别的租户")
-    void tenantAdminCannotProvisionUnknownDevice() throws Exception {
+    @DisplayName("POST 租户 ADMIN：未知 sysid 只能挂自己租户（跨租户 403）；已知别家设备 404")
+    void tenantAdminProvisionScope() throws Exception {
         TenantContext.setTenantId(1);
+        // 未知 sysid + 自己租户：允许（自服务上线腿）
         mockMvc.perform(post("/api/v1/devices/77")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"tenantId\":1}"))
+                .andExpect(status().isCreated());
+        assertThat(registry.isKnownDevice(77)).isTrue();
+
+        // 未知 sysid 但挂到别的租户：403
+        mockMvc.perform(post("/api/v1/devices/78")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tenantId\":2}"))
                 .andExpect(status().isForbidden());
-        assertThat(registry.isKnownDevice(77)).isFalse();
+        assertThat(registry.isKnownDevice(78)).isFalse();
 
         // 已知但属于租户 2 的设备：不可见 → 404
         registry.assignTenant(8, 2);
