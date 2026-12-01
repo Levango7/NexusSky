@@ -19,6 +19,12 @@
       <groupId>io.aerofleet</groupId>
       <artifactId>aerofleet-mavlink-core</artifactId>
     </dependency>
+    <!-- M9 编排引擎已抽到中性模块（2026-12-01）：仿真侧只保留装配（VirtualDrone/SimConfig），
+         引擎/计划器在 orchestration-core，与云端可复用同一份逻辑。 -->
+    <dependency>
+      <groupId>io.aerofleet</groupId>
+      <artifactId>aerofleet-orchestration-core</artifactId>
+    </dependency>
     <!-- MQTT 设备侧对端（DockSimMqttPeer）：Paho 客户端，版本由 parent pom 统一管理 -->
     <dependency>
       <groupId>org.eclipse.paho</groupId>

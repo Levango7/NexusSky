@@ -1,10 +1,10 @@
 package io.aerofleet.sim;
 
 import io.aerofleet.mavlink.MavlinkMessageInfo;
+import io.aerofleet.orch.CoverageOptimizer;
+import io.aerofleet.orch.DeploymentPlan;
+import io.aerofleet.orch.DroneInfo;
 import io.aerofleet.sim.mesh.RouteTable;
-import io.aerofleet.sim.orch.CoverageOptimizer;
-import io.aerofleet.sim.orch.DeploymentPlan;
-import io.aerofleet.sim.orch.DroneInfo;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.DisplayName;

@@ -23,6 +23,7 @@
 
   <modules>
     <module>mavlink-core</module>
+    <module>orchestration-core</module>
     <module>drone-sim</module>
     <module>link-sim</module>
     <module>cloud-backend</module>
@@ -195,6 +196,11 @@
       <dependency>
         <groupId>io.aerofleet</groupId>
         <artifactId>aerofleet-mavlink-core</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.aerofleet</groupId>
+        <artifactId>aerofleet-orchestration-core</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

@@ -22,6 +22,9 @@ WORKDIR /build
 # 先拷 pom 与子模块 pom，利用层缓存加速依赖解析
 COPY pom.xml ./
 COPY mavlink-core/pom.xml ./mavlink-core/pom.xml
+# 2026-12-01 M9 编排引擎抽到中性模块：根 pom <modules> 含它，必须拷 pom 才能解析；
+# cloud-backend 经 drone-sim（test scope，测试期依赖）间接需要其源码，故 src 也拷。
+COPY orchestration-core/pom.xml ./orchestration-core/pom.xml
 COPY drone-sim/pom.xml ./drone-sim/pom.xml
 COPY link-sim/pom.xml ./link-sim/pom.xml
 COPY cloud-backend/pom.xml ./cloud-backend/pom.xml
@@ -31,6 +34,7 @@ COPY regulator-sim/pom.xml ./regulator-sim/pom.xml
 
 # 源码
 COPY mavlink-core/src ./mavlink-core/src
+COPY orchestration-core/src ./orchestration-core/src
 COPY drone-sim/src ./drone-sim/src
 COPY link-sim/src ./link-sim/src
 COPY cloud-backend/src ./cloud-backend/src

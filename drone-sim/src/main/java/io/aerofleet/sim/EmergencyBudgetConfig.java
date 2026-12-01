@@ -1,5 +1,7 @@
 package io.aerofleet.sim;
 
+import io.aerofleet.orch.BudgetMode;
+
 /**
  * 灾害应急丐版配置（不可变值对象）。
  * <p>

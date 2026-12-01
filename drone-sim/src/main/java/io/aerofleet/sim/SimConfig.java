@@ -1,7 +1,8 @@
 package io.aerofleet.sim;
 
+import io.aerofleet.orch.BudgetMode;
+import io.aerofleet.orch.OrchestrationConfig;
 import io.aerofleet.sim.mesh.MeshRouterConfig;
-import io.aerofleet.sim.orch.OrchestrationConfig;
 import io.aerofleet.sim.rid.RidConfig;
 import io.aerofleet.sim.satrelay.SatRelayConfig;
 import org.slf4j.Logger;

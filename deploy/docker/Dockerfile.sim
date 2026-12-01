@@ -24,6 +24,9 @@ WORKDIR /build
 
 COPY pom.xml ./
 COPY mavlink-core/pom.xml ./mavlink-core/pom.xml
+# 2026-12-01 M9 编排引擎抽到中性模块：根 pom <modules> 含它，必须拷 pom 才能解析；
+# 且 drone-sim 依赖其源码（-am 会构建 core），故下方 src 也要拷。
+COPY orchestration-core/pom.xml ./orchestration-core/pom.xml
 COPY drone-sim/pom.xml ./drone-sim/pom.xml
 COPY link-sim/pom.xml ./link-sim/pom.xml
 # 2026-09-22 修复：原先只拷 3 个模块 pom，但根 pom.xml 的 <modules> 声明了
@@ -38,6 +41,7 @@ COPY sdk-java/pom.xml ./sdk-java/pom.xml
 COPY regulator-sim/pom.xml ./regulator-sim/pom.xml
 
 COPY mavlink-core/src ./mavlink-core/src
+COPY orchestration-core/src ./orchestration-core/src
 COPY drone-sim/src ./drone-sim/src
 COPY link-sim/src ./link-sim/src
 

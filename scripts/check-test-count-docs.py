@@ -117,6 +117,7 @@ CURRENT_DOCS = [
 # 从而把文档里的正确数字判成错——比反过来更难排查，所以显式列出并在 CI 模式下断言齐全。
 EXPECTED_MODULES = [
     'mavlink-core',
+    'orchestration-core',
     'drone-sim',
     'cloud-backend',
     'link-sim',
