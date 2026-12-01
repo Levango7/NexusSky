@@ -1,5 +1,33 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(approval): 自动命令审批工作流（用户决策 1A：全部需人工确认）
+
+### 问题
+
+自动路径的危险动作（无人值守 arm+startMission）被 `AutoCommandGate` 默认拒绝后
+**无路可走**：没人能「补一个确认」让被拦的计划继续；拒绝只留 WARN 日志，
+没有申请队列、没有批准记录、没有可审计的「谁批的」。
+
+### 改
+
+- **审批申请单 + `ApprovalService`**：PENDING→APPROVED/REJECTED/EXPIRED/FAILED；
+  去重（同目标+动作+来源+租户）、PENDING 上限（满则拒绝，fail-closed）、
+  TTL 过期扫描、租户可见性过滤；每个迁移写审计哈希链。
+- **`ApprovalController`**：`GET/POST /api/v1/approvals`（OBSERVER 查询、
+  OPERATOR 批准/拒绝；409=重复决策、404=不存在/不可见、502=执行失败不假成功）。
+- **`ApprovedCommandExecutor`**：仅 `ARM_START_MISSION`（arm+startMission；
+  任务在 upload 时已过围栏预检，ARM 在命令内部再次预检）。
+- **`AutoCommandGate.decide` 三态**：ALLOWED（逃生阀关闭）/ QUEUED（已入审批队列）/
+  DENIED（无执行实现/队列满）；调用方（无人值守调度、自动避障）适配。
+  自动避障 `DO_REPOSITION` 因目标坐标尚未计算，保持 DENIED（重开条件见决策文档）。
+- **测试 +20**（ApprovalServiceTest 10 / ApprovalControllerTest 6 /
+  AutoCommandGateTest 6 替换旧 2）；全仓计数 6263→6283（cloud-backend 4012→4032）。
+- **M9 多机 E2E 证据**：新增 `scripts/e2e-emergency-orch-engine.ps1`
+  （双 drone-sim + 云端引擎开启，五阶段 0–2 COMPLETED/3 RUNNING、覆盖率投影、
+  不投影假连通率、abort 收口）本机实跑 **19/19 PASS**（T2 级，零飞控命令）。
+- **决策记录**：`docs/decisions-2026-12-01-approval-workflow.md`
+  （1A/2A/3A 裁决、接口语义、已知边界、重开条件）。
+
 ## [Unreleased] — test(gcs-web): 覆盖率阈值门禁 + 36 个零测组件收口（#144）
 
 ### 问题
@@ -3754,7 +3782,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-11-26 共有 330 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-01 共有 331 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -3781,7 +3809,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 330 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 331 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

@@ -207,14 +207,28 @@ public class UnattendedScheduler {
             }
             List<MissionItemInt> items = droneCmd.toMissionItems(requests, sysid);
             droneCmd.uploadMission(sysid, items);
-            // 危险动作（ARM/启动任务）默认经审批门（2026-11-30）：无人值守的自动起飞
-            // 必须有可见的人工确认痕迹；置 require-approval=false 或人工下发可放行。
-            if (!autoGate.allowDangerousAutoCommand(sysid, "ARM_START_MISSION", "unattended-schedule")) {
-                run.result = "BLOCKED_PENDING_APPROVAL";
+            // 危险动作（ARM/启动任务）经审批工作流（2026-12-01，用户决策 1A）：
+            // 无人值守的自动起飞必须有可见的人工确认痕迹。QUEUED=已落 PENDING 申请单；
+            // DENIED=该类动作无审批执行实现（保持拒绝）；ALLOWED=逃生阀关闭时的放行。
+            java.util.Map<String, Object> gateParams = new java.util.LinkedHashMap<>();
+            gateParams.put("dockId", dock.id);
+            gateParams.put("scheduleId", s.id);
+            if (inspectionTaskId != null) {
+                gateParams.put("inspectionTaskId", inspectionTaskId);
+            }
+            AutoCommandGate.Decision decision = autoGate.decide(
+                    sysid, "ARM_START_MISSION", "unattended-schedule", gateParams,
+                    parseTenant(dock.tenantId));
+            if (!decision.isAllowed()) {
+                run.result = decision.verdict() == AutoCommandGate.Decision.Verdict.QUEUED
+                        ? "BLOCKED_PENDING_APPROVAL"
+                        : "BLOCKED_BY_APPROVAL_GATE";
                 runLogs.save(run);
                 log.warn("unattended schedule blocked by approval gate: dock={} schedule={} sysid={} "
-                                + "（任务已上传未启动，需人工确认或置 require-approval=false）",
-                        dock.sn, s.id, sysid);
+                                + "verdict={} approvalId={} reason={}"
+                                + "（任务已上传未启动，需人工批准或置 require-approval=false）",
+                        dock.sn, s.id, sysid, decision.verdict(), decision.approvalId(),
+                        decision.reason());
                 return;
             }
             droneCmd.arm(sysid);
@@ -387,5 +401,21 @@ public class UnattendedScheduler {
     /** 供测试注入更短的轮询间隔（生产固定 2s）。 */
     Duration monitorInterval() {
         return Duration.ofSeconds(2);
+    }
+
+    /**
+     * dock 表的 tenantId（数字串）→ 审批申请单租户域。
+     * null/空/非数字一律视为未归属（null）：审批列表里仅全局管理员可见，
+     * 不会被误当成某个具体租户放行（fail-closed）。
+     */
+    private static Integer parseTenant(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(tenantId.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }

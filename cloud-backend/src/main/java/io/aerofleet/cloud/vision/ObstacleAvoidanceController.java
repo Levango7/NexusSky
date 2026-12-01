@@ -143,16 +143,26 @@ public class ObstacleAvoidanceController {
         try {
             switch (cfg.mode()) {
                 case WAYPOINT_OFFSET -> {
-                    // 位置变更属「危险动作」：默认经审批门（2026-11-30）——无人确认的
-                    // 自动重定位会把飞机挪向未知区域；紧急悬停/限速属安全动作不拦。
-                    if (!autoGate.allowDangerousAutoCommand(sysid, "DO_REPOSITION", "obstacle-avoidance")) {
+                    // 位置变更属「危险动作」：经审批工作流（2026-12-01，决策 1A）。
+                    // 注意：自动避障的 DO_REPOSITION 目标坐标尚未计算（p5/p6 占位 0，
+                    // 且 ArduPilot 需先切 GUIDED）⇒ 审批门对该动作返回 DENIED（无执行实现），
+                    // 保持与旧行为一致的硬拒绝；补齐目标计算与模式切换（PR3b）后才可批准执行。
+                    double offsetDir = (directionDeg + 180) % 360;
+                    java.util.Map<String, Object> gateParams = new java.util.LinkedHashMap<>();
+                    gateParams.put("directionDeg", offsetDir);
+                    gateParams.put("distanceM", cfg.safetyDistanceM());
+                    AutoCommandGate.Decision decision = autoGate.decide(
+                            sysid, "DO_REPOSITION", "obstacle-avoidance", gateParams,
+                            registry.tenantOf(sysid));
+                    if (!decision.isAllowed()) {
                         status.lastMode = AvoidanceMode.WAYPOINT_OFFSET;
-                        log.info("obstacle avoidance: sysid={} HIGH WAYPOINT_OFFSET 被审批门拦截（需人工确认）", sysid);
+                        log.info("obstacle avoidance: sysid={} HIGH WAYPOINT_OFFSET 被审批门拒绝/挂起"
+                                        + "（verdict={} reason={}）",
+                                sysid, decision.verdict(), decision.reason());
                         break;
                     }
                     // 航点偏移：向障碍物反方向偏移 safetyDistance
                     // DO_REPOSITION: p5=lat, p6=lon, p7=alt（此处简化：仅记录方向，实际偏移由航点管理器处理）
-                    double offsetDir = (directionDeg + 180) % 360;
                     commands.command(sysid, MavEnums.MAV_CMD_DO_REPOSITION,
                             0, 0, 0, (float) offsetDir, 0, 0, 0);
                     status.lastMode = AvoidanceMode.WAYPOINT_OFFSET;
