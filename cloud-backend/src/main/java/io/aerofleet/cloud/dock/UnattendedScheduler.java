@@ -283,6 +283,13 @@ public class UnattendedScheduler {
             }
             int startResult = droneCmd.startMission(sysid);
             if (startResult != 0) {
+                // 已 armed 但任务启动被拒：best-effort 回滚 disarm，避免留下解锁飞机
+                try {
+                    droneCmd.disarm(sysid);
+                } catch (Exception disarmErr) {
+                    log.warn("start 失败后回滚 disarm 未成功 dock={} sysid={}: {}",
+                            dock.sn, sysid, disarmErr.getMessage());
+                }
                 throw new IllegalStateException(
                         "startMission rejected (MAV_RESULT=" + startResult + ")");
             }

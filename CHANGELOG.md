@@ -24,9 +24,9 @@
   DENIED（未纳入审批管理/队列满）。无人值守路径把审批门放在**任何现场动作之前**：
   QUEUED/DENIED 时不开门、不上传、不建巡检任务、run log 立即收口（无半执行现场）。
   自动避障 `DO_REPOSITION` 因目标坐标尚未计算，未纳入审批管理（硬拒绝，重开条件见决策文档）。
-- **测试 +32**（ApprovalServiceTest 15 / ApprovalControllerTest 7 /
-  UnattendedSchedulerApprovalBlockedTest 6 / AutoCommandGateTest 6 替换旧 2）；
-  全仓计数 6263→6295（cloud-backend 4012→4044）。
+- **测试 +33**（ApprovalServiceTest 15 / ApprovalControllerTest 7 /
+  UnattendedSchedulerApprovalBlockedTest 7 / AutoCommandGateTest 6 替换旧 2）；
+  全仓计数 6263→6296（cloud-backend 4012→4045）。
 - **M9 多机 E2E 证据**：新增 `scripts/e2e-emergency-orch-engine.ps1`
   （双 drone-sim + 云端引擎开启，五阶段投影、覆盖率投影、不投影假连通率、abort 收口）
   本机实跑 **17/17 PASS**（T2 级，零飞控命令；脚本含端口占用预检）。

@@ -213,6 +213,27 @@ class UnattendedSchedulerApprovalBlockedTest {
     }
 
     @Test
+    @DisplayName("start 被拒：回滚 disarm，记 FAILED（不留解锁飞机）")
+    void startRejectedDisarms() {
+        dock.state = DockState.OPEN;
+        when(dockRepo.findById(5L)).thenReturn(Optional.of(dock));
+        when(droneCmd.toMissionItems(anyList(), anyInt()))
+                .thenReturn(Collections.<MissionItemInt>emptyList());
+        when(droneCmd.uploadMission(anyInt(), anyList()))
+                .thenReturn(MissionUploadResult.ok(1));
+        when(droneCmd.arm(9)).thenReturn(0);
+        when(droneCmd.startMission(9)).thenReturn(4);
+
+        UnattendedScheduler scheduler = newScheduler(new StubGate(allowed(42L)));
+        scheduler.execute(schedule, dock);
+
+        verify(droneCmd).disarm(9);
+        DockRunLogEntity last = lastRun();
+        assertThat(last.result).isEqualTo("FAILED");
+        assertThat(last.reason).contains("startMission rejected");
+    }
+
+    @Test
     @DisplayName("ALLOWED：完整生命周期执行并回写 recordAttempt(true)")
     void allowedConsumesApprovalAndRecordsSuccess() {
         dock.state = DockState.OPEN;
