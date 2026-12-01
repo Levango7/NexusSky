@@ -75,6 +75,19 @@ class DeviceProvisioningControllerTest {
     }
 
     @Test
+    @DisplayName("PUT 跨租户改归属：租户 ADMIN 403（只有全局管理员可改）")
+    void tenantAdminCannotReassignForeignDevice() throws Exception {
+        registry.assignTenant(8, 2); // 8 号机属于租户 2
+
+        TenantContext.setTenantId(1); // 租户 1 的 ADMIN 想抢 8 号机
+        mockMvc.perform(put("/api/v1/devices/8/tenant")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tenantId\":1}"))
+                .andExpect(status().isForbidden());
+        assertThat(registry.tenantOf(8)).isEqualTo(2); // 归属未变
+    }
+
+    @Test
     @DisplayName("PUT 未知 sysid 返回 404")
     void assignUnknownDeviceReturnsNotFound() throws Exception {
         mockMvc.perform(put("/api/v1/devices/99/tenant")

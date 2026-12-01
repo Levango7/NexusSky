@@ -12,14 +12,25 @@
 
 ### 改
 
-- **`DroneCommandService.ensureGuided`**：ArduPilot 非 GUIDED → `DO_SET_MODE(custom=1,
-  guided=4)`；拒绝/超时/未知设备返回 false（调用方不得下发位置命令）；PX4/未知固件 no-op。
-- **`DockService.register`**：未知 sysid → 400；指定租户与飞机归属不一致 → 400；
-  未归属机巢绑定已归属飞机时采纳飞机租户（fail-closed）。
+- **`DroneCommandService.ensureGuided`**：ArduPilot 非 GUIDED **且 mode=AUTO** →
+  `DO_SET_MODE(custom=1, guided=4)`（RTL/LAND/LOITER 等模式拒绝切模式，避免中止返航/降落）；
+  拒绝/超时/离线/未知设备返回 false（调用方不得下发位置命令）；PX4/未知固件 no-op。
+- **`ObstacleAvoidanceController` 接线**（逃生阀 `require-approval=false` 时才会走到）：
+  - DO_REPOSITION 前校验 `armed` + 遥测完整（heading/lat/lon/alt 有限、alt>0、|lat|≤85）
+  - 目标坐标按「机头相对方向」计算（障碍反方向 × safetyDistance，clamp 1–500m），
+    下发 p5=lat / p6=lon / p7=alt（不再发送占位的 0,0）
+  - `ensureGuided` 失败 → 不重定位（`GUIDED_SWITCH_FAILED`），不改变避让模式显示
+- **`DockService.register`**：未知 sysid → 400（需先 `POST /devices` 登记）；指定租户与
+  飞机归属不一致 → 400；未归属机巢绑定已归属飞机时采纳飞机租户。
 - **`DockService.ingestOsd`**：跨租户/未知托管机**忽略该字段并 WARN**（MQTT 线程不抛，
-  保留旧值）；未归属机巢收到已归属飞机时采纳归属。
-- **测试 +13**（EnsureGuidedTest 6 / DockOwnershipValidationTest 7）；
-  全仓计数 6296→6309（cloud-backend 4045→4058）。
+  保留旧值）；**未归属机巢不再被 OSD 认领**（低可信输入不得改归属，需管理员显式绑定）。
+- **`DockController` OSD 写入口**：先过租户可见性（`getVisibleBySn`，不可见=404），
+  不能凭 sn 写别家机巢状态/温度/电量/绑定。
+- **`DeviceProvisioningController` 归属变更**：跨租户改归属只允许全局管理员
+  （租户 ADMIN → 403；只能确认/解绑本租户设备），堵住「改归属→绑定 dock」绕过链。
+- **测试 +16**（EnsureGuidedTest 6 / DockOwnershipValidationTest 8 /
+  ObstacleAvoidanceControllerTest +1 / DeviceProvisioningControllerTest +1）；
+  全仓计数 6296→6312（cloud-backend 4045→4061）。
 
 ## [Unreleased] — feat(approval): 自动命令审批工作流（用户决策 1A：全部需人工确认）
 

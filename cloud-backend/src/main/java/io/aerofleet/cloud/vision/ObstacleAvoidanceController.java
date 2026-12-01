@@ -2,6 +2,7 @@ package io.aerofleet.cloud.vision;
 
 import io.aerofleet.cloud.gate.AutoCommandGate;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
 import io.aerofleet.cloud.mission.common.DroneCommandService;
 import io.aerofleet.mavlink.enums.AvoidanceMode;
@@ -161,13 +162,47 @@ public class ObstacleAvoidanceController {
                                 sysid, decision.verdict(), decision.reason());
                         break;
                     }
-                    // 航点偏移：向障碍物反方向偏移 safetyDistance
-                    // DO_REPOSITION: p5=lat, p6=lon, p7=alt（此处简化：仅记录方向，实际偏移由航点管理器处理）
+                    // 目标坐标按「机头相对方向」计算（PR3b-1）：方向=相对机头，
+                    // 偏移矢量=障碍方位反方向 × safetyDistance。
+                    DroneSnapshot snap = registry.get(sysid);
+                    if (snap == null || !snap.armed) {
+                        log.info("obstacle avoidance: sysid={} 未 armed/无快照，跳过高风险重定位",
+                                sysid);
+                        break;
+                    }
+                    double heading = snap.heading;
+                    double lat = snap.lat;
+                    double lon = snap.lon;
+                    double alt = snap.relativeAlt;
+                    if (!Double.isFinite(heading) || !Double.isFinite(lat)
+                            || !Double.isFinite(lon) || !Double.isFinite(alt) || alt <= 0
+                            || Math.abs(lat) > 85) {
+                        log.warn("obstacle avoidance: sysid={} 遥测不完整（heading/lat/lon/alt），"
+                                + "跳过高风险重定位", sysid);
+                        break;
+                    }
+                    double distanceM = Math.min(500.0, Math.max(1.0, cfg.safetyDistanceM()));
+                    double bearingRad = Math.toRadians((heading + directionDeg) % 360);
+                    double targetRad = bearingRad + Math.PI; // 障碍反方向
+                    double dLat = Math.toDegrees(distanceM * Math.cos(targetRad) / 6371000.0);
+                    double dLon = Math.toDegrees(distanceM * Math.sin(targetRad)
+                            / (6371000.0 * Math.cos(Math.toRadians(lat))));
+                    double newLat = Math.max(-85.0, Math.min(85.0, lat + dLat));
+                    double newLon = ((lon + dLon + 540.0) % 360.0) - 180.0;
+                    // ArduPilot AUTO 下 DO_REPOSITION 会被拒：先确保 GUIDED（失败不重定位）
+                    if (!commands.ensureGuided(sysid)) {
+                        log.warn("obstacle avoidance: sysid={} 无法切 GUIDED，跳过高风险重定位"
+                                + "（GUIDED_SWITCH_FAILED）", sysid);
+                        break;
+                    }
                     commands.command(sysid, MavEnums.MAV_CMD_DO_REPOSITION,
-                            0, 0, 0, (float) offsetDir, 0, 0, 0);
+                            0, 0, 0, 0,
+                            (float) newLat, (float) newLon, (float) alt);
                     status.lastMode = AvoidanceMode.WAYPOINT_OFFSET;
-                    log.info("obstacle avoidance: sysid={} HIGH WAYPOINT_OFFSET dir={}°",
-                            sysid, offsetDir);
+                    log.info("obstacle avoidance: sysid={} HIGH WAYPOINT_OFFSET -> lat={}, lon={},"
+                                    + " alt={} (dir={}°, dist={}m)",
+                            sysid, String.format("%.7f", newLat), String.format("%.7f", newLon),
+                            String.format("%.1f", alt), offsetDir, String.format("%.1f", distanceM));
                 }
                 case SPEED_LIMIT -> {
                     // 速度限制：DO_CHANGE_SPEED: p2=speed（m/s）

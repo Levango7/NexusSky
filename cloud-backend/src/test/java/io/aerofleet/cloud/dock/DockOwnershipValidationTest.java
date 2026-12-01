@@ -2,6 +2,7 @@ package io.aerofleet.cloud.dock;
 
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
+import io.aerofleet.cloud.security.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -64,6 +65,20 @@ class DockOwnershipValidationTest {
     }
 
     @Test
+    @DisplayName("OSD 写入口：别家租户不可见 → getVisibleBySn 404（不泄露存在性）")
+    void osdWriteInvisibleToOtherTenant() {
+        stored.tenantId = "42";
+        TenantContext.setTenantId(43);
+        try {
+            assertThatThrownBy(() -> service.getVisibleBySn("DOCK-001"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("unknown dock sn");
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    @Test
     @DisplayName("注册：绑定本租户飞机 → 成功")
     void registerOwnDroneSucceeds() {
         DockEntity d = service.register("dock", "model", "NEW-1", 1.0, 2.0, 7, "42");
@@ -118,14 +133,14 @@ class DockOwnershipValidationTest {
     }
 
     @Test
-    @DisplayName("OSD：未归属机巢收到已归属飞机 → 采纳归属并绑定")
-    void ingestAdoptsTenantForUnassignedDock() {
+    @DisplayName("OSD：未归属机巢不会被 OSD 认领（低可信输入不得改归属）")
+    void ingestNeverAdoptsTenantForUnassignedDock() {
         stored.tenantId = null;
         stored.droneSysid = null;
 
         DockEntity result = service.ingestOsd("DOCK-001", null, null, null, 7);
 
-        assertThat(result.droneSysid).isEqualTo(7);
-        assertThat(result.tenantId).isEqualTo("42");
+        assertThat(result.droneSysid).isNull(); // 未绑定
+        assertThat(result.tenantId).isNull();   // 归属未被 OSD 改变
     }
 }

@@ -137,18 +137,18 @@ public class DockService {
         }
         Integer owner = deviceRegistry.tenantOf(dockedDrone);
         if (owner == null) {
-            if (dock.tenantId != null) {
-                log.warn("dock {} (tenant {}) OSD reports unassigned drone sysid={}; ignore binding",
-                        dock.sn, dock.tenantId, dockedDrone);
-                return false;
-            }
-            return true;
+            // 已知但未归属：与机巢归属无法互证，忽略绑定（不采纳、不猜测）
+            log.warn("dock {} OSD reports unassigned drone sysid={}; ignore binding",
+                    dock.sn, dockedDrone);
+            return false;
         }
         String ownerTenant = String.valueOf(owner);
         if (dock.tenantId == null) {
-            dock.tenantId = ownerTenant;
-            log.info("dock {} adopts drone sysid={} tenant {}", dock.sn, dockedDrone, ownerTenant);
-            return true;
+            // 未归属机巢：OSD 是低可信输入，禁止借上报"认领"租户
+            log.warn("dock {} unassigned, OSD reports tenant-{} drone sysid={}; "
+                            + "ignore binding (assign tenant via admin API first)",
+                    dock.sn, ownerTenant, dockedDrone);
+            return false;
         }
         if (!dock.tenantId.equals(ownerTenant)) {
             log.warn("dock {} (tenant {}) OSD reports drone sysid={} owned by tenant {}; ignore binding",
@@ -197,6 +197,21 @@ public class DockService {
             return "\u0000no-access";
         }
         return String.valueOf(effectiveTenantId);
+    }
+
+    /**
+     * 按 SN 取机巢（带租户可见性校验）。不可见与不存在同样应答「unknown」，
+     * 不制造跨租户探测面（OSD 写入口使用）。
+     *
+     * @throws IllegalArgumentException 不存在或对当前租户不可见
+     */
+    public DockEntity getVisibleBySn(String sn) {
+        DockEntity d = docks.findBySn(sn)
+                .orElseThrow(() -> new IllegalArgumentException("unknown dock sn " + sn));
+        if (!isVisibleTo(d, TenantContext.getEffectiveTenantId())) {
+            throw new IllegalArgumentException("unknown dock sn " + sn);
+        }
+        return d;
     }
 
     /**

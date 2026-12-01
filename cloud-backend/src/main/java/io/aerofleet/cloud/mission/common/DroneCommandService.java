@@ -221,6 +221,13 @@ public class DroneCommandService {
         if ("GUIDED".equals(snap.mode)) {
             return true;
         }
+        // 只允许从 AUTO 切 GUIDED（与 arm() 的 P2-F1 同源）；RTL/LAND/LOITER 等模式下
+        // 切模式会中止正在执行的返航/降落——这是把飞机推向更危险的状态，必须拒绝。
+        if (!"AUTO".equals(snap.mode)) {
+            log.warn("ensureGuided: sysid={} mode={} 非 AUTO/GUIDED，拒绝切模式（可能中止 RTL/LAND）",
+                    target, snap.mode);
+            return false;
+        }
         try {
             int result = command(target, MavEnums.MAV_CMD_DO_SET_MODE,
                     MavEnums.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, ARDUPILOT_GUIDED_MODE_ID,

@@ -2,6 +2,7 @@ package io.aerofleet.cloud.gateway;
 
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.cloud.security.TenantRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -147,6 +148,21 @@ public class DeviceProvisioningController {
         }
         if (tenantId != null && !tenantRepository.existsById(tenantId)) {
             return errorResponse(HttpStatus.NOT_FOUND, "tenant not found: " + tenantId);
+        }
+
+        // 跨租户归属变更只允许全局管理员（安全审查 PR3b-1）：租户 ADMIN 只能
+        // 确认本租户设备归属或解绑本租户设备，不能把别家飞机改到自己名下。
+        Integer scope = TenantContext.getEffectiveTenantId();
+        if (scope != null) {
+            if (!registry.isKnownDevice(sysid)) {
+                return errorResponse(HttpStatus.NOT_FOUND, "device unknown: sysid=" + sysid);
+            }
+            boolean own = scope.equals(registry.tenantOf(sysid));
+            boolean sameTarget = tenantId == null || scope.equals(tenantId);
+            if (!own || !sameTarget) {
+                return errorResponse(HttpStatus.FORBIDDEN,
+                        "cross-tenant device reassignment requires global admin");
+            }
         }
 
         if (!registry.assignTenant(sysid, tenantId)) {

@@ -142,6 +142,9 @@ public class DockController {
             Double temperature = num(body, "temperature");
             Integer batteryPct = body.get("batteryPct") instanceof Number n ? n.intValue() : null;
             Integer dockedDrone = body.get("droneSysid") instanceof Number n ? n.intValue() : null;
+            // 写入口先过租户可见性：不能凭 sn 写别家机巢（状态/温度/电量/绑定）。
+            // 不可见与不存在同样 404（不泄露存在性）。
+            docks.getVisibleBySn(sn);
             DockEntity d = docks.ingestOsd(sn, reported, temperature, batteryPct, dockedDrone);
             return ResponseEntity.ok(view(d));
         } catch (IllegalArgumentException e) {
