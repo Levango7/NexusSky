@@ -177,8 +177,12 @@ ML 黑箱决策；外部推理服务可插拔。理由：中间件层黑箱决�
 - **协议**：MAVLink 消息 30045–30047（EmergencyMissionPlan /
   CoverageOptimization / EmergencyPriority）。
 - **接口**：REST `/api/v1/emergency/*`，前端 `EmergencyOrchPanel.jsx`。
-- **实现状态**：编排引擎与场景预设已实现，e2e 在模拟器多机场景下跑通
-  五阶段流转。
+- **实现状态（2026-12-01 修正）**：编排引擎已抽为中性模块 `orchestration-core`；
+  云端宿主在 `aerofleet.emergency.orch.engine-enabled=true` 时把计划接入既有台账
+  （五阶段状态/覆盖率/连通率经 tick 投影，单测覆盖；**不下发任何飞控命令**）。
+  多机 E2E 五阶段流转**尚无脚本/CI 证据**（此前"模拟器多机场景跑通五阶段流转"
+  的表述不准确，已按实际修正）；30045–30047 消息在 mavlink-core 有定义，
+  但当前无生产方。
 - **边界**：调度算法为启发式，未与真实应急指挥 SOP 对齐验证；场景预设
   参数需按实际灾种调优。
 

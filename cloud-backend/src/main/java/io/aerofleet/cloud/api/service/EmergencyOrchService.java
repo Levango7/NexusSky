@@ -80,6 +80,14 @@ public class EmergencyOrchService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private EmergencyPlanRepository planRepository;
 
+    /**
+     * M9 编排引擎云端宿主（PR2；{@code aerofleet.emergency.orch.engine-enabled=false} 时不工作）。
+     * 引擎启用时，start 会把计划交给引擎并把五阶段状态投影回 plan Map；abort 同步中止。
+     * 引擎只做计划与只读机队快照，<b>不下发任何飞控命令</b>。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    EmergencyOrchEngineService engineService;
+
     private static final com.fasterxml.jackson.databind.ObjectMapper PLAN_MAPPER =
             new com.fasterxml.jackson.databind.ObjectMapper();
 
@@ -174,6 +182,10 @@ public class EmergencyOrchService {
                 planId, scenarioName(scenarioType), droneIds.size(), radius);
         pushPlan(planId, plan);
         eventPublisher.publishEvent(new EmergencyStartEvent(this, planId, droneIds));
+        if (engineService != null) {
+            engineService.startForPlan(plan, scenarioType, centerLat, centerLon, radius,
+                    droneIds, tenantId);
+        }
         return planId;
     }
 
@@ -204,6 +216,9 @@ public class EmergencyOrchService {
         persistPlan(planId, plan);
         log.info("emergency plan aborted: planId={}", planId);
         pushPlan(planId, plan);
+        if (engineService != null) {
+            engineService.abortForPlan(planId);
+        }
         eventPublisher.publishEvent(new EmergencyEndEvent(this, planId));
         return true;
     }

@@ -19,6 +19,12 @@
       <groupId>io.aerofleet</groupId>
       <artifactId>aerofleet-mavlink-core</artifactId>
     </dependency>
+    <!-- M9 编排引擎（2026-12-01 PR2）：中性模块，云端宿主直接复用同一份计划器；
+         引擎只经 FleetStateProvider 读机队快照，不依赖仿真器/Spring 类型。 -->
+    <dependency>
+      <groupId>io.aerofleet</groupId>
+      <artifactId>aerofleet-orchestration-core</artifactId>
+    </dependency>
     <!-- 2026-11-30 解耦：TrajectoryPredictor 已迁入 cloud.twin（生产代码不再引用
          drone-sim 的任何类）。剩余引用只在测试（E2E 用 SimConfig/VirtualDrone/
          DockSim 做真实模拟端），故降为 test 范围——生产 jar 不再携带整个仿真器。
