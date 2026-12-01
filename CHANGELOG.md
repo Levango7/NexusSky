@@ -29,9 +29,12 @@
 - **`DeviceProvisioningController` 属主作用域**：跨租户改归属、预登记未知 sysid
   （`POST /devices`）、撤销别家设备（`DELETE /devices`）只允许全局管理员；租户 ADMIN
   只能操作本租户设备（不可见=404，不泄露存在性），堵住「预挂/改归属→绑定 dock」绕过链。
-- **测试 +18**（EnsureGuidedTest 6 / DockOwnershipValidationTest 8 /
-  ObstacleAvoidanceControllerTest +1 / DeviceProvisioningControllerTest +3）；
-  全仓计数 6296→6314（cloud-backend 4045→4063）。
+- **`DockController` 新增 `PUT /api/v1/docks/{id}/tenant`**（ADMIN）：OSD 不再认领后，
+  未归属机巢的绑定/纠错唯一入口；已绑定飞机时新租户必须与飞机归属一致。
+  端点总数 433→434（PUT 17→18）。
+- **测试 +23**（EnsureGuidedTest 8 / DockOwnershipValidationTest 10 /
+  ObstacleAvoidanceControllerTest +2 / DeviceProvisioningControllerTest +3）；
+  全仓计数 6296→6319（cloud-backend 4045→4068）。
 
 ## [Unreleased] — feat(approval): 自动命令审批工作流（用户决策 1A：全部需人工确认）
 

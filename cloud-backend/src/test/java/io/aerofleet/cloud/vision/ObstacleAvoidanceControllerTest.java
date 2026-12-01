@@ -144,6 +144,22 @@ class ObstacleAvoidanceControllerTest {
     }
 
     @Test
+    void fenceDeniedRepositionDoesNotMarkAvoidanceMode() {
+        ObstacleConfig cfg = new ObstacleConfig(1, 5.0, 2.0,
+                AvoidanceMode.WAYPOINT_OFFSET, true, 10.0);
+        controller.configure(cfg);
+        when(commands.command(anyInt(), eq(MavEnums.MAV_CMD_DO_REPOSITION),
+                anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat(),
+                anyFloat())).thenReturn(MavEnums.MAV_RESULT_DENIED);
+        AvoidanceMode before = controller.getStatus(1).lastMode;
+
+        controller.onObstacleReport(1, 4.0, 90, ThreatLevel.HIGH);
+
+        assertEquals(before, controller.getStatus(1).lastMode,
+                "围栏 DENY 不得把状态显示成避让中");
+    }
+
+    @Test
     void ensureGuidedFailureBlocksReposition() {
         ObstacleConfig cfg = new ObstacleConfig(1, 5.0, 2.0,
                 AvoidanceMode.WAYPOINT_OFFSET, true, 10.0);

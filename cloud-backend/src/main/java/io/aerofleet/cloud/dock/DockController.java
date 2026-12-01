@@ -88,6 +88,33 @@ public class DockController {
         }
     }
 
+    /**
+     * 管理员显式改机巢归属（PR3b-1）：OSD 不得认领、register 后无其它改口，
+     * 未归属机巢的绑定/纠错只能走这里。已绑定飞机时新租户必须与飞机归属一致。
+     */
+    @PutMapping("/{id}/tenant")
+    @RequireRole(Role.ADMIN)
+    public ResponseEntity<Map<String, Object>> assignTenant(@PathVariable Long id,
+                                                            @RequestBody Map<String, Object> body) {
+        if (body == null || !body.containsKey("tenantId")) {
+            return ResponseEntity.badRequest()
+                    .body(error("tenantId is required (null to unassign)"));
+        }
+        Object raw = body.get("tenantId");
+        String tenantId = raw == null ? null : String.valueOf(raw);
+        try {
+            docks.get(id); // 不存在/不可见 → 404（不泄露存在性）
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(404).body(error(e.getMessage()));
+        }
+        try {
+            DockEntity d = docks.assignTenant(id, tenantId);
+            return ResponseEntity.ok(view(d));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(error(e.getMessage()));
+        }
+    }
+
     // ------------------------------------------------------------------
     // 命令下发
     // ------------------------------------------------------------------

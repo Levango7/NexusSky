@@ -200,6 +200,35 @@ public class DockService {
     }
 
     /**
+     * 管理员显式改机巢归属（PR3b-1）：OSD 不得认领、register 后也无其它改口，
+     * 未归属机巢的绑定/纠错只能走这里。
+     * <p>
+     * 约束：已绑定飞机时，新租户必须与飞机归属一致（null=解绑——解绑后调度执行前
+     * 校验会因 dock 租户≠飞机归属而拒绝，不会误飞）。
+     *
+     * @throws IllegalArgumentException 机巢不可见/不存在；或与飞机归属不一致
+     */
+    @Transactional
+    public DockEntity assignTenant(Long id, String tenantId) {
+        DockEntity d = get(id);
+        if (tenantId != null && d.droneSysid != null && deviceRegistry != null) {
+            if (!deviceRegistry.isKnownDevice(d.droneSysid)) {
+                throw new IllegalArgumentException("bound drone sysid " + d.droneSysid
+                        + " is not a known device");
+            }
+            Integer owner = deviceRegistry.tenantOf(d.droneSysid);
+            if (owner == null || !tenantId.equals(String.valueOf(owner))) {
+                throw new IllegalArgumentException("bound drone sysid " + d.droneSysid
+                        + " belongs to tenant " + owner + ", not " + tenantId);
+            }
+        }
+        d.tenantId = tenantId;
+        DockEntity saved = docks.save(d);
+        log.info("dock {} tenant assigned to {}", d.sn, tenantId);
+        return saved;
+    }
+
+    /**
      * 按 SN 取机巢（带租户可见性校验）。不可见与不存在同样应答「unknown」，
      * 不制造跨租户探测面（OSD 写入口使用）。
      *

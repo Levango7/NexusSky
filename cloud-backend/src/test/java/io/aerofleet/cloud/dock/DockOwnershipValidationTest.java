@@ -79,6 +79,30 @@ class DockOwnershipValidationTest {
     }
 
     @Test
+    @DisplayName("管理员改归属：与已绑定飞机归属一致 → 成功；不一致 → 400")
+    void assignTenantValidatesBoundDrone() {
+        stored.droneSysid = 7; // 属于租户 42
+        stored.tenantId = null;
+
+        DockEntity assigned = service.assignTenant(1L, "42");
+        assertThat(assigned.tenantId).isEqualTo("42");
+
+        assertThatThrownBy(() -> service.assignTenant(1L, "43"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("belongs to tenant 42");
+    }
+
+    @Test
+    @DisplayName("管理员改归属：未归属机巢可绑定任意租户（显式管理员动作）")
+    void assignTenantForUnboundDock() {
+        stored.droneSysid = null;
+        stored.tenantId = null;
+
+        DockEntity assigned = service.assignTenant(1L, "9");
+        assertThat(assigned.tenantId).isEqualTo("9");
+    }
+
+    @Test
     @DisplayName("注册：绑定本租户飞机 → 成功")
     void registerOwnDroneSucceeds() {
         DockEntity d = service.register("dock", "model", "NEW-1", 1.0, 2.0, 7, "42");

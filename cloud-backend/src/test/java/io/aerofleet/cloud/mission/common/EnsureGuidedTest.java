@@ -114,6 +114,24 @@ class EnsureGuidedTest {
     }
 
     @Test
+    @DisplayName("ArduPilot + RTL：拒绝切模式（避免中止返航），不发命令")
+    void arduPilotRtlRefused() {
+        drone(MavEnums.MAV_AUTOPILOT_ARDUPILOTMEGA, "RTL");
+
+        assertThat(svc.ensureGuided(1)).isFalse();
+        assertThat(commands()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ArduPilot + LAND：拒绝切模式（避免中止降落），不发命令")
+    void arduPilotLandRefused() {
+        drone(MavEnums.MAV_AUTOPILOT_ARDUPILOTMEGA, "LAND");
+
+        assertThat(svc.ensureGuided(1)).isFalse();
+        assertThat(commands()).isEmpty();
+    }
+
+    @Test
     @DisplayName("未知设备：返回 false（不得下发位置命令）")
     void unknownDevice_returnsFalse() {
         assertThat(svc.ensureGuided(99)).isFalse();

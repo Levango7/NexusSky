@@ -195,9 +195,16 @@ public class ObstacleAvoidanceController {
                                 + "（GUIDED_SWITCH_FAILED）", sysid);
                         break;
                     }
-                    commands.command(sysid, MavEnums.MAV_CMD_DO_REPOSITION,
+                    int repositionResult = commands.command(sysid, MavEnums.MAV_CMD_DO_REPOSITION,
                             0, 0, 0, 0,
                             (float) newLat, (float) newLon, (float) alt);
+                    if (repositionResult != MavEnums.MAV_RESULT_ACCEPTED) {
+                        // 围栏 DENY 返回非零且不抛异常：不得记成"避让成功"
+                        log.warn("obstacle avoidance: sysid={} DO_REPOSITION 被拒绝"
+                                + "（MAV_RESULT={}，fence/固件拒绝），保持原状态",
+                                sysid, repositionResult);
+                        break;
+                    }
                     status.lastMode = AvoidanceMode.WAYPOINT_OFFSET;
                     log.info("obstacle avoidance: sysid={} HIGH WAYPOINT_OFFSET -> lat={}, lon={},"
                                     + " alt={} (dir={}°, dist={}m)",

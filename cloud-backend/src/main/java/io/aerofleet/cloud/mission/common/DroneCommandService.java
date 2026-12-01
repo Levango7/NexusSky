@@ -215,6 +215,10 @@ public class DroneCommandService {
             log.warn("ensureGuided: sysid={} 无快照（未知/不可见），拒绝下发位置命令", target);
             return false;
         }
+        if (!snap.online) {
+            log.warn("ensureGuided: sysid={} 离线，拒绝下发位置命令", target);
+            return false;
+        }
         if (snap.autopilot != MavEnums.MAV_AUTOPILOT_ARDUPILOTMEGA) {
             return true; // PX4 / 未知固件：不切模式（保持既有语义）
         }
