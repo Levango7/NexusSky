@@ -1,5 +1,41 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(m9-safety): PR3b-1 安全底座（ensureGuided + dock 飞机归属校验）
+
+### 问题
+
+- `DO_REPOSITION` 在 ArduPilot AUTO 下会被拒（需 GUIDED），此前没有统一的「确保模式」入口；
+  自动避障/编队/引擎派发各自为战，切模式失败也没有一致的 fail-closed 语义。
+- dock 的 `register`/`ingestOsd` 可写入任意 `droneSysid`：调度器在无 TenantContext 的
+  线程执行，`registry` 可见性会退化为全局 ⇒ 机巢若被写成别家飞机，自动任务会 arm/起飞
+  别家资产（跨租户控制面缺口）。
+
+### 改
+
+- **`DroneCommandService.ensureGuided`**：ArduPilot 非 GUIDED **且 mode=AUTO** →
+  `DO_SET_MODE(custom=1, guided=4)`（RTL/LAND/LOITER 等模式拒绝切模式，避免中止返航/降落）；
+  拒绝/超时/离线/未知设备返回 false（调用方不得下发位置命令）；PX4/未知固件 no-op。
+- **`ObstacleAvoidanceController` 接线**（逃生阀 `require-approval=false` 时才会走到）：
+  - DO_REPOSITION 前校验 `armed` + 遥测完整（heading/lat/lon/alt 有限、alt>0、|lat|≤85）
+  - 目标坐标按「机头相对方向」计算（障碍反方向 × safetyDistance，clamp 1–500m），
+    下发 p5=lat / p6=lon / p7=alt（不再发送占位的 0,0）
+  - `ensureGuided` 失败 → 不重定位（`GUIDED_SWITCH_FAILED`），不改变避让模式显示
+- **`DockService.register`**：未知 sysid → 400（需先 `POST /devices` 登记）；指定租户与
+  飞机归属不一致 → 400；未归属机巢绑定已归属飞机时采纳飞机租户。
+- **`DockService.ingestOsd`**：跨租户/未知托管机**忽略该字段并 WARN**（MQTT 线程不抛，
+  保留旧值）；**未归属机巢不再被 OSD 认领**（低可信输入不得改归属，需管理员显式绑定）。
+- **`DockController` OSD 写入口**：先过租户可见性（`getVisibleBySn`，不可见=404），
+  不能凭 sn 写别家机巢状态/温度/电量/绑定。
+- **`DeviceProvisioningController` 属主作用域**：跨租户改归属、撤销别家设备只允许全局管理员；
+  ADMIN 可将**未知** sysid 登记到任意**已存在**租户（平台引导/多租户 onboarding 腿）；
+  **已知设备**不能跨租户改归属（不可见=404 / 改挂=403）。
+- **`DockController` 新增 `PUT /api/v1/docks/{id}/tenant`**（ADMIN）：OSD 不再认领后，
+  未归属机巢的绑定/纠错唯一入口；已绑定飞机时新租户必须与飞机归属一致。
+  端点总数 433→434（PUT 17→18）。
+- **测试 +24**（EnsureGuidedTest 8 / DockOwnershipValidationTest 11 /
+  ObstacleAvoidanceControllerTest +2 / DeviceProvisioningControllerTest +3）；
+  全仓计数 6296→6320（cloud-backend 4045→4069）。
+
 ## [Unreleased] — feat(approval): 自动命令审批工作流（用户决策 1A：全部需人工确认）
 
 ### 问题
@@ -3787,7 +3823,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-01 共有 331 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-01 共有 332 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -3814,7 +3850,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 331 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 332 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

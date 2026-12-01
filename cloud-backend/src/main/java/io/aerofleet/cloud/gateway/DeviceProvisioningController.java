@@ -2,6 +2,7 @@ package io.aerofleet.cloud.gateway;
 
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.cloud.security.TenantRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -91,6 +92,21 @@ public class DeviceProvisioningController {
         }
 
         boolean created;
+        // 属主作用域（安全审查 PR3b-1）：
+        //  - 已知设备不能跨租户改归属（不可见=404；挂到别租户=403）；
+        //  - 未知 sysid 属于「新登记」：ADMIN 可为任意**已存在的**租户登记设备
+        //    （平台引导/多租户 onboarding 腿；目标租户存在性已在上方校验）。
+        //    预挂未来 sysid 是白名单模型固有残余，已在 PR 边界记录。
+        Integer scope = TenantContext.getEffectiveTenantId();
+        if (scope != null && registry.isKnownDevice(sysid)) {
+            if (!scope.equals(registry.tenantOf(sysid))) {
+                return errorResponse(HttpStatus.NOT_FOUND, "device unknown: sysid=" + sysid);
+            }
+            if (tenantId != null && !tenantId.equals(scope)) {
+                return errorResponse(HttpStatus.FORBIDDEN,
+                        "cannot reassign a known device to another tenant");
+            }
+        }
         try {
             created = registry.provision(sysid, tenantId);
         } catch (IllegalArgumentException e) {
@@ -114,6 +130,12 @@ public class DeviceProvisioningController {
     @DeleteMapping("/{sysid}")
     @RequireRole(Role.ADMIN)
     public ResponseEntity<?> deregister(@PathVariable int sysid) {
+        // 非全局管理员只能撤销本租户设备；不可见与不存在同样 404（不泄露存在性）
+        Integer scope = TenantContext.getEffectiveTenantId();
+        if (scope != null
+                && (!registry.isKnownDevice(sysid) || !scope.equals(registry.tenantOf(sysid)))) {
+            return errorResponse(HttpStatus.NOT_FOUND, "device unknown: sysid=" + sysid);
+        }
         if (!registry.deregister(sysid)) {
             return errorResponse(HttpStatus.NOT_FOUND, "device unknown: sysid=" + sysid);
         }
@@ -147,6 +169,21 @@ public class DeviceProvisioningController {
         }
         if (tenantId != null && !tenantRepository.existsById(tenantId)) {
             return errorResponse(HttpStatus.NOT_FOUND, "tenant not found: " + tenantId);
+        }
+
+        // 跨租户归属变更只允许全局管理员（安全审查 PR3b-1）：租户 ADMIN 只能
+        // 确认本租户设备归属或解绑本租户设备，不能把别家飞机改到自己名下。
+        Integer scope = TenantContext.getEffectiveTenantId();
+        if (scope != null) {
+            if (!registry.isKnownDevice(sysid)) {
+                return errorResponse(HttpStatus.NOT_FOUND, "device unknown: sysid=" + sysid);
+            }
+            boolean own = scope.equals(registry.tenantOf(sysid));
+            boolean sameTarget = tenantId == null || scope.equals(tenantId);
+            if (!own || !sameTarget) {
+                return errorResponse(HttpStatus.FORBIDDEN,
+                        "cross-tenant device reassignment requires global admin");
+            }
         }
 
         if (!registry.assignTenant(sysid, tenantId)) {

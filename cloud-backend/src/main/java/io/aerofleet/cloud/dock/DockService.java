@@ -38,6 +38,14 @@ public class DockService {
     private final DockStateMachine machine;
     private final DockGateway gateway;
     private final DockProperties props;
+
+    /**
+     * 设备注册表（可选：纯单测直接构造时为 null，归属校验跳过；生产由 Spring 注入）。
+     * 用于校验「机巢绑定的 droneSysid」与「飞机归属租户」一致（PR3b-1 安全底座）。
+     * 包级可见：测试可直接注入。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.aerofleet.cloud.gateway.DeviceRegistry deviceRegistry;
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "dock-reboot-timer");
         t.setDaemon(true);
@@ -66,6 +74,8 @@ public class DockService {
         if (docks.findBySn(sn).isPresent()) {
             throw new IllegalStateException("dock sn already registered: " + sn);
         }
+        // 归属校验（PR3b-1）：不允许把别家租户的飞机绑到本机巢
+        Integer owner = validateDroneBinding(droneSysid, tenantId);
         DockEntity d = new DockEntity();
         d.name = name;
         d.model = model;
@@ -73,10 +83,79 @@ public class DockService {
         d.lat = lat;
         d.lon = lon;
         d.droneSysid = droneSysid;
-        d.tenantId = tenantId;
+        // 未归属机巢绑定已归属飞机时，采纳飞机归属（避免"机巢未归属"成为跨租户缺口）
+        d.tenantId = tenantId == null && owner != null ? String.valueOf(owner) : tenantId;
         d.tempWarnC = props.getTempWarnC();
         d.tempCritC = props.getTempCritC();
         return docks.save(d);
+    }
+
+    /**
+     * 校验机巢绑定的 droneSysid 归属（PR3b-1）。
+     * <p>
+     * 规则（fail-closed）：设备必须已注册（未知 sysid 拒绝——不能预绑一个"未来会出现
+     * 的 sysid"去蹭别家飞机）；机巢指定租户时，飞机必须已归属同一租户。
+     *
+     * @return 飞机的归属租户（null=未归属）；无 registry（纯单测）时返回 null 跳过校验
+     * @throws IllegalArgumentException 未知设备 / 归属不匹配（Controller 映射 400）
+     */
+    private Integer validateDroneBinding(Integer droneSysid, String tenantId) {
+        if (droneSysid == null || deviceRegistry == null) {
+            return null;
+        }
+        if (!deviceRegistry.isKnownDevice(droneSysid)) {
+            throw new IllegalArgumentException("drone sysid " + droneSysid
+                    + " is not a known device; bind the dock after the drone has joined");
+        }
+        Integer owner = deviceRegistry.tenantOf(droneSysid);
+        if (tenantId != null) {
+            if (owner == null) {
+                throw new IllegalArgumentException("drone sysid " + droneSysid
+                        + " has no tenant; cannot bind it to tenant " + tenantId);
+            }
+            if (!tenantId.equals(String.valueOf(owner))) {
+                throw new IllegalArgumentException("drone sysid " + droneSysid
+                        + " belongs to tenant " + owner + ", not " + tenantId);
+            }
+        }
+        return owner;
+    }
+
+    /**
+     * OSD 上报的托管机归属校验（PR3b-1）：不匹配/未知时忽略该字段、保留旧值。
+     * <p>
+     * 未归属机巢收到已归属飞机上报时采纳飞机归属（一次性），之后任何跨租户上报都被拒绝。
+     */
+    private boolean ingestDroneBindingAllowed(DockEntity dock, int dockedDrone) {
+        if (deviceRegistry == null) {
+            return true; // 纯单测/未接线：保持旧行为
+        }
+        if (!deviceRegistry.isKnownDevice(dockedDrone)) {
+            log.warn("dock {} OSD reports unknown drone sysid={}; ignore binding",
+                    dock.sn, dockedDrone);
+            return false;
+        }
+        Integer owner = deviceRegistry.tenantOf(dockedDrone);
+        if (owner == null) {
+            // 已知但未归属：与机巢归属无法互证，忽略绑定（不采纳、不猜测）
+            log.warn("dock {} OSD reports unassigned drone sysid={}; ignore binding",
+                    dock.sn, dockedDrone);
+            return false;
+        }
+        String ownerTenant = String.valueOf(owner);
+        if (dock.tenantId == null) {
+            // 未归属机巢：OSD 是低可信输入，禁止借上报"认领"租户
+            log.warn("dock {} unassigned, OSD reports tenant-{} drone sysid={}; "
+                            + "ignore binding (assign tenant via admin API first)",
+                    dock.sn, ownerTenant, dockedDrone);
+            return false;
+        }
+        if (!dock.tenantId.equals(ownerTenant)) {
+            log.warn("dock {} (tenant {}) OSD reports drone sysid={} owned by tenant {}; ignore binding",
+                    dock.sn, dock.tenantId, dockedDrone, ownerTenant);
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -118,6 +197,50 @@ public class DockService {
             return "\u0000no-access";
         }
         return String.valueOf(effectiveTenantId);
+    }
+
+    /**
+     * 管理员显式改机巢归属（PR3b-1）：OSD 不得认领、register 后也无其它改口，
+     * 未归属机巢的绑定/纠错只能走这里。
+     * <p>
+     * 约束：已绑定飞机时，新租户必须与飞机归属一致（null=解绑——解绑后调度执行前
+     * 校验会因 dock 租户≠飞机归属而拒绝，不会误飞）。
+     *
+     * @throws IllegalArgumentException 机巢不可见/不存在；或与飞机归属不一致
+     */
+    @Transactional
+    public DockEntity assignTenant(Long id, String tenantId) {
+        DockEntity d = get(id);
+        if (tenantId != null && d.droneSysid != null && deviceRegistry != null) {
+            if (!deviceRegistry.isKnownDevice(d.droneSysid)) {
+                throw new IllegalArgumentException("bound drone sysid " + d.droneSysid
+                        + " is not a known device");
+            }
+            Integer owner = deviceRegistry.tenantOf(d.droneSysid);
+            if (owner == null || !tenantId.equals(String.valueOf(owner))) {
+                throw new IllegalArgumentException("bound drone sysid " + d.droneSysid
+                        + " belongs to tenant " + owner + ", not " + tenantId);
+            }
+        }
+        d.tenantId = tenantId;
+        DockEntity saved = docks.save(d);
+        log.info("dock {} tenant assigned to {}", d.sn, tenantId);
+        return saved;
+    }
+
+    /**
+     * 按 SN 取机巢（带租户可见性校验）。不可见与不存在同样应答「unknown」，
+     * 不制造跨租户探测面（OSD 写入口使用）。
+     *
+     * @throws IllegalArgumentException 不存在或对当前租户不可见
+     */
+    public DockEntity getVisibleBySn(String sn) {
+        DockEntity d = docks.findBySn(sn)
+                .orElseThrow(() -> new IllegalArgumentException("unknown dock sn " + sn));
+        if (!isVisibleTo(d, TenantContext.getEffectiveTenantId())) {
+            throw new IllegalArgumentException("unknown dock sn " + sn);
+        }
+        return d;
     }
 
     /**
@@ -182,7 +305,11 @@ public class DockService {
             d.batteryPct = batteryPct;
         }
         if (dockedDrone != null) {
-            d.droneSysid = dockedDrone;
+            // 归属校验（PR3b-1）：OSD 报来的托管机若不属于本机巢租户，忽略该字段并 WARN。
+            // MQTT 线程路径：不抛异常（否则一条脏帧会打断整个 OSD 消费），保留旧值。
+            if (ingestDroneBindingAllowed(d, dockedDrone)) {
+                d.droneSysid = dockedDrone;
+            }
         }
 
         // 温度裁决优先于状态迁移：临界温度直接置 FAULT（spec R2）

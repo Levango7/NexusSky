@@ -189,6 +189,66 @@ public class DroneCommandService {
         return command(sysid, MavEnums.MAV_CMD_COMPONENT_ARM_DISARM, 0, 0, 0, 0, 0, 0, 0);
     }
 
+    /**
+     * 确保目标处于可接受位置命令（DO_REPOSITION）的模式（PR3b-1，2026-12-01）。
+     * <p>
+     * ArduPilot 在 AUTO 下会拒绝 DO_REPOSITION；与 arm() 的 P2-F1 方案 A 同源：
+     * 发 DO_SET_MODE(custom_mode=GUIDED=4)。PX4/未知固件 no-op（返回 true）。
+     * <p>
+     * 语义：切模式失败**不吞错**——返回 false，调用方不得下发位置命令；
+     * 已 GUIDED 直接 true；未知/离线设备 false（无法确认模式）。
+     *
+     * @param sysid 目标无人机
+     * @return true=可继续下发位置命令；false=模式无法确保（调用方应放弃本次动作）
+     */
+    public boolean ensureGuided(int sysid) {
+        int target;
+        try {
+            target = resolveTarget(sysid);
+        } catch (Exception e) {
+            log.warn("ensureGuided: sysid={} 无法解析目标（{}），拒绝下发位置命令",
+                    sysid, e.getMessage());
+            return false;
+        }
+        DroneSnapshot snap = registry.get(target);
+        if (snap == null) {
+            log.warn("ensureGuided: sysid={} 无快照（未知/不可见），拒绝下发位置命令", target);
+            return false;
+        }
+        if (!snap.online) {
+            log.warn("ensureGuided: sysid={} 离线，拒绝下发位置命令", target);
+            return false;
+        }
+        if (snap.autopilot != MavEnums.MAV_AUTOPILOT_ARDUPILOTMEGA) {
+            return true; // PX4 / 未知固件：不切模式（保持既有语义）
+        }
+        if ("GUIDED".equals(snap.mode)) {
+            return true;
+        }
+        // 只允许从 AUTO 切 GUIDED（与 arm() 的 P2-F1 同源）；RTL/LAND/LOITER 等模式下
+        // 切模式会中止正在执行的返航/降落——这是把飞机推向更危险的状态，必须拒绝。
+        if (!"AUTO".equals(snap.mode)) {
+            log.warn("ensureGuided: sysid={} mode={} 非 AUTO/GUIDED，拒绝切模式（可能中止 RTL/LAND）",
+                    target, snap.mode);
+            return false;
+        }
+        try {
+            int result = command(target, MavEnums.MAV_CMD_DO_SET_MODE,
+                    MavEnums.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, ARDUPILOT_GUIDED_MODE_ID,
+                    0, 0, 0, 0, 0);
+            if (result != MavEnums.MAV_RESULT_ACCEPTED) {
+                log.warn("ensureGuided: sysid={} 切 GUIDED 被拒（MAV_RESULT={}）", target, result);
+                return false;
+            }
+            log.info("ensureGuided: ArduPilot sysid={} 已切 GUIDED（mode={}→GUIDED）",
+                    target, snap.mode);
+            return true;
+        } catch (Exception e) {
+            log.warn("ensureGuided: sysid={} 切 GUIDED 失败：{}", target, e.getMessage());
+            return false;
+        }
+    }
+
     public int startMission(int sysid) {
         // PX4: MAV_CMD_MISSION_START(300). Some stacks reject it - fall back to
         // MAV_CMD_DO_SET_MODE(176) auto mode, which PX4/ArduPilot both accept.

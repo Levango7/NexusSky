@@ -88,6 +88,43 @@ public class DockController {
         }
     }
 
+    /**
+     * 管理员显式改机巢归属（PR3b-1）：OSD 不得认领、register 后无其它改口，
+     * 未归属机巢的绑定/纠错只能走这里。已绑定飞机时新租户必须与飞机归属一致。
+     */
+    @PutMapping("/{id}/tenant")
+    @RequireRole(Role.ADMIN)
+    public ResponseEntity<Map<String, Object>> assignTenant(@PathVariable Long id,
+                                                            @RequestBody Map<String, Object> body) {
+        if (body == null || !body.containsKey("tenantId")) {
+            return ResponseEntity.badRequest()
+                    .body(error("tenantId is required (null to unassign)"));
+        }
+        Object raw = body.get("tenantId");
+        String tenantId = raw == null ? null : String.valueOf(raw);
+        if (tenantId != null && !tenantId.matches("[0-9]+")) {
+            return ResponseEntity.badRequest().body(error("tenantId must be a numeric string"));
+        }
+        // 非全局管理员只能把机巢绑到/解绑在本租户内（防止把未绑定飞机的自有巢
+        // 注入/移出他人租户列表——安全审查 PR3b-1 Minor）
+        Integer scope = TenantContext.getEffectiveTenantId();
+        if (scope != null && tenantId != null && !tenantId.equals(String.valueOf(scope))) {
+            return ResponseEntity.status(403)
+                    .body(error("cross-tenant dock assignment requires global admin"));
+        }
+        try {
+            docks.get(id); // 不存在/不可见 → 404（不泄露存在性）
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(404).body(error(e.getMessage()));
+        }
+        try {
+            DockEntity d = docks.assignTenant(id, tenantId);
+            return ResponseEntity.ok(view(d));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(error(e.getMessage()));
+        }
+    }
+
     // ------------------------------------------------------------------
     // 命令下发
     // ------------------------------------------------------------------
@@ -142,6 +179,9 @@ public class DockController {
             Double temperature = num(body, "temperature");
             Integer batteryPct = body.get("batteryPct") instanceof Number n ? n.intValue() : null;
             Integer dockedDrone = body.get("droneSysid") instanceof Number n ? n.intValue() : null;
+            // 写入口先过租户可见性：不能凭 sn 写别家机巢（状态/温度/电量/绑定）。
+            // 不可见与不存在同样 404（不泄露存在性）。
+            docks.getVisibleBySn(sn);
             DockEntity d = docks.ingestOsd(sn, reported, temperature, batteryPct, dockedDrone);
             return ResponseEntity.ok(view(d));
         } catch (IllegalArgumentException e) {

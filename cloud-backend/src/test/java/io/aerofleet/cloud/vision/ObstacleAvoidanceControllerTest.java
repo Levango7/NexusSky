@@ -1,6 +1,7 @@
 package io.aerofleet.cloud.vision;
 
 import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.mission.common.DroneCommandService;
 import io.aerofleet.mavlink.enums.AvoidanceMode;
 import io.aerofleet.mavlink.enums.MavEnums;
@@ -46,6 +47,20 @@ class ObstacleAvoidanceControllerTest {
         // command() 默认返回 0（MAV_RESULT_ACCEPTED）；lenient 因部分测试不触发 command()
         lenient().when(commands.command(anyInt(), anyInt(), anyFloat(), anyFloat(), anyFloat(),
                 anyFloat(), anyFloat(), anyFloat(), anyFloat())).thenReturn(0);
+        // 重定位路径所需的遥测与模式前提（PR3b-1）：armed + 有效 heading/lat/lon/alt + GUIDED 可达
+        lenient().when(registry.get(anyInt())).thenReturn(telemetrySnapshot());
+        lenient().when(commands.ensureGuided(anyInt())).thenReturn(true);
+    }
+
+    private static DroneSnapshot telemetrySnapshot() {
+        DroneSnapshot snap = new DroneSnapshot(1);
+        snap.online = true;
+        snap.armed = true;
+        snap.heading = 90.0;
+        snap.lat = 45.0;
+        snap.lon = -73.0;
+        snap.relativeAlt = 50.0;
+        return snap;
     }
 
     // ===== FR-15 避障配置 =====
@@ -112,14 +127,53 @@ class ObstacleAvoidanceControllerTest {
         controller.onObstacleReport(1, 4.0, 90, ThreatLevel.HIGH);
 
         ArgumentCaptor<Integer> cmdCaptor = ArgumentCaptor.forClass(Integer.class);
-        ArgumentCaptor<Float> p4Captor = ArgumentCaptor.forClass(Float.class);
+        ArgumentCaptor<Float> p4 = ArgumentCaptor.forClass(Float.class);
+        ArgumentCaptor<Float> p5 = ArgumentCaptor.forClass(Float.class);
+        ArgumentCaptor<Float> p6 = ArgumentCaptor.forClass(Float.class);
+        ArgumentCaptor<Float> p7 = ArgumentCaptor.forClass(Float.class);
         verify(commands).command(eq(1), cmdCaptor.capture(), anyFloat(), anyFloat(),
-                anyFloat(), p4Captor.capture(), anyFloat(), anyFloat(), anyFloat());
+                anyFloat(), p4.capture(), p5.capture(), p6.capture(), p7.capture());
         assertEquals(MavEnums.MAV_CMD_DO_REPOSITION, cmdCaptor.getValue(),
                 "HIGH + WAYPOINT_OFFSET should send DO_REPOSITION");
-        // offsetDir = (90 + 180) % 360 = 270
-        assertEquals(270.0f, p4Captor.getValue(), 0.001f,
-                "offset direction should be opposite of obstacle direction");
+        // heading=90，障碍方向=90（机头相对）→ 障碍在正南，反方向=正北：
+        // 目标纬度 = 45 + 5m/R，经度不变，高度取相对高 50m
+        assertEquals(0.0f, p4.getValue(), 0.0001f, "p4 must not encode direction");
+        assertEquals(45.0 + 5.0 / 111194.93, p5.getValue(), 1e-4, "target lat moves north by 5m");
+        assertEquals(-73.0f, p6.getValue(), 1e-4, "target lon unchanged");
+        assertEquals(50.0f, p7.getValue(), 0.001f, "alt = current relative alt");
+    }
+
+    @Test
+    void fenceDeniedRepositionDoesNotMarkAvoidanceMode() {
+        ObstacleConfig cfg = new ObstacleConfig(1, 5.0, 2.0,
+                AvoidanceMode.WAYPOINT_OFFSET, true, 10.0);
+        controller.configure(cfg);
+        when(commands.command(anyInt(), eq(MavEnums.MAV_CMD_DO_REPOSITION),
+                anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat(),
+                anyFloat())).thenReturn(MavEnums.MAV_RESULT_DENIED);
+        AvoidanceMode before = controller.getStatus(1).lastMode;
+
+        controller.onObstacleReport(1, 4.0, 90, ThreatLevel.HIGH);
+
+        assertEquals(before, controller.getStatus(1).lastMode,
+                "围栏 DENY 不得把状态显示成避让中");
+    }
+
+    @Test
+    void ensureGuidedFailureBlocksReposition() {
+        ObstacleConfig cfg = new ObstacleConfig(1, 5.0, 2.0,
+                AvoidanceMode.WAYPOINT_OFFSET, true, 10.0);
+        controller.configure(cfg);
+        when(commands.ensureGuided(1)).thenReturn(false);
+        AvoidanceMode before = controller.getStatus(1).lastMode;
+
+        controller.onObstacleReport(1, 4.0, 90, ThreatLevel.HIGH);
+
+        verify(commands, never()).command(anyInt(), eq(MavEnums.MAV_CMD_DO_REPOSITION),
+                anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat(),
+                anyFloat());
+        assertEquals(before, controller.getStatus(1).lastMode,
+                "GUIDED 切换失败不得改变避让模式显示");
     }
 
     @Test

@@ -68,7 +68,9 @@ if [ "$rc" -ne 0 ] && is_resolution_failure "$LOG"; then
   diagnose "$LOG"
   sleep 5
   rc=0
-  run_mvn "$@" || rc=$?
+  # -U：首次失败常把 "absent" 缓存在恢复下来的 ~/.m2（.lastUpdated），
+  # 不带 -U 的"重试"会直接读缓存再次失败（2026-12-01 clean-plugin:3.5.0 实测）
+  run_mvn "$@" -U || rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "❌ 重试仍失败（rc=${rc}）。再看一遍上面的 probe 状态码："
     echo "   · probe 200 ⇒ 中央仓有这个件，坏的是这个 runner 的通路或恢复下来的 ~/.m2 ⇒ 重跑或抬缓存键尾 v 号"

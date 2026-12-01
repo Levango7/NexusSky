@@ -38,8 +38,10 @@ test.describe('panel render: real data must actually show', () => {
 
   test('dock panel: REST-registered SN appears in list', async ({ page, request }) => {
     const sn = `E2E-DOCK-${Date.now()}`
+    // 绑定已注册且在线的 drone-sim（PR3b-1 起 dock.register 校验飞机归属：
+    // 未知 sysid 会被 400；e2e 后端只拉起 sysid=9）
     const res = await request.post(`${API}/docks`, {
-      data: { name: 'E2E-Dock', model: 'E2E-M', sn, lat: 22.5916, lon: 113.9345, droneSysid: 7 },
+      data: { name: 'E2E-Dock', model: 'E2E-M', sn, lat: 22.5916, lon: 113.9345, droneSysid: 9 },
     })
     expect(res.status(), 'dock register should be 201').toBe(201)
 
