@@ -33,7 +33,7 @@ class ApprovalControllerTest {
 
     @BeforeEach
     void setUp() {
-        service = new ApprovalService(300, 100, 3600);
+        service = new ApprovalService(300, 100, 3600, 604800);
         controller = new ApprovalController(service, token -> null);
     }
 

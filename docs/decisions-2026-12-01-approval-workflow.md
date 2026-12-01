@@ -53,7 +53,9 @@
 **有界/过期**：TTL `aerofleet.approval.ttl-seconds=300`（后台每 30s 扫过期；
 **批准时锁内复核过期**，扫描间隔内过期单不能批）；PENDING 上限
 `aerofleet.approval.max-pending=100`（满则 `DENIED`，fail-closed）；终态保留
-`aerofleet.approval.retention-seconds=3600`（超期移出内存，审计链保留历史）。
+`aerofleet.approval.retention-seconds=3600`（超期移出内存，审计链保留历史）；
+**批准后消费窗口** `aerofleet.approval.approved-ttl-seconds=604800`（7 天）——
+APPROVED 未执行单不被 1h 保留期清掉，超窗未消费才 EXPIRED（长 cron 间隔不会静默失效）。
 
 **去重键**：sysid + action + source + 租户 + **参数快照**（dockId/scheduleId）。
 不同 schedule 共用同一 sysid 不会复用旧单——审批所见与实际要执行的任务一致。

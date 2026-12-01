@@ -177,6 +177,24 @@ public class UnattendedScheduler {
         log.info("dock schedule {} skipped: {}", s.id, reason);
     }
 
+    /**
+     * 前置校验失败（跨租户/已解锁等）：运行立即收口为 FAILED，不触碰现场。
+     */
+    private void failRun(DockRunLogEntity run, DockScheduleEntity s, String reason,
+                         Long approvalId) {
+        run.finishedAt = System.currentTimeMillis();
+        run.result = "FAILED";
+        run.reason = reason;
+        runLogs.save(run);
+        s.lastResult = "FAILED";
+        schedules.save(s);
+        if (approvalId != null) {
+            autoGate.recordApprovalAttempt(approvalId, false, reason);
+        }
+        log.warn("unattended schedule refused: dock={} schedule={} reason={}",
+                run.dockId, s.id, reason);
+    }
+
     private void advance(DockScheduleEntity s) {
         s.lastRunAt = System.currentTimeMillis();
         s.nextDueMs = next(s, System.currentTimeMillis());
@@ -197,6 +215,21 @@ public class UnattendedScheduler {
         String inspectionTaskId = null;
         Long consumedApprovalId = null;
         try {
+            // 租户归属校验（安全审查 Critical）：调度线程无 TenantContext，registry.get 会
+            // 按"全局管理员"可见；若 dock.droneSysid 被写成别家飞机，必须 fail-closed。
+            Integer dockTenant = parseTenant(dock.tenantId);
+            Integer droneOwner = registry.tenantOf(sysid);
+            if (!java.util.Objects.equals(dockTenant, droneOwner)) {
+                failRun(run, s, "TENANT_MISMATCH: dock.tenant=" + dockTenant
+                        + " drone.tenant=" + droneOwner + "（拒绝跨租户调度）", null);
+                return;
+            }
+            // 已解锁的飞机不得再次自动起飞（异步执行期间状态可能已变）
+            DroneSnapshot pre = registry.get(sysid);
+            if (pre != null && pre.armed) {
+                failRun(run, s, "DRONE_ALREADY_ARMED: sysid=" + sysid, null);
+                return;
+            }
             // 审批门在**任何现场动作之前**（用户决策 1A；两次独立审查后的设计）：
             // QUEUED/DENIED 时不开门、不上传、不建巡检任务——机巢保持原状，无半执行现场；
             // 人工批准后由下一次调度周期按完整生命周期执行（批准=授权令牌，不是盲发命令）。
@@ -204,8 +237,7 @@ public class UnattendedScheduler {
             gateParams.put("dockId", dock.id);
             gateParams.put("scheduleId", s.id);
             AutoCommandGate.Decision decision = autoGate.decide(
-                    sysid, "ARM_START_MISSION", "unattended-schedule", gateParams,
-                    parseTenant(dock.tenantId));
+                    sysid, "ARM_START_MISSION", "unattended-schedule", gateParams, dockTenant);
             if (!decision.isAllowed()) {
                 run.finishedAt = System.currentTimeMillis();
                 run.result = decision.verdict() == AutoCommandGate.Decision.Verdict.QUEUED
@@ -244,8 +276,16 @@ public class UnattendedScheduler {
                 throw new IllegalStateException("mission upload failed: "
                         + (upload == null ? "null result" : upload.error()));
             }
-            droneCmd.arm(sysid);
-            droneCmd.startMission(sysid);
+            int armResult = droneCmd.arm(sysid);
+            if (armResult != 0) {
+                // 围栏 DENY 返回非零且不抛异常：必须显式检查（安全审查 Important）
+                throw new IllegalStateException("arm rejected (MAV_RESULT=" + armResult + ")");
+            }
+            int startResult = droneCmd.startMission(sysid);
+            if (startResult != 0) {
+                throw new IllegalStateException(
+                        "startMission rejected (MAV_RESULT=" + startResult + ")");
+            }
             if (consumedApprovalId != null) {
                 autoGate.recordApprovalAttempt(consumedApprovalId, true,
                         "arm+startMission accepted (dock=" + dock.sn + ")");

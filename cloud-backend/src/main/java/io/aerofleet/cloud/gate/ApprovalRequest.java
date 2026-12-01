@@ -34,7 +34,8 @@ public class ApprovalRequest {
     private final Map<String, Object> params;
     private final Integer tenantId;
     private final long createdAt;
-    private final long expiresAt;
+    /** 有效期：PENDING 时为审批窗口；批准后延长为「等待调度周期消费」的窗口。 */
+    private volatile long expiresAt;
 
     private volatile Status status = Status.PENDING;
     private volatile String decidedBy;
@@ -89,6 +90,10 @@ public class ApprovalRequest {
 
     public long getExpiresAt() {
         return expiresAt;
+    }
+
+    void setExpiresAt(long expiresAt) {
+        this.expiresAt = expiresAt;
     }
 
     public Status getStatus() {

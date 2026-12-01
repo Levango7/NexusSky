@@ -27,13 +27,14 @@ import java.util.Map;
  * <pre>
  * GET  /api/v1/approvals?status=PENDING   查询申请单（默认全部状态；按租户过滤）
  * GET  /api/v1/approvals/{id}             查询单张申请单
- * POST /api/v1/approvals/{id}/approve     批准并执行（OPERATOR）
+ * POST /api/v1/approvals/{id}/approve     批准（OPERATOR；仅标记 APPROVED，下一调度周期执行）
  * POST /api/v1/approvals/{id}/reject      拒绝（OPERATOR）
  * </pre>
  * <p>
- * 批准/拒绝写审计哈希链（操作人=JWT subject，IP=直连地址）；
- * 非 PENDING 申请再次决策返回 409；执行失败（飞控拒绝/无 ACK）返回 502 且
- * {@code executed=false}——不假成功。
+ * 批准/拒绝写审计哈希链（操作人=JWT subject 或 apikey:&lt;id&gt;，IP=直连地址）；
+ * 身份不可解析 → 401；非 PENDING/已过期再次决策返回 409。
+ * 批准**不执行命令**：执行由自动路径在下一调度周期按完整生命周期完成，
+ * 结果通过申请单的 executed/executionError 回写。
  */
 @RestController
 @RequestMapping("/api/v1/approvals")

@@ -26,7 +26,7 @@ class ApprovalServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new ApprovalService(300, 100, 3600);
+        service = new ApprovalService(300, 100, 3600, 604800);
     }
 
     private Map<String, Object> params(long dockId, long scheduleId) {
@@ -72,7 +72,7 @@ class ApprovalServiceTest {
     @Test
     @DisplayName("提交：PENDING 达上限后拒绝（fail-closed）")
     void submitRespectsMaxPending() {
-        ApprovalService capped = new ApprovalService(300, 1, 3600);
+        ApprovalService capped = new ApprovalService(300, 1, 3600, 604800);
         assertThat(capped.submit(1, "ARM_START_MISSION", "a", params(1L, 1L), 7)).isNotNull();
         assertThat(capped.submit(2, "ARM_START_MISSION", "b", params(1L, 2L), 7)).isNull();
     }
@@ -154,7 +154,7 @@ class ApprovalServiceTest {
     @Test
     @DisplayName("过期：批准时锁内复核 TTL（扫描间隔内过期单不能批）→ EXPIRED + CONFLICT")
     void approveRechecksExpiry() throws InterruptedException {
-        ApprovalService shortTtl = new ApprovalService(1, 100, 3600);
+        ApprovalService shortTtl = new ApprovalService(1, 100, 3600, 604800);
         ApprovalRequest request = shortTtl.submit(9, "ARM_START_MISSION", "s", params(1L, 5L), 7);
         Thread.sleep(1100);
 
@@ -168,7 +168,7 @@ class ApprovalServiceTest {
     @Test
     @DisplayName("过期扫描：PENDING 超时 → EXPIRED")
     void expirePending() throws InterruptedException {
-        ApprovalService shortTtl = new ApprovalService(1, 100, 3600);
+        ApprovalService shortTtl = new ApprovalService(1, 100, 3600, 604800);
         ApprovalRequest request = shortTtl.submit(9, "ARM_START_MISSION", "s", params(1L, 5L), 7);
         Thread.sleep(1100);
         shortTtl.expirePending();
@@ -178,7 +178,7 @@ class ApprovalServiceTest {
     @Test
     @DisplayName("保留期：终态申请单超期清理，requests 保持有界")
     void purgesTerminalBeyondRetention() throws InterruptedException {
-        ApprovalService shortRetention = new ApprovalService(300, 100, 1);
+        ApprovalService shortRetention = new ApprovalService(300, 100, 1, 604800);
         ApprovalRequest request = shortRetention.submit(9, "ARM_START_MISSION", "s",
                 params(1L, 5L), 7);
         shortRetention.reject(request.getId(), "bob", "no", "", 7);
@@ -188,6 +188,39 @@ class ApprovalServiceTest {
         shortRetention.expirePending();
 
         assertThat(shortRetention.size()).isZero();
+    }
+
+    @Test
+    @DisplayName("批准窗口：APPROVED 未消费超期 → EXPIRED（长 cron 间隔不会静默丢失）")
+    void approvedExpiresIfNotConsumed() throws InterruptedException {
+        ApprovalService shortApproved = new ApprovalService(1, 100, 3600, 1);
+        ApprovalRequest request = shortApproved.submit(9, "ARM_START_MISSION", "s",
+                params(1L, 5L), 7);
+        shortApproved.approve(request.getId(), "alice", "", "", 7);
+        assertThat(request.getStatus()).isEqualTo(ApprovalRequest.Status.APPROVED);
+
+        Thread.sleep(1100);
+        shortApproved.expirePending();
+
+        assertThat(request.getStatus()).isEqualTo(ApprovalRequest.Status.EXPIRED);
+        assertThat(shortApproved.consumeApproved(9, "ARM_START_MISSION", "s",
+                params(1L, 5L), 7)).isNull();
+    }
+
+    @Test
+    @DisplayName("保留期：APPROVED 未消费不被 1h 保留期清掉（等调度周期）")
+    void approvedNotPurgedByRetention() throws InterruptedException {
+        ApprovalService shortRetention = new ApprovalService(300, 100, 1, 604800);
+        ApprovalRequest request = shortRetention.submit(9, "ARM_START_MISSION", "s",
+                params(1L, 5L), 7);
+        shortRetention.approve(request.getId(), "alice", "", "", 7);
+
+        Thread.sleep(1100);
+        shortRetention.expirePending();
+
+        assertThat(request.getStatus()).isEqualTo(ApprovalRequest.Status.APPROVED);
+        assertThat(shortRetention.consumeApproved(9, "ARM_START_MISSION", "s",
+                params(1L, 5L), 7)).isSameAs(request);
     }
 
     @Test

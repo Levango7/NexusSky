@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AutoCommandGateTest {
 
     private static ApprovalService approvalService() {
-        return new ApprovalService(300, 100, 3600);
+        return new ApprovalService(300, 100, 3600, 604800);
     }
 
     @Test

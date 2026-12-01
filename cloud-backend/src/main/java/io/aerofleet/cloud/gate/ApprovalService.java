@@ -64,6 +64,8 @@ public class ApprovalService {
     private final int ttlSeconds;
     private final int maxPending;
     private final int retentionSeconds;
+    /** 批准后的消费窗口：cron 间隔可能很长，APPROVED 单在窗口内不会因保留期被清掉。 */
+    private final int approvedTtlSeconds;
     private volatile AuditService auditService;
     private final AtomicLong idGenerator = new AtomicLong(1);
     private final ConcurrentHashMap<Long, ApprovalRequest> requests = new ConcurrentHashMap<>();
@@ -71,10 +73,12 @@ public class ApprovalService {
     public ApprovalService(
             @Value("${aerofleet.approval.ttl-seconds:300}") int ttlSeconds,
             @Value("${aerofleet.approval.max-pending:100}") int maxPending,
-            @Value("${aerofleet.approval.retention-seconds:3600}") int retentionSeconds) {
+            @Value("${aerofleet.approval.retention-seconds:3600}") int retentionSeconds,
+            @Value("${aerofleet.approval.approved-ttl-seconds:604800}") int approvedTtlSeconds) {
         this.ttlSeconds = Math.max(1, ttlSeconds);
         this.maxPending = Math.max(1, maxPending);
         this.retentionSeconds = Math.max(1, retentionSeconds);
+        this.approvedTtlSeconds = Math.max(this.ttlSeconds, approvedTtlSeconds);
     }
 
     /** 审计服务（可空：纯单测不注入；缺失时审批照常工作、仅少审计记录）。 */
@@ -224,6 +228,8 @@ public class ApprovalService {
             r.setDecidedBy(approver);
             r.setDecidedAt(now);
             r.setDecisionReason(reason);
+            // 批准后的消费窗口独立于审批 TTL：等待下一次调度周期（cron 间隔可能很长）
+            r.setExpiresAt(now + approvedTtlSeconds * 1000L);
         }
         audit(approver, "APPROVAL_APPROVED", id,
                 "sysid=" + r.getSysid() + " action=" + r.getAction()
@@ -264,7 +270,11 @@ public class ApprovalService {
     public void expirePending() {
         long now = System.currentTimeMillis();
         for (ApprovalRequest r : requests.values()) {
-            if (r.getStatus() != ApprovalRequest.Status.PENDING) {
+            boolean pendingExpired = r.getStatus() == ApprovalRequest.Status.PENDING
+                    && now > r.getExpiresAt();
+            boolean approvedExpired = r.getStatus() == ApprovalRequest.Status.APPROVED
+                    && !r.isExecuted() && now > r.getExpiresAt();
+            if (!pendingExpired && !approvedExpired) {
                 continue;
             }
             synchronized (r) {
@@ -272,18 +282,31 @@ public class ApprovalService {
                     r.setStatus(ApprovalRequest.Status.EXPIRED);
                     r.setDecidedAt(now);
                     r.setDecisionReason("expired after " + ttlSeconds + "s");
+                } else if (r.getStatus() == ApprovalRequest.Status.APPROVED
+                        && !r.isExecuted() && now > r.getExpiresAt()) {
+                    // 批准了但一直没等到调度周期（或任务已不存在）：授权失效，需重新批准
+                    r.setStatus(ApprovalRequest.Status.EXPIRED);
+                    r.setDecidedAt(now);
+                    r.setDecisionReason("approved but not consumed within "
+                            + approvedTtlSeconds + "s");
                 } else {
                     continue;
                 }
             }
             audit("system", "APPROVAL_EXPIRED", r.getId(),
                     "sysid=" + r.getSysid() + " action=" + r.getAction()
-                            + " ttl=" + ttlSeconds + "s", null);
+                            + " status=" + r.getStatus() + " ttl=" + ttlSeconds
+                            + "s approvedTtl=" + approvedTtlSeconds + "s", null);
         }
         long cutoff = now - retentionSeconds * 1000L;
         requests.entrySet().removeIf(e -> {
             ApprovalRequest r = e.getValue();
             if (r.getStatus() == ApprovalRequest.Status.PENDING) {
+                return false;
+            }
+            // APPROVED 且未执行：保留到批准窗口到期（由上面的过期扫描负责），
+            // 不能被 1h 保留期静默清掉（长 cron 间隔下批准会失效）。
+            if (r.getStatus() == ApprovalRequest.Status.APPROVED && !r.isExecuted()) {
                 return false;
             }
             long touched = r.getDecidedAt() > 0 ? r.getDecidedAt() : r.getCreatedAt();
