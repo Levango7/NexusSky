@@ -112,4 +112,52 @@ class AutoCommandGateTest {
         assertThat(decision.isAllowed()).isTrue();
         assertThat(gate.approvalService.size()).isZero();
     }
+
+    @Test
+    @DisplayName("decide：分发动作 OBSTACLE_REPOSITION 只入队不消费（批准前后均 QUEUED）")
+    void obstacleRepositionQueuesAndNeverConsumes() {
+        AutoCommandGate gate = new AutoCommandGate(true);
+        ApprovalService approvals = approvalService();
+        gate.approvalService = approvals;
+        Map<String, Object> params = Map.of("lat", 45.0, "lon", -73.0, "alt", 50.0);
+
+        AutoCommandGate.Decision first =
+                gate.decide(9, "OBSTACLE_REPOSITION", "obstacle-avoidance", params, 7);
+        assertThat(first.verdict()).isEqualTo(AutoCommandGate.Decision.Verdict.QUEUED);
+        assertThat(first.approvalId()).isNotNull();
+
+        // 批准后门仍不消费：执行由 ApprovedCommandDispatcher 负责（批准即执行通道）
+        approvals.approve(first.approvalId(), "alice", "", "", 7);
+        AutoCommandGate.Decision afterApproval =
+                gate.decide(9, "OBSTACLE_REPOSITION", "obstacle-avoidance", params, 7);
+        assertThat(afterApproval.verdict()).isEqualTo(AutoCommandGate.Decision.Verdict.QUEUED);
+        assertThat(afterApproval.approvalId()).isEqualTo(first.approvalId());
+        assertThat(approvals.size()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("decide：分发动作执行结算后冷却期内 DENIED（不新建申请单）")
+    void obstacleRepositionDeniedDuringCooldown() {
+        AutoCommandGate gate = new AutoCommandGate(true);
+        ApprovalService approvals = approvalService();
+        gate.approvalService = approvals;
+        Map<String, Object> params = Map.of("lat", 45.0, "lon", -73.0, "alt", 50.0);
+
+        AutoCommandGate.Decision first =
+                gate.decide(9, "OBSTACLE_REPOSITION", "obstacle-avoidance", params, 7);
+        approvals.approve(first.approvalId(), "alice", "", "", 7);
+        approvals.recordAttempt(first.approvalId(), true, "executed");
+
+        AutoCommandGate.Decision cooled =
+                gate.decide(9, "OBSTACLE_REPOSITION", "obstacle-avoidance", params, 7);
+        assertThat(cooled.verdict()).isEqualTo(AutoCommandGate.Decision.Verdict.DENIED);
+        assertThat(approvals.size()).isEqualTo(1);
+
+        // 冷却结束后可重新申请
+        approvals.obstacleCooldownSeconds = 0;
+        AutoCommandGate.Decision requeued =
+                gate.decide(9, "OBSTACLE_REPOSITION", "obstacle-avoidance", params, 7);
+        assertThat(requeued.verdict()).isEqualTo(AutoCommandGate.Decision.Verdict.QUEUED);
+        assertThat(requeued.approvalId()).isNotEqualTo(first.approvalId());
+    }
 }

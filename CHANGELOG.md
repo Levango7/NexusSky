@@ -1,5 +1,39 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(m9-approval-dispatch): 审批消费通道 + 自动避障纳入审批（PR3b-2）
+
+### 问题
+
+- PR3a 的审批只覆盖 ARM_START_MISSION（等下一个调度周期消费）；自动避障的位置变更
+  在 PR3b-1 已能算出真实坐标并切 GUIDED，但仍被门硬拒绝（未纳入审批管理）——
+  要么完全不放，要么人工去 GCS 手动飞，没有「批准一次避障位置变更」的通道。
+- 「批准后立即执行」若直接在 HTTP 线程发命令，会绕过执行前复核（租户/在线/armed/
+  遥测/GUIDED/围栏），也可能对已变化的目标发旧命令。
+
+### 改
+
+- **`ApprovedCommandDispatcher`（新）**：批准事件（`ApprovalApprovedEvent`，HTTP 线程
+  只入队）→ 单线程 worker 异步执行；`@Scheduled(dispatch-interval-ms=2000)` 扫描兜底
+  （重启/丢事件）；执行前复核租户归属/在线/armed/目标有限性/`ensureGuided`/
+  `DO_REPOSITION` 必须 ACCEPTED；失败写 FAILED（需重新批准），**不自动重试**。
+- **`ApprovalService`**：纳入 `OBSTACLE_REPOSITION`；`isDispatched` 区分消费通道；
+  `claimForExecution` 认领租约（30s，事件与扫描并发下只执行一次）；分发动作按
+  「基础键 + 目标容差 10m」去重（>10m 旧 PENDING 作废）；执行/拒绝/过期后
+  `obstacle-cooldown-seconds=30` 冷却；批准后执行窗口 `obstacle-approved-window-seconds=120`
+  （位置变更基于当时障碍态势）；`recordAttempt` 增加 settledAt。
+- **`ObstacleAvoidanceController`**：WAYPOINT_OFFSET 先算目标坐标并入申请单
+  （`lat/lon/alt` + direction/distance），审批开启时报告循环只入队不下发；
+  逃生阀关闭时仍在报告内直接执行（原语义）。
+- **drone-sim `--obstacle`**：补 M3 障碍上报的 CLI 入口（默认关闭）。此前只有单测能
+  `setObstacleEnabled(true)`，CLI 形态无法复现「障碍场景 → 云端审批 → 分发执行」链路；
+  配合 `--budget standard` + `--scenario obstacle:...` 可产出 T2 级全链路证据。
+- **测试 +23**（ApprovedCommandDispatcherTest 11 / ApprovalServiceTest +7 /
+  AutoCommandGateTest +2 / ObstacleAvoidanceControllerTest +2 / SimConfigBooleanFlagTest +1）；
+  全仓计数 6320→6343（cloud-backend 4069→4091，drone-sim 1364→1365）。
+
+**边界**：审批单仍为内存态；分发动作执行后不更新 `ObstacleStatus.lastMode`；
+多实例部署的分布式租约属后续；实跑证据为模拟器 T2（见 PR）。
+
 ## [Unreleased] — feat(m9-safety): PR3b-1 安全底座（ensureGuided + dock 飞机归属校验）
 
 ### 问题
@@ -3823,7 +3857,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-01 共有 332 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-02 共有 333 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -3850,7 +3884,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 332 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 333 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

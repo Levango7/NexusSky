@@ -35,7 +35,8 @@
 
 **本批纳入审批执行的动作：`ARM_START_MISSION`（无人值守自动起飞）**
 
-**本批不纳入（保持硬拒绝）：自动避障 `DO_REPOSITION`**
+**本批不纳入（保持硬拒绝）：自动避障 `DO_REPOSITION`**（PR3b-2 已纳入为
+`OBSTACLE_REPOSITION`，见下节）
 - 现有调用点的目标坐标尚未计算（p5/p6 占位 0，`MAV_CMD_DO_REPOSITION` 传 0,0 会被围栏
   当作"无坐标"跳过），且 ArduPilot 需先切 GUIDED；
 - 给这类动作建可批准申请单 = 允许执行一条参数不完整的重定位命令，故 `DENIED`；
@@ -91,12 +92,71 @@ deployments 投影）。T1 真机验证仍需用户安排硬件（2–3 架 PX4/
 - **口径**：这是"模拟器多机 + 云端引擎接入"的 **T2 级** E2E，不是真机 T1 证据；
   引擎执行链（`FleetCommandSink`）尚未接入，本 E2E **零飞控命令**。
 
+## PR3b-2 交付：审批消费通道 + 自动避障纳入审批（2026-12-02）
+
+**批准即执行（仅分发动作）**：新增 `ApprovedCommandDispatcher`
+（`io.aerofleet.cloud.gate`）：
+
+- `ApprovalService.approve` 置 APPROVED 后发布 `ApprovalApprovedEvent`；分发器在
+  **HTTP 线程只入队**，由单线程 worker 异步执行（绝不在请求线程发命令）；
+- `@Scheduled(fixedDelayString = "${aerofleet.approval.dispatch-interval-ms:2000}")`
+  扫描兜底（重启/丢事件/发布失败）；
+- `ApprovalService.claimForExecution(id)` 认领租约（默认 30s）保证事件与扫描并发下
+  同一单只执行一次；只认领 `isDispatched(action)` 的动作——**永不抢 ARM_START_MISSION**
+  （其消费点仍在 UnattendedScheduler，语义未变）；
+- 执行前复核 fail-closed：设备租户 == 申请单租户、在线、armed、目标坐标有限性、
+  `ensureGuided`、`DO_REPOSITION` 返回 ACCEPTED；失败写 FAILED + executionError，
+  **不自动重试**（需重新批准）。
+
+**自动避障纳入审批**：`ObstacleAvoidanceController` 的 WAYPOINT_OFFSET 分支改为
+先算目标坐标（机头相对方向 × safetyDistance）、把 `lat/lon/alt` 写入申请单，再经门
+（动作名 `OBSTACLE_REPOSITION`）；审批开启时报告循环**只入队、不下发命令**；
+逃生阀 `require-approval=false` 时仍在报告内直接执行（原语义）。执行使用申请单里
+审批人看到的坐标，不用批准后重算的目标。
+
+**去重/冷却/窗口（分发动作专属）**：
+- 同键（sysid+action+source+租户）PENDING 且目标 ≤10m → 复用；>10m → 旧单
+  EXPIRED(`superseded`)、按新目标新建；
+- APPROVED 未执行 → 复用（**已批准内容不被静默替换**）；
+- 结算（执行/拒绝/过期）后 `aerofleet.approval.obstacle-cooldown-seconds=30` 冷却，
+  期内新申请被门判 DENIED、不建单；
+- 批准后执行窗口 `aerofleet.approval.obstacle-approved-window-seconds=120`（短窗口：
+  位置变更基于当时障碍态势，不能用 7 天窗口）；调度周期动作仍用 7 天窗口。
+
+**已知边界（本轮）**：
+1. 分发动作执行后不更新 `ObstacleStatus.lastMode`（状态接口不显示"避让中"；
+   不影响命令安全，属可观测性后续）；
+2. 审批单仍为内存态：重启后 APPROVED 未执行单丢失（审计哈希链保留历史）；
+3. 分发器为单实例内存队列：多实例部署依赖各自扫描 + 同内存态 claim 租约，
+   持久化/分布式租约属后续；
+4. 真 SITL 未跑：本机 WSL 只有 PX4 SITL（PX4 不支持 ArduPilot 的
+   GUIDED/DO_REPOSITION 语义），ArduPilot SITL 未安装 ⇒ 实跑证据用自研
+   drone-sim 的 T2 全链路（见下节），不宣称 T1/T2-SITL。
+
+## PR3b-2 实跑证据：`scripts/e2e-approval-dispatch.ps1`（T2）
+
+drone-sim（`--budget standard --obstacle --scenario obstacle:90:300:1.0:0`，
+sysid=9）+ cloud-backend（dev + H2 mem + `require-approval=true`）**本机实跑
+17/17 断言 PASS**：
+
+- HIGH 障碍 → `PENDING` 申请单（action=`OBSTACLE_REPOSITION`，params 含目标
+  lat/lon/alt）；**批准前 sim 零 DO_REPOSITION**（门只入队）；
+- `POST /approvals/{id}/approve` → dispatcher 异步执行 → `executed=true`、
+  `executionError` 为空；
+- **sim 日志出现 `DO_REPOSITION: fly to lat=...`，且经纬度与申请单参数一致**
+  （真实 MAVLink COMMAND_INT 往返，sim=22.5906543731689 vs
+  approval=22.5906550339197；经度同理）——不是"零命令"假证据；
+- 已执行申请单再次 approve → **HTTP 409**（一次性授权不可重放）。
+
+口径：这是"自研模拟器 + 云端审批/分发"的 T2 级 E2E；ArduPilot SITL/真机（T1）
+仍需 Linux/WSL 安装 ArduPilot 或用户安排实机。
+
 ## 重开条件汇总
 
 | 事项 | 重开条件 |
 |---|---|
-| 自动避障重定位可审批 | 目标坐标按批准时实时位置计算 + ArduPilot GUIDED 切换 + 围栏复核（PR3b） |
-| 批准后立即执行 | 需"批准触发立即调度"通道（当前等下一个 cron 周期） |
+| 自动避障重定位可审批 | ✅ 已交付（PR3b-2）：申请单携带目标坐标，GUIDED/围栏在分发器执行前复核 |
+| 批准后立即执行 | ✅ 分发动作已交付（事件 + 扫描）；ARM_START_MISSION 仍按下一调度周期执行 |
 | 审批单持久化 / 多实例共享 | 需要集群部署或审计要求升级时 |
 | GCS 审批面板 | 无 REST 客户端也想用人确认时（当前 REST 已可用） |
 | 放宽为 B（分级）/C（全自动） | 付费客户书面要求 + 合同责任条款明确 + 审计/逃生阀演练通过 |

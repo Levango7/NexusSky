@@ -20,10 +20,9 @@ import java.util.Map;
  * <ul>
  *   <li><b>安全动作不拦</b>：紧急悬停（DO_SET_MODE）、限速（DO_CHANGE_SPEED）
  *       是「减少风险」的动作，永远放行；</li>
- *   <li><b>危险动作默认进入审批队列</b>：有可审批执行实现的动作（当前
- *       ARM_START_MISSION）落 PENDING 申请单，人工批准后才执行；没有执行实现的动作
- *       （如自动避障 DO_REPOSITION——目标坐标尚未计算）保持硬拒绝，不允许「批一条
- *       参数不完整的命令」；</li>
+ *   <li><b>危险动作默认进入审批队列</b>：ARM_START_MISSION 落 PENDING 申请单、批准后由
+ *       下一次调度周期按完整生命周期消费；OBSTACLE_REPOSITION（自动避障位置变更）
+ *       批准后由 {@link ApprovedCommandDispatcher} 用申请单里审批人看到的坐标立即执行；</li>
  *   <li><b>逃生阀</b>：{@code aerofleet.auto-command.require-approval=false}
  *       显式关闭（演示/无人值守部署），启动时打 WARN 让风险可见——与 C5 签名
  *       策略同哲学：fail-closed 默认 + 显式开关 + 重开条件。</li>
@@ -44,9 +43,16 @@ public class AutoCommandGate {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     ApprovalService approvalService;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public AutoCommandGate(
             @Value("${aerofleet.auto-command.require-approval:true}") boolean requireApproval) {
+        this(requireApproval, null);
+    }
+
+    /** 测试/嵌入用：直接注入审批服务（生产走上面的 @Value 构造器 + 字段注入）。 */
+    public AutoCommandGate(boolean requireApproval, ApprovalService approvalService) {
         this.requireApproval = requireApproval;
+        this.approvalService = approvalService;
         if (!requireApproval) {
             log.warn("自动命令审批门已关闭（aerofleet.auto-command.require-approval=false）："
                     + "自动避障的位置变更与无人值守的 ARM/任务启动将直接下发，不再要求人工确认");
@@ -75,7 +81,8 @@ public class AutoCommandGate {
      * 危险动作判定（带审批工作流）。
      * <p>
      * 调用方必须按返回值行事：{@code ALLOWED} 才可下发；{@code QUEUED} 表示已挂起
-     * 待人工批准（记录 approvalId）；{@code DENIED} 表示不得下发。
+     * 待人工批准（或分发动作已批准、等待分发器执行），调用方不得下发；
+     * {@code DENIED} 表示不得下发。
      *
      * @param sysid    目标无人机
      * @param action   动作名（如 DO_REPOSITION / ARM_START_MISSION）
@@ -95,6 +102,27 @@ public class AutoCommandGate {
                     sysid, action, source);
             return new Decision(Decision.Verdict.DENIED, null,
                     "action is not approval-managed: " + action);
+        }
+        if (approvalService.isDispatched(action)) {
+            // 分发器动作（自动避障位置变更）：批准后由 ApprovedCommandDispatcher 异步执行，
+            // 本门只负责入队/去重，绝不在此消费——自动路径本次报告不发送任何命令。
+            ApprovalRequest request =
+                    approvalService.submit(sysid, action, source, params, tenantId);
+            if (request == null) {
+                log.warn("自动命令被拒绝（审批队列已满或冷却中）：sysid={} action={} source={}",
+                        sysid, action, source);
+                return new Decision(Decision.Verdict.DENIED, null,
+                        "approval queue unavailable (full or cooldown)");
+            }
+            if (request.getStatus() == ApprovalRequest.Status.APPROVED) {
+                log.info("自动命令已获批准、等待分发执行：approval={} sysid={} action={} source={}",
+                        request.getId(), sysid, action, source);
+                return new Decision(Decision.Verdict.QUEUED, request.getId(),
+                        "approved; awaiting dispatcher");
+            }
+            log.info("自动命令已入审批队列：approval={} sysid={} action={} source={}",
+                    request.getId(), sysid, action, source);
+            return new Decision(Decision.Verdict.QUEUED, request.getId(), "pending human approval");
         }
         // 先消费已批准且未执行的申请单（人工批准后的下一周期按完整生命周期执行）
         ApprovalRequest approved =

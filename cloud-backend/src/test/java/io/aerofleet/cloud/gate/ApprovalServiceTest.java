@@ -36,6 +36,17 @@ class ApprovalServiceTest {
         return p;
     }
 
+    /** 自动避障位置变更的目标参数（分发动作）。 */
+    private Map<String, Object> target(double lat, double lon, double alt) {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("lat", lat);
+        p.put("lon", lon);
+        p.put("alt", alt);
+        p.put("directionDeg", 180.0);
+        p.put("distanceM", 5.0);
+        return p;
+    }
+
     @Test
     @DisplayName("提交：生成 PENDING 申请单（动作/来源/参数/租户/TTL 完整）")
     void submitCreatesPending() {
@@ -118,6 +129,7 @@ class ApprovalServiceTest {
         service.recordAttempt(ok.getId(), true, "accepted");
         assertThat(ok.isExecuted()).isTrue();
         assertThat(ok.getStatus()).isEqualTo(ApprovalRequest.Status.APPROVED);
+        assertThat(ok.getSettledAt()).isPositive(); // 结算时刻（冷却窗口依据）
         // 已执行 → 不再被消费
         assertThat(service.consumeApproved(9, "ARM_START_MISSION", "s", params(1L, 5L), 7))
                 .isNull();
@@ -240,6 +252,104 @@ class ApprovalServiceTest {
         assertThat(service.pendingCount(TenantContext.NO_ACCESS)).isZero();
         assertThat(service.get(tenant8.getId(), 7)).isNull();
         assertThat(service.get(tenant7.getId(), 7)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("分发动作：OBSTACLE_REPOSITION 纳入审批管理；ARM_START_MISSION 不走分发")
+    void obstacleRepositionIsManagedAndDispatched() {
+        ApprovalRequest request = service.submit(9, "OBSTACLE_REPOSITION",
+                "obstacle-avoidance", target(45.0, -73.0, 50.0), 7);
+        assertThat(request).isNotNull();
+        assertThat(request.getStatus()).isEqualTo(ApprovalRequest.Status.PENDING);
+        assertThat(service.supports("OBSTACLE_REPOSITION")).isTrue();
+        assertThat(service.isDispatched("OBSTACLE_REPOSITION")).isTrue();
+        assertThat(service.isDispatched("ARM_START_MISSION")).isFalse();
+    }
+
+    @Test
+    @DisplayName("分发去重：同键目标 ≤10m 复用同一 PENDING（坐标微变不刷屏）")
+    void obstacleRepositionDeduplicatesWithinTolerance() {
+        ApprovalRequest first = service.submit(9, "OBSTACLE_REPOSITION", "o",
+                target(45.0, -73.0, 50.0), 7);
+        // 纬度 +0.000005° ≈ 0.56m
+        ApprovalRequest near = service.submit(9, "OBSTACLE_REPOSITION", "o",
+                target(45.000005, -73.0, 50.0), 7);
+        assertThat(near.getId()).isEqualTo(first.getId());
+        assertThat(service.size()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("分发作废：同键目标移动 >10m → 旧 PENDING EXPIRED(superseded)，按新目标新建")
+    void obstacleRepositionSupersedesWhenTargetMoves() {
+        ApprovalRequest first = service.submit(9, "OBSTACLE_REPOSITION", "o",
+                target(45.0, -73.0, 50.0), 7);
+        // 纬度 +0.0002° ≈ 22m
+        ApprovalRequest moved = service.submit(9, "OBSTACLE_REPOSITION", "o",
+                target(45.0002, -73.0, 50.0), 7);
+        assertThat(moved.getId()).isNotEqualTo(first.getId());
+        assertThat(first.getStatus()).isEqualTo(ApprovalRequest.Status.EXPIRED);
+        assertThat(first.getDecisionReason()).contains("superseded");
+        assertThat(moved.getStatus()).isEqualTo(ApprovalRequest.Status.PENDING);
+        assertThat(service.pendingCount(null)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("分发：已批准未执行的旧目标优先执行，不被新目标静默替换")
+    void approvedObstacleRequestIsNotSuperseded() {
+        ApprovalRequest first = service.submit(9, "OBSTACLE_REPOSITION", "o",
+                target(45.0, -73.0, 50.0), 7);
+        service.approve(first.getId(), "alice", "", "", 7);
+        ApprovalRequest moved = service.submit(9, "OBSTACLE_REPOSITION", "o",
+                target(45.0002, -73.0, 50.0), 7);
+        assertThat(moved.getId()).isEqualTo(first.getId());
+        assertThat(first.getStatus()).isEqualTo(ApprovalRequest.Status.APPROVED);
+        assertThat(service.size()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("认领：只认领分发动作的 APPROVED 单，且租约内不可重复认领")
+    void claimOnlyDispatchedApprovedWithLease() {
+        ApprovalRequest arm = service.submit(9, "ARM_START_MISSION", "s", params(1L, 5L), 7);
+        service.approve(arm.getId(), "alice", "", "", 7);
+        assertThat(service.claimForExecution(arm.getId())).isNull(); // 非分发动作
+
+        ApprovalRequest request = service.submit(9, "OBSTACLE_REPOSITION", "o",
+                target(45.0, -73.0, 50.0), 7);
+        assertThat(service.claimForExecution(request.getId())).isNull(); // 未批准
+        service.approve(request.getId(), "alice", "", "", 7);
+        assertThat(service.claimForExecution(request.getId())).isSameAs(request);
+        assertThat(service.claimForExecution(request.getId())).isNull(); // 租约未释放
+        service.claimLeaseMs = 0; // 模拟执行者崩溃后租约过期
+        assertThat(service.claimForExecution(request.getId())).isSameAs(request);
+    }
+
+    @Test
+    @DisplayName("批准窗口：分发动作批准后短窗口内未执行 → EXPIRED，认领拒绝")
+    void obstacleApprovalWindowExpires() throws InterruptedException {
+        service.obstacleApprovedWindowSeconds = 1;
+        ApprovalRequest request = service.submit(9, "OBSTACLE_REPOSITION", "o",
+                target(45.0, -73.0, 50.0), 7);
+        service.approve(request.getId(), "alice", "", "", 7);
+        Thread.sleep(1100);
+        assertThat(service.claimForExecution(request.getId())).isNull();
+        assertThat(request.getStatus()).isEqualTo(ApprovalRequest.Status.EXPIRED);
+        assertThat(request.getSettledAt()).isPositive();
+    }
+
+    @Test
+    @DisplayName("冷却：分发动作结算后 30s 内拒绝新申请（执行后障碍报告不刷屏）")
+    void obstacleRepositionCooldownAfterSettlement() {
+        ApprovalRequest request = service.submit(9, "OBSTACLE_REPOSITION", "o",
+                target(45.0, -73.0, 50.0), 7);
+        service.approve(request.getId(), "alice", "", "", 7);
+        service.recordAttempt(request.getId(), true, "executed");
+        assertThat(request.getSettledAt()).isPositive();
+
+        assertThat(service.submit(9, "OBSTACLE_REPOSITION", "o",
+                target(45.0, -73.0, 50.0), 7)).isNull();
+        service.obstacleCooldownSeconds = 0;
+        assertThat(service.submit(9, "OBSTACLE_REPOSITION", "o",
+                target(45.0, -73.0, 50.0), 7)).isNotNull();
     }
 
     private static List<Long> ids(List<ApprovalRequest> requests) {

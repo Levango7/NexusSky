@@ -726,7 +726,7 @@ NexusSky/
 ├── gcs-web/             React GCS（61 个 .jsx 组件文件，其中 61 个已有直测）
 ├── sdk-java/            Java 客户端 SDK
 ├── sdk-python/          Python 客户端 SDK
-├── scripts/             start-all.cmd / e2e-smoke.sh / 117 个脚本（其中 46 个 e2e-*）
+├── scripts/             start-all.cmd / e2e-smoke.sh / 118 个脚本（其中 47 个 e2e-*）
 ├── docker-compose.yml   Linux 下一键编排
 ├── docs/                54 篇文档
 └── .github/workflows/   CI（单测矩阵 + 前端 + E2E + 集成 + 安全扫描 + 镜像 + 文档口径门禁）
@@ -745,12 +745,12 @@ NexusSky/
 |---|---|
 | `mavlink-core` | 529 |
 | `orchestration-core` | 118 |
-| `drone-sim` | 1364 |
+| `drone-sim` | 1365 |
 | `link-sim` | 139 |
-| `cloud-backend` | 4069 |
+| `cloud-backend` | 4091 |
 | `sdk-java` | 60 |
 | `regulator-sim` | 41 |
-| **总计** | **6320** |
+| **总计** | **6343** |
 bc1081bc (feat(mavlink): 参数服务族落地——PARAM_REQUEST_READ/REQUEST_LIST/VALUE/SET（+6 例）)
 这张表由 `scripts/check-test-count-docs.py` 在 CI 里逐格核对 surefire 实测值——
 **加测试而不改文档会直接让 CI 变红**。此前本仓的这个数字过期了两年多（长期写

@@ -101,6 +101,17 @@ class SimConfigBooleanFlagTest {
     }
 
     @Test
+    @DisplayName("--obstacle 裸写开启 M3 障碍上报（默认关闭，不吞后续 token）")
+    void obstacleFlagEnablesReports() {
+        SimConfig off = SimConfig.parse(new String[]{"--port=24807"});
+        assertFalse(off.obstacleEnabled, "默认关闭（既有行为不变）");
+
+        SimConfig on = SimConfig.parse(new String[]{"--obstacle", "--port=24808"});
+        assertTrue(on.obstacleEnabled, "--obstacle 裸写应开启上报");
+        assertEquals(24808, on.port, "后续 --port 不被吞");
+    }
+
+    @Test
     @DisplayName("无开关时全部布尔默认关闭（既有行为不变）")
     void allBooleanFlagsDefaultOff() {
         SimConfig cfg = SimConfig.parse(new String[]{"--port=24806"});
@@ -113,5 +124,6 @@ class SimConfigBooleanFlagTest {
         assertFalse(cfg.ridEnabled);
         assertFalse(cfg.rejectUnsigned);
         assertFalse(cfg.autonomyExecEnabled);
+        assertFalse(cfg.obstacleEnabled);
     }
 }
