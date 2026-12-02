@@ -1,5 +1,8 @@
 package io.aerofleet.cloud.mission.formation;
 
+import io.aerofleet.cloud.gate.ApprovalRequest;
+import io.aerofleet.cloud.gate.ApprovalService;
+import io.aerofleet.cloud.gate.AutoCommandGate;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.gateway.UdpGateway;
@@ -43,7 +46,7 @@ class FormationKeeperTest {
         commands = mock(DroneCommandService.class);
         UdpGateway gateway = mock(UdpGateway.class);
         service = new FormationService(roles, commands, registry, gateway, clock);
-        keeper = new FormationKeeper(service, registry, commands);
+        keeper = new FormationKeeper(service, registry, commands, new AutoCommandGate(false));
 
         // 创建 mock FormationRepository 模拟内存存储，反射注入到 @Autowired 字段
         FormationRepository mockRepo = mock(FormationRepository.class);
@@ -208,5 +211,66 @@ class FormationKeeperTest {
                 anyFloat(), anyFloat(), anyFloat(), anyFloat(),
                 anyFloat(), anyFloat(), anyFloat());
         assertEquals(1, keeper.correctionCount(), "only the armed member is corrected");
+    }
+
+    // ===== PR3b-3：审批门（用户决策 1A：自动位置变更需人工确认）=====
+
+    @Test
+    void deviationBeyondToleranceQueuesApprovalWithoutCommand() {
+        ApprovalService approvals = new ApprovalService(300, 100, 3600, 604800);
+        FormationKeeper gated = new FormationKeeper(service, registry, commands,
+                new AutoCommandGate(true, approvals));
+        int id = createStableLine(1, 2);
+        registry.get(1).lat = registry.get(1).lat + OFFSET_2M_DEG;
+
+        gated.check();
+
+        verify(commands, never()).command(anyInt(), eq(MavEnums.MAV_CMD_DO_REPOSITION),
+                anyFloat(), anyFloat(), anyFloat(), anyFloat(),
+                anyFloat(), anyFloat(), anyFloat());
+        assertEquals(0, gated.correctionCount(), "待批准期间不得记修正成功");
+        assertEquals(1, approvals.pendingCount(null), "偏差成员生成一张申请单");
+        ApprovalRequest request = approvals.list(ApprovalRequest.Status.PENDING, null).get(0);
+        assertEquals("FORMATION_REPOSITION", request.getAction());
+        assertEquals(1, request.getSysid());
+        assertEquals(id, request.getParams().get("formationId"));
+        assertNotNull(request.getParams().get("lat"));
+        assertNotNull(request.getParams().get("lon"));
+        assertNotNull(request.getParams().get("alt"));
+    }
+
+    @Test
+    void repeatedChecksDedupeToOnePending() {
+        ApprovalService approvals = new ApprovalService(300, 100, 3600, 604800);
+        FormationKeeper gated = new FormationKeeper(service, registry, commands,
+                new AutoCommandGate(true, approvals));
+        createStableLine(1, 2);
+        registry.get(1).lat = registry.get(1).lat + OFFSET_2M_DEG;
+
+        gated.check();
+        gated.check();
+        gated.check();
+
+        assertEquals(1, approvals.size(), "1Hz 重复检查不得刷出多张申请单");
+        assertEquals(1, approvals.pendingCount(null));
+    }
+
+    @Test
+    void approvedRequestIsNotExecutedByKeeper() {
+        ApprovalService approvals = new ApprovalService(300, 100, 3600, 604800);
+        FormationKeeper gated = new FormationKeeper(service, registry, commands,
+                new AutoCommandGate(true, approvals));
+        createStableLine(1, 2);
+        registry.get(1).lat = registry.get(1).lat + OFFSET_2M_DEG;
+        gated.check();
+        ApprovalRequest request = approvals.list(ApprovalRequest.Status.PENDING, null).get(0);
+        approvals.approve(request.getId(), "alice", "ok", "", null);
+
+        gated.check();
+
+        verify(commands, never()).command(anyInt(), eq(MavEnums.MAV_CMD_DO_REPOSITION),
+                anyFloat(), anyFloat(), anyFloat(), anyFloat(),
+                anyFloat(), anyFloat(), anyFloat());
+        assertEquals(1, approvals.size(), "已批准单应复用，不重复申请");
     }
 }

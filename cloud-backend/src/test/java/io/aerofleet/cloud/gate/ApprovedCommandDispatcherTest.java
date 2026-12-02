@@ -1,9 +1,5 @@
 package io.aerofleet.cloud.gate;
 
-import io.aerofleet.cloud.gateway.DeviceRegistry;
-import io.aerofleet.cloud.gateway.DroneSnapshot;
-import io.aerofleet.cloud.mission.common.DroneCommandService;
-import io.aerofleet.mavlink.enums.MavEnums;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -15,19 +11,23 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.anyFloat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
- * ApprovedCommandDispatcher 单测（PR3b-2，批准即执行通道）。
+ * ApprovedCommandDispatcher 单测（PR3b-2/PR3b-3）。
  * <p>
- * 覆盖：执行已批准避障位置变更（使用申请单坐标）、租户/在线/armed/目标校验、
- * GUIDED 切换失败、命令被拒、非分发动作不抢（ARM_START_MISSION）、
- * 事件入队与扫描兜底。
+ * 职责边界：分发器只做「认领租约 + 动作路由 + 参数搬运 + 结果回写」；
+ * 具体执行前复核（租户/在线/armed/目标/GUIDED/围栏）由 {@link RepositionExecutor}
+ * 承担（其单测见 {@code RepositionExecutorTest}）。本类钉住：
+ * 分发动作白名单（避障/机队/编队，永不含 ARM_START_MISSION）、审批人坐标原样传递、
+ * 失败原因回写 FAILED、事件与扫描两条入队通道、租约防双执行。
  */
 @ExtendWith(MockitoExtension.class)
 class ApprovedCommandDispatcherTest {
@@ -36,26 +36,17 @@ class ApprovedCommandDispatcherTest {
     private static final int TENANT = 7;
 
     @Mock
-    private DeviceRegistry registry;
-    @Mock
-    private DroneCommandService commands;
+    private RepositionExecutor executor;
 
     private ApprovalService approvals;
     private ApprovedCommandDispatcher dispatcher;
-    private DroneSnapshot snapshot;
 
     @BeforeEach
     void setUp() {
         approvals = new ApprovalService(300, 100, 3600, 604800);
-        dispatcher = new ApprovedCommandDispatcher(approvals, registry, commands);
-        snapshot = new DroneSnapshot(SYSID);
-        snapshot.online = true;
-        snapshot.armed = true;
-        lenient().when(registry.get(SYSID)).thenReturn(snapshot);
-        lenient().when(registry.tenantOf(SYSID)).thenReturn(TENANT);
-        lenient().when(commands.ensureGuided(SYSID)).thenReturn(true);
-        lenient().when(commands.command(anyInt(), anyInt(), anyFloat(), anyFloat(), anyFloat(),
-                anyFloat(), anyFloat(), anyFloat(), anyFloat())).thenReturn(0);
+        dispatcher = new ApprovedCommandDispatcher(approvals, executor);
+        lenient().when(executor.perform(anyInt(), any(Double.class), any(Double.class),
+                any(Double.class), any())).thenReturn(null);
     }
 
     private Map<String, Object> target(double lat, double lon, double alt) {
@@ -63,14 +54,11 @@ class ApprovedCommandDispatcherTest {
         params.put("lat", lat);
         params.put("lon", lon);
         params.put("alt", alt);
-        params.put("directionDeg", 180.0);
-        params.put("distanceM", 5.0);
         return params;
     }
 
-    private ApprovalRequest approvedRequest(double lat, double lon, double alt) {
-        ApprovalRequest request = approvals.submit(SYSID, "OBSTACLE_REPOSITION",
-                "obstacle-avoidance", target(lat, lon, alt), TENANT);
+    private ApprovalRequest approvedRequest(String action, Map<String, Object> params) {
+        ApprovalRequest request = approvals.submit(SYSID, action, "unit-test", params, TENANT);
         approvals.approve(request.getId(), "alice", "ok", "", TENANT);
         return request;
     }
@@ -83,101 +71,71 @@ class ApprovedCommandDispatcherTest {
     }
 
     @Test
-    @DisplayName("执行：用申请单里审批人看到的坐标下发 DO_REPOSITION（先 ensureGuided）")
+    @DisplayName("执行：避障申请单坐标原样交给执行器（审批人看到的就是执行的）")
     void executesApprovedRepositionWithApprovedParams() {
-        ApprovalRequest request = approvedRequest(45.0, -73.0, 50.0);
+        ApprovalRequest request = approvedRequest("OBSTACLE_REPOSITION",
+                target(45.0, -73.0, 50.0));
 
         dispatcher.execute(request.getId());
 
-        verify(commands).ensureGuided(SYSID);
-        verify(commands).command(eq(SYSID), eq(MavEnums.MAV_CMD_DO_REPOSITION),
-                eq(0f), eq(0f), eq(0f), eq(0f), eq(45.0f), eq(-73.0f), eq(50.0f));
+        verify(executor).perform(SYSID, 45.0, -73.0, 50.0, TENANT);
         assertThat(request.isExecuted()).isTrue();
         assertThat(request.getStatus()).isEqualTo(ApprovalRequest.Status.APPROVED);
         assertThat(request.getSettledAt()).isPositive();
     }
 
     @Test
-    @DisplayName("复核：设备租户与申请单租户不一致 → FAILED，不下发")
-    void rejectsTenantMismatch() {
-        ApprovalRequest request = approvedRequest(45.0, -73.0, 50.0);
-        lenient().when(registry.tenantOf(SYSID)).thenReturn(8);
+    @DisplayName("执行：机队部署动作（FLEET_REPOSITION）走同一分发通道")
+    void executesFleetReposition() {
+        ApprovalRequest request = approvedRequest("FLEET_REPOSITION",
+                target(22.59, 113.93, 120.0));
 
         dispatcher.execute(request.getId());
 
-        verify(commands, never()).ensureGuided(anyInt());
-        verify(commands, never()).command(anyInt(), anyInt(), anyFloat(), anyFloat(),
-                anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat());
-        assertThat(request.getStatus()).isEqualTo(ApprovalRequest.Status.FAILED);
-        assertThat(request.getExecutionError()).contains("TENANT_MISMATCH");
+        verify(executor).perform(SYSID, 22.59, 113.93, 120.0, TENANT);
+        assertThat(request.isExecuted()).isTrue();
     }
 
     @Test
-    @DisplayName("复核：飞机离线 → FAILED，不下发")
-    void rejectsOfflineDrone() {
-        ApprovalRequest request = approvedRequest(45.0, -73.0, 50.0);
-        snapshot.online = false;
+    @DisplayName("执行：编队保持动作（FORMATION_REPOSITION）走同一分发通道")
+    void executesFormationReposition() {
+        Map<String, Object> params = target(22.591, 113.934, 30.0);
+        params.put("formationId", 5);
+        ApprovalRequest request = approvedRequest("FORMATION_REPOSITION", params);
 
         dispatcher.execute(request.getId());
 
-        verify(commands, never()).ensureGuided(anyInt());
-        assertThat(request.getStatus()).isEqualTo(ApprovalRequest.Status.FAILED);
-        assertThat(request.getExecutionError()).contains("DRONE_OFFLINE");
+        verify(executor).perform(SYSID, 22.591, 113.934, 30.0, TENANT);
+        assertThat(request.isExecuted()).isTrue();
     }
 
     @Test
-    @DisplayName("复核：未 armed（已落地）→ FAILED，不下发")
-    void rejectsUnarmedDrone() {
-        ApprovalRequest request = approvedRequest(45.0, -73.0, 50.0);
-        snapshot.armed = false;
+    @DisplayName("失败回写：执行器返回原因 → FAILED + executionError（需重新批准）")
+    void failurePropagatesAsFailed() {
+        ApprovalRequest request = approvedRequest("FLEET_REPOSITION",
+                target(45.0, -73.0, 50.0));
+        when(executor.perform(anyInt(), any(Double.class), any(Double.class),
+                any(Double.class), any())).thenReturn("GUIDED_SWITCH_FAILED");
 
         dispatcher.execute(request.getId());
 
-        verify(commands, never()).ensureGuided(anyInt());
-        assertThat(request.getStatus()).isEqualTo(ApprovalRequest.Status.FAILED);
-        assertThat(request.getExecutionError()).contains("NOT_ARMED");
-    }
-
-    @Test
-    @DisplayName("复核：目标参数非法 → FAILED，不下发")
-    void rejectsInvalidTargetParams() {
-        ApprovalRequest request = approvals.submit(SYSID, "OBSTACLE_REPOSITION",
-                "obstacle-avoidance", Map.of("lat", 45.0), TENANT);
-        approvals.approve(request.getId(), "alice", "", "", TENANT);
-
-        dispatcher.execute(request.getId());
-
-        verify(commands, never()).ensureGuided(anyInt());
-        assertThat(request.getStatus()).isEqualTo(ApprovalRequest.Status.FAILED);
-        assertThat(request.getExecutionError()).contains("INVALID_TARGET");
-    }
-
-    @Test
-    @DisplayName("复核：GUIDED 切换失败 → FAILED，不发送 DO_REPOSITION")
-    void rejectsWhenGuidedSwitchFails() {
-        ApprovalRequest request = approvedRequest(45.0, -73.0, 50.0);
-        lenient().when(commands.ensureGuided(SYSID)).thenReturn(false);
-
-        dispatcher.execute(request.getId());
-
-        verify(commands, never()).command(anyInt(), anyInt(), anyFloat(), anyFloat(),
-                anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat());
         assertThat(request.getStatus()).isEqualTo(ApprovalRequest.Status.FAILED);
         assertThat(request.getExecutionError()).contains("GUIDED_SWITCH_FAILED");
     }
 
     @Test
-    @DisplayName("复核：DO_REPOSITION 被拒（围栏/固件）→ FAILED，不记成功")
-    void rejectsWhenCommandDenied() {
-        ApprovalRequest request = approvedRequest(45.0, -73.0, 50.0);
-        lenient().when(commands.command(eq(SYSID), eq(MavEnums.MAV_CMD_DO_REPOSITION),
-                anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat(),
-                anyFloat())).thenReturn(MavEnums.MAV_RESULT_DENIED);
+    @DisplayName("参数缺失：交给执行器 NaN 由执行器 fail-closed（本层不猜坐标）")
+    void missingParamsPassedAsNaN() {
+        ApprovalRequest request = approvedRequest("FLEET_REPOSITION", Map.of());
+        when(executor.perform(eq(SYSID), any(Double.class), any(Double.class),
+                any(Double.class), eq(TENANT))).thenReturn("INVALID_TARGET");
 
         dispatcher.execute(request.getId());
 
+        verify(executor).perform(eq(SYSID), eq(Double.NaN), eq(Double.NaN),
+                eq(Double.NaN), eq(TENANT));
         assertThat(request.getStatus()).isEqualTo(ApprovalRequest.Status.FAILED);
-        assertThat(request.getExecutionError()).contains("DO_REPOSITION rejected");
+        assertThat(request.getExecutionError()).contains("INVALID_TARGET");
     }
 
     @Test
@@ -189,35 +147,50 @@ class ApprovedCommandDispatcherTest {
 
         dispatcher.execute(arm.getId());
 
-        verify(commands, never()).ensureGuided(anyInt());
+        verify(executor, never()).perform(anyInt(), any(Double.class), any(Double.class),
+                any(Double.class), any());
         assertThat(arm.isExecuted()).isFalse();
         assertThat(arm.getStatus()).isEqualTo(ApprovalRequest.Status.APPROVED);
     }
 
     @Test
+    @DisplayName("租约：同一申请单重复分发只执行一次")
+    void claimLeasePreventsDoubleExecution() {
+        ApprovalRequest request = approvedRequest("OBSTACLE_REPOSITION",
+                target(45.0, -73.0, 50.0));
+
+        dispatcher.execute(request.getId());
+        dispatcher.execute(request.getId());
+
+        verify(executor, times(1)).perform(anyInt(), any(Double.class), any(Double.class),
+                any(Double.class), any());
+    }
+
+    @Test
     @DisplayName("事件通道：批准事件入队后异步执行（HTTP 线程不执行命令）")
     void eventEnqueuesAndExecutesAsynchronously() throws InterruptedException {
-        ApprovalRequest request = approvedRequest(45.0, -73.0, 50.0);
+        ApprovalRequest request = approvedRequest("OBSTACLE_REPOSITION",
+                target(45.0, -73.0, 50.0));
 
         dispatcher.onApprovalApproved(new ApprovalApprovedEvent(request.getId(),
                 "OBSTACLE_REPOSITION"));
         awaitSettled(request);
 
         assertThat(request.isExecuted()).isTrue();
-        verify(commands).command(eq(SYSID), eq(MavEnums.MAV_CMD_DO_REPOSITION),
-                eq(0f), eq(0f), eq(0f), eq(0f), eq(45.0f), eq(-73.0f), eq(50.0f));
+        verify(executor).perform(SYSID, 45.0, -73.0, 50.0, TENANT);
     }
 
     @Test
     @DisplayName("扫描兜底：重启/丢事件后已批准分发动作仍会执行")
     void scanDispatchesApprovedRequests() throws InterruptedException {
-        ApprovalRequest request = approvedRequest(45.0, -73.0, 50.0);
+        ApprovalRequest request = approvedRequest("FORMATION_REPOSITION",
+                target(45.0, -73.0, 50.0));
 
         dispatcher.dispatchApproved();
         awaitSettled(request);
 
         assertThat(request.isExecuted()).isTrue();
-        verify(commands).ensureGuided(SYSID);
+        verify(executor).perform(SYSID, 45.0, -73.0, 50.0, TENANT);
     }
 
     @Test
@@ -231,7 +204,8 @@ class ApprovedCommandDispatcherTest {
                 "ARM_START_MISSION"));
         Thread.sleep(150); // 给异步线程一个执行窗口（若被误入队）
 
-        verify(commands, never()).ensureGuided(anyInt());
+        verify(executor, never()).perform(anyInt(), any(Double.class), any(Double.class),
+                any(Double.class), any());
         assertThat(arm.isExecuted()).isFalse();
     }
 }

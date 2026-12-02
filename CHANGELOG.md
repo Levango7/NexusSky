@@ -1,5 +1,39 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(m9-fleet-sink): 引擎执行端口 + 编队保持过门（PR3b-3）
+
+### 问题
+
+- 编排引擎是计划器：阶段 2 只记录部署台账（mesh/cell/sat 集成全 null），
+  「谁去哪里、挂什么载荷」从未到达飞机；
+- 直接接执行会绕过用户决策 1A（自动位置变更需人工确认），且不区分空中/地面；
+- `FormationKeeper` 的 1Hz 偏差修正此前直接下发 `DO_REPOSITION`，绕过审批门（安全缺口）。
+
+### 改
+
+- **orchestration-core 新增 `FleetCommandSink` 端口**：阶段 2 按 `DeploymentPlan`
+  逐机请求 `reposition` + `recordPayload`（missionRef=`orch-plan:<id>`）；
+  null sink 保持迁移前行为；单机拒绝/异常只记台账（requested/accepted），不让阶段失败。
+- **`CloudFleetCommandSink`**：仅空中机（离线/未解锁/在地面拒绝）；
+  `FLEET_REPOSITION` 逐机审批（批准后 dispatcher 执行）；cell/relay/txPower
+  仅日志记录（绝不产生飞控命令）。
+- **`RepositionExecutor` 抽取**：租户/在线/armed/目标有限性/GUIDED/围栏复核由
+  dispatcher 与 sink 共用；分发动作集合扩为
+  `OBSTACLE/FLEET/FORMATION_REPOSITION`（仍永不含 ARM_START_MISSION）。
+- **`FormationKeeper` 过门**：FR-08 偏差修正改 `FORMATION_REPOSITION`
+  （同目标 1Hz 去重为一张申请单），批准后 dispatcher 执行；逃生阀语义不变。
+- **测试 +23**（core FleetCommandSinkTest 4 / RepositionExecutorTest 8 /
+  CloudFleetCommandSinkTest 7 / FormationKeeper +3 / ApprovalService +2 /
+  dispatcher 11→10 复核用例迁入 RepositionExecutorTest）；
+  全仓计数 6343→6366（cloud 4091→4110、orchestration-core 118→122）。
+- 新增 E2E `e2e-orch-fleet-deploy.ps1` 本机 15/15 PASS（T2）：
+  引擎 phase2 → FLEET_REPOSITION PENDING → 批准 → dispatcher → sim 真收
+  DO_REPOSITION；批准前零命令、坐标一致、重复批准 409、载荷仅记录。
+
+**边界**：审批单仍为内存态；abort 计划不撤回已入队的 FLEET_REPOSITION（审批人按
+missionRef 核对，联动属 PR4）；FormationKeeper 采用严格逐次过门（包络授权属后续）；
+E2E 为自研模拟器 T2，不宣称 T1。
+
 ## [Unreleased] — feat(m9-approval-dispatch): 审批消费通道 + 自动避障纳入审批（PR3b-2）
 
 ### 问题
@@ -3857,7 +3891,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-02 共有 333 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-02 共有 334 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -3884,7 +3918,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 333 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 334 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

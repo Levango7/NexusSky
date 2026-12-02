@@ -19,6 +19,8 @@ import java.util.logging.Logger;
  *       → CONTINUOUS_SERVICE → SELF_HEALING</li>
  *   <li>通过 4 个集成接口（Mesh/CellTower/SatRelay/Terrain）与各子系统协作，
  *       接口可为 null（表示该模块未启用），调用前 null 检查</li>
+ *   <li>通过 {@link FleetCommandSink}（可 null）请求宿主执行部署——引擎只发请求，
+ *       审批/仅空中机/载荷仅记录由宿主实现负责（PR3b-3）</li>
  *   <li>响应无人机丢失、低电量、地形变化等事件</li>
  *   <li>由 tick(nowMs) 周期驱动持续服务阶段</li>
  * </ul>
@@ -40,6 +42,9 @@ public class OrchestrationEngine {
 
     // 机队状态端口（可为 null：回退到「电量 100%、位置=灾区中心」占位默认值）
     private final FleetStateProvider fleetStateProvider;
+
+    // 机队执行端口（可为 null：阶段 2 仅记录部署台账，不下发部署请求）
+    private final FleetCommandSink fleetCommandSink;
 
     /**
      * 构造器（无机队状态端口：覆盖规划使用占位默认值，行为与迁移前一致）。
@@ -74,6 +79,29 @@ public class OrchestrationEngine {
                                SatRelayIntegration satIntegration,
                                TerrainIntegration terrainIntegration,
                                FleetStateProvider fleetStateProvider) {
+        this(config, meshIntegration, cellIntegration, satIntegration, terrainIntegration,
+                fleetStateProvider, null);
+    }
+
+    /**
+     * 构造器（可注入机队状态端口 + 机队执行端口）。
+     *
+     * @param config             编排配置
+     * @param meshIntegration    mesh 集成接口（可 null）
+     * @param cellIntegration    基站集成接口（可 null）
+     * @param satIntegration     卫星中继集成接口（可 null）
+     * @param terrainIntegration 地形集成接口（可 null）
+     * @param fleetStateProvider 机队状态端口（可 null；null 时覆盖规划用占位默认值）
+     * @param fleetCommandSink   机队执行端口（可 null；null 时阶段 2 仅记录台账，
+     *                           不下发部署请求——迁移前行为）
+     */
+    public OrchestrationEngine(OrchestrationConfig config,
+                               MeshIntegration meshIntegration,
+                               CellTowerIntegration cellIntegration,
+                               SatRelayIntegration satIntegration,
+                               TerrainIntegration terrainIntegration,
+                               FleetStateProvider fleetStateProvider,
+                               FleetCommandSink fleetCommandSink) {
         if (config == null) {
             throw new IllegalArgumentException("config must not be null");
         }
@@ -85,6 +113,7 @@ public class OrchestrationEngine {
         this.satIntegration = satIntegration;
         this.terrainIntegration = terrainIntegration;
         this.fleetStateProvider = fleetStateProvider;
+        this.fleetCommandSink = fleetCommandSink;
     }
 
     /**
@@ -361,6 +390,43 @@ public class OrchestrationEngine {
                 satIntegration.enableHapsRelay(drones.get(0));
             }
             logEvent(plan, "NetworkDeployment satRelay enabled");
+        }
+
+        // PR3b-3：机队执行端口。引擎只发部署请求，宿主负责「仅空中机 + 逐机审批」；
+        // 单机拒绝/排队是正常控制面结果（accepted < requested），不让阶段失败。
+        // cell/relay/txPower 仅由宿主记录台账，不产生飞控命令。
+        if (fleetCommandSink != null) {
+            // OrchestrationPlan 的 deploymentPlan 字段是 Object（历史占位，避免跨模块
+            // 编译依赖）；PR1 迁移后同模块，这里显式收窄。
+            Object rawPlan = plan.getDeploymentPlan();
+            DeploymentPlan deploymentPlan =
+                    rawPlan instanceof DeploymentPlan dp ? dp : null;
+            int requested = 0;
+            int accepted = 0;
+            if (deploymentPlan != null) {
+                String missionRef = "orch-plan:" + plan.getPlanId();
+                for (DroneDeployment deployment : deploymentPlan.getDeployments()) {
+                    requested++;
+                    try {
+                        boolean ok = fleetCommandSink.reposition(deployment.droneId,
+                                deployment.targetLat, deployment.targetLon,
+                                deployment.targetAlt, missionRef);
+                        if (ok) {
+                            accepted++;
+                        }
+                        fleetCommandSink.recordPayload(deployment.droneId,
+                                deployment.cellType, deployment.relayRole,
+                                deployment.txPower, missionRef);
+                    } catch (Exception e) {
+                        logEvent(plan, "FleetDeployment error drone=" + deployment.droneId
+                                + " reason=" + (e.getMessage() != null
+                                ? e.getMessage() : e.getClass().getSimpleName()));
+                    }
+                }
+            } else {
+                logEvent(plan, "FleetDeployment skipped (no DeploymentPlan)");
+            }
+            logEvent(plan, "FleetDeployment requested=" + requested + " accepted=" + accepted);
         }
 
         plan.setConnectRate(100);

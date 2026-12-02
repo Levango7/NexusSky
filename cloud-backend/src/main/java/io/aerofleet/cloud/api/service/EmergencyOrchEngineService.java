@@ -4,6 +4,7 @@ import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.orch.DroneInfo;
+import io.aerofleet.orch.FleetCommandSink;
 import io.aerofleet.orch.FleetStateProvider;
 import io.aerofleet.orch.OrchestrationConfig;
 import io.aerofleet.orch.OrchestrationEngine;
@@ -27,7 +28,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * M9 编排引擎云端宿主（PR2：机队状态只读端口 + 计划状态投影，<b>不下发任何飞控命令</b>）。
+ * M9 编排引擎云端宿主（PR2：机队状态只读端口 + 计划状态投影；PR3b-3：机队执行端口）。
  * <p>
  * 背景：编排引擎已抽到中性模块 {@code orchestration-core}（PR1 #375）。本服务把引擎
  * 接入云端 EmergencyOrchService 的既有计划台账：
@@ -38,9 +39,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *       统一在单线程执行器里跑；</li>
  *   <li><b>状态投影</b>：把引擎计划的五阶段状态/覆盖率写回既有 plan Map，
  *       对外 REST/WS 契约不变（{@code GET /emergency/orch/{id}/progress} 开始真实推进）。</li>
- *   <li><b>零飞控命令</b>：本服务不持有 DroneCommandService / AutoDispatchService，
- *       阶段 2 的部署仅记录在计划台账（mesh/cell/sat 集成接口为 null）；
- *       真链路执行是后续 PR，且必须先解决审批门与围栏覆盖（结构分析报告 E1/E2）。</li>
+ *   <li><b>执行端口</b>：{@link FleetCommandSink} → {@link CloudFleetCommandSink}：
+ *       阶段 2 的部署请求只对<b>空中机</b>逐机进入审批队列（{@code FLEET_REPOSITION}），
+ *       批准后由分发器执行；cell/relay/txPower 仅记录台账，不产生飞控命令。</li>
  * </ul>
  * <p>
  * 开关：{@code aerofleet.emergency.orch.engine-enabled}（默认 false）。
@@ -74,6 +75,7 @@ public class EmergencyOrchEngineService {
 
     public EmergencyOrchEngineService(
             DeviceRegistry registry,
+            FleetCommandSink fleetCommandSink,
             @Value("${aerofleet.emergency.orch.engine-enabled:false}") boolean enabled) {
         this.registry = registry;
         this.enabled = enabled;
@@ -88,13 +90,13 @@ public class EmergencyOrchEngineService {
                 true, MAX_TRACKED_PLANS, 50, 30000L, 30, 15, 3,
                 500.0, 100.0, 3, 2000.0, 10.0);
         this.engine = new OrchestrationEngine(config, null, null, null, null,
-                this::snapshotFleet);
+                this::snapshotFleet, fleetCommandSink);
         this.executor = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "m9-orch-engine");
             t.setDaemon(true);
             return t;
         });
-        log.info("M9 编排引擎已启用（只读端口模式：不向任何无人机下发命令）");
+        log.info("M9 编排引擎已启用（执行端口：仅空中机、逐机审批；载荷仅记录）");
     }
 
     /** 引擎是否启用。 */
