@@ -145,25 +145,9 @@ public class ObstacleAvoidanceController {
             switch (cfg.mode()) {
                 case WAYPOINT_OFFSET -> {
                     // 位置变更属「危险动作」：经审批工作流（2026-12-01，决策 1A）。
-                    // 注意：自动避障的 DO_REPOSITION 目标坐标尚未计算（p5/p6 占位 0，
-                    // 且 ArduPilot 需先切 GUIDED）⇒ 该动作未纳入审批管理，门返回 DENIED
-                    // （硬拒绝，不给"可批准执行"的假象）；补齐目标计算与模式切换（PR3b）后纳入。
-                    double offsetDir = (directionDeg + 180) % 360;
-                    java.util.Map<String, Object> gateParams = new java.util.LinkedHashMap<>();
-                    gateParams.put("directionDeg", offsetDir);
-                    gateParams.put("distanceM", cfg.safetyDistanceM());
-                    AutoCommandGate.Decision decision = autoGate.decide(
-                            sysid, "DO_REPOSITION", "obstacle-avoidance", gateParams,
-                            registry.tenantOf(sysid));
-                    if (!decision.isAllowed()) {
-                        // DENY/QUEUED 均未下发命令：不置 lastMode，避免状态接口显示"避让中"
-                        log.info("obstacle avoidance: sysid={} HIGH WAYPOINT_OFFSET 被拒绝"
-                                        + "（verdict={} reason={}）",
-                                sysid, decision.verdict(), decision.reason());
-                        break;
-                    }
-                    // 目标坐标按「机头相对方向」计算（PR3b-1）：方向=相对机头，
-                    // 偏移矢量=障碍方位反方向 × safetyDistance。
+                    // PR3b-2：目标坐标先算好并入申请单（审批人看到的 = 将要执行的坐标），
+                    // 批准后由 ApprovedCommandDispatcher 用申请单参数异步执行 DO_REPOSITION；
+                    // 本方法在审批开启时最多只入队，绝不下发命令。
                     DroneSnapshot snap = registry.get(sysid);
                     if (snap == null || !snap.armed) {
                         log.info("obstacle avoidance: sysid={} 未 armed/无快照，跳过高风险重定位",
@@ -181,6 +165,9 @@ public class ObstacleAvoidanceController {
                                 + "跳过高风险重定位", sysid);
                         break;
                     }
+                    // 目标坐标按「机头相对方向」计算（PR3b-1）：方向=相对机头，
+                    // 偏移矢量=障碍方位反方向 × safetyDistance。
+                    double offsetDir = (directionDeg + 180) % 360;
                     double distanceM = Math.min(500.0, Math.max(1.0, cfg.safetyDistanceM()));
                     double bearingRad = Math.toRadians((heading + directionDeg) % 360);
                     double targetRad = bearingRad + Math.PI; // 障碍反方向
@@ -189,7 +176,25 @@ public class ObstacleAvoidanceController {
                             / (6371000.0 * Math.cos(Math.toRadians(lat))));
                     double newLat = Math.max(-85.0, Math.min(85.0, lat + dLat));
                     double newLon = ((lon + dLon + 540.0) % 360.0) - 180.0;
-                    // ArduPilot AUTO 下 DO_REPOSITION 会被拒：先确保 GUIDED（失败不重定位）
+                    java.util.Map<String, Object> gateParams = new java.util.LinkedHashMap<>();
+                    gateParams.put("directionDeg", offsetDir);
+                    gateParams.put("distanceM", distanceM);
+                    gateParams.put("lat", newLat);
+                    gateParams.put("lon", newLon);
+                    gateParams.put("alt", alt);
+                    AutoCommandGate.Decision decision = autoGate.decide(
+                            sysid, "OBSTACLE_REPOSITION", "obstacle-avoidance", gateParams,
+                            registry.tenantOf(sysid));
+                    if (!decision.isAllowed()) {
+                        // QUEUED（待批准/已批准待分发）与 DENIED 均未下发命令：
+                        // 不置 lastMode，避免状态接口显示"避让中"
+                        log.info("obstacle avoidance: sysid={} HIGH WAYPOINT_OFFSET 未放行"
+                                        + "（verdict={} approval={} reason={}）",
+                                sysid, decision.verdict(), decision.approvalId(),
+                                decision.reason());
+                        break;
+                    }
+                    // 逃生阀（require-approval=false）：本次报告内直接执行
                     if (!commands.ensureGuided(sysid)) {
                         log.warn("obstacle avoidance: sysid={} 无法切 GUIDED，跳过高风险重定位"
                                 + "（GUIDED_SWITCH_FAILED）", sysid);

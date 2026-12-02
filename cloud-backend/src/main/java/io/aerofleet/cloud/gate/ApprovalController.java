@@ -27,14 +27,15 @@ import java.util.Map;
  * <pre>
  * GET  /api/v1/approvals?status=PENDING   查询申请单（默认全部状态；按租户过滤）
  * GET  /api/v1/approvals/{id}             查询单张申请单
- * POST /api/v1/approvals/{id}/approve     批准（OPERATOR；仅标记 APPROVED，下一调度周期执行）
+ * POST /api/v1/approvals/{id}/approve     批准（OPERATOR；批准本身不执行命令，见下）
  * POST /api/v1/approvals/{id}/reject      拒绝（OPERATOR）
  * </pre>
  * <p>
  * 批准/拒绝写审计哈希链（操作人=JWT subject 或 apikey:&lt;id&gt;，IP=直连地址）；
  * 身份不可解析 → 401；非 PENDING/已过期再次决策返回 409。
- * 批准**不执行命令**：执行由自动路径在下一调度周期按完整生命周期完成，
- * 结果通过申请单的 executed/executionError 回写。
+ * 批准**不在 HTTP 线程执行命令**：ARM_START_MISSION 由无人值守编排在下一调度周期
+ * 按完整生命周期消费；OBSTACLE_REPOSITION 由 {@link ApprovedCommandDispatcher}
+ * 经事件（+2s 扫描兜底）异步执行。结果通过申请单的 executed/executionError 回写。
  */
 @RestController
 @RequestMapping("/api/v1/approvals")
@@ -73,7 +74,7 @@ public class ApprovalController {
         return ResponseEntity.ok(approvalView(request));
     }
 
-    /** 批准（仅标记 APPROVED；下一次调度周期按完整生命周期执行）。 */
+    /** 批准（仅标记 APPROVED；调度周期动作等下一周期，分发动作由 dispatcher 立即执行）。 */
     @PostMapping("/{id}/approve")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> approve(

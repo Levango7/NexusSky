@@ -1,5 +1,7 @@
 package io.aerofleet.cloud.vision;
 
+import io.aerofleet.cloud.gate.ApprovalRequest;
+import io.aerofleet.cloud.gate.ApprovalService;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.mission.common.DroneCommandService;
@@ -188,6 +190,57 @@ class ObstacleAvoidanceControllerTest {
 
         verify(commands, never()).command(anyInt(), anyInt(), anyFloat(), anyFloat(),
                 anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat());
+    }
+
+    @Test
+    void waypointOffsetQueuesApprovalWithTargetCoords() {
+        // 审批开启（PR3b-2）：自动避障只入队，申请单里带审批人看到的完整目标坐标。
+        ApprovalService approvals = new ApprovalService(300, 100, 3600, 604800);
+        ObstacleAvoidanceController gated = new ObstacleAvoidanceController(commands, registry,
+                new io.aerofleet.cloud.gate.AutoCommandGate(true, approvals));
+        gated.configure(new ObstacleConfig(1, 5.0, 2.0,
+                AvoidanceMode.WAYPOINT_OFFSET, true, 10.0));
+
+        gated.onObstacleReport(1, 4.0, 90, ThreatLevel.HIGH);
+
+        verify(commands, never()).command(anyInt(), anyInt(), anyFloat(), anyFloat(),
+                anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat());
+        verify(commands, never()).ensureGuided(anyInt());
+        java.util.List<ApprovalRequest> pending =
+                approvals.list(ApprovalRequest.Status.PENDING, null);
+        assertEquals(1, pending.size(), "应生成一张待批申请单");
+        ApprovalRequest request = pending.get(0);
+        assertEquals("OBSTACLE_REPOSITION", request.getAction());
+        assertEquals(1, request.getSysid());
+        // 与 PR3b-1 的几何一致：heading=90、障碍方向=90 → 目标北移 5m
+        assertEquals(45.0 + 5.0 / 111194.93,
+                (Double) request.getParams().get("lat"), 1e-4, "target lat moves north by 5m");
+        assertEquals(-73.0, (Double) request.getParams().get("lon"), 1e-6, "target lon unchanged");
+        assertEquals(50.0, (Double) request.getParams().get("alt"), 1e-6, "alt = relative alt");
+        assertNotEquals(AvoidanceMode.WAYPOINT_OFFSET, gated.getStatus(1).lastMode,
+                "待审批期间不得显示避让中");
+    }
+
+    @Test
+    void approvedRepositionIsNotExecutedByObstacleReportLoop() {
+        // 批准后的执行属于 ApprovedCommandDispatcher：报告循环只入队/复用，绝不下发命令。
+        ApprovalService approvals = new ApprovalService(300, 100, 3600, 604800);
+        ObstacleAvoidanceController gated = new ObstacleAvoidanceController(commands, registry,
+                new io.aerofleet.cloud.gate.AutoCommandGate(true, approvals));
+        gated.configure(new ObstacleConfig(1, 5.0, 2.0,
+                AvoidanceMode.WAYPOINT_OFFSET, true, 10.0));
+
+        gated.onObstacleReport(1, 4.0, 90, ThreatLevel.HIGH);
+        ApprovalRequest request = approvals.list(ApprovalRequest.Status.PENDING, null).get(0);
+        approvals.approve(request.getId(), "alice", "ok", "", null);
+
+        gated.onObstacleReport(1, 4.0, 90, ThreatLevel.HIGH);
+
+        verify(commands, never()).command(anyInt(), anyInt(), anyFloat(), anyFloat(),
+                anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat());
+        assertEquals(1, approvals.size(), "已批准单应被复用而不是重复申请");
+        assertEquals(AvoidanceMode.DISABLED, gated.getStatus(1).lastMode,
+                "报告循环不得把已批准单直接执行");
     }
 
     @Test

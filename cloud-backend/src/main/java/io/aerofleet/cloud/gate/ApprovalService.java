@@ -5,6 +5,7 @@ import io.aerofleet.cloud.security.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -34,16 +35,33 @@ import java.util.concurrent.atomic.AtomicLong;
  * 这样「批准」是授权令牌而非盲发命令：执行始终发生在编排的完整现场流程里，
  * 不会出现"只 arm 不监测/不关门"或"对已在飞行的飞机重启航线"。
  * <p>
- * 语义要点：去重（同键+同参数）、PENDING 上限（fail-closed）、TTL 过期、终态保留期、
- * 租户可见性；每个状态迁移写审计哈希链。
+ * <b>分发器消费语义（PR3b-2，2026-12-02）</b>：自动避障的位置变更（
+ * {@code OBSTACLE_REPOSITION}）时效性强且没有"下一周期"，批准后由
+ * {@link ApprovedCommandDispatcher} 认领执行（批准事件驱动 + 扫描兜底），
+ * 执行使用申请单里审批人看到的坐标；本服务提供认领租约（{@link #claimForExecution}）
+ * 与按动作区分的批准窗口，门（{@link AutoCommandGate}）对该类动作只入队、不消费。
+ * <p>
+ * 语义要点：去重（同键+同参数；分发动作按目标容差）、PENDING 上限（fail-closed）、
+ * TTL 过期、终态保留期、租户可见性；每个状态迁移写审计哈希链。
  */
 @Component
 public class ApprovalService {
 
     private static final Logger log = LoggerFactory.getLogger(ApprovalService.class);
 
-    /** 受审批管理的动作（有自动路径消费方，可按完整生命周期执行）。 */
-    private static final Set<String> APPROVAL_MANAGED_ACTIONS = Set.of("ARM_START_MISSION");
+    /** 受审批管理的动作（有消费方，可按完整生命周期执行）。 */
+    private static final Set<String> APPROVAL_MANAGED_ACTIONS =
+            Set.of("ARM_START_MISSION", "OBSTACLE_REPOSITION");
+
+    /**
+     * 由 {@link ApprovedCommandDispatcher} 异步消费的动作（批准即由分发器执行）。
+     * 与 ARM_START_MISSION 的「下一次调度周期消费」不同：位置变更必须在批准后立即
+     * 经统一分发通道执行，且执行使用申请单里审批人看到的坐标。
+     */
+    private static final Set<String> DISPATCHED_ACTIONS = Set.of("OBSTACLE_REPOSITION");
+
+    /** 分发动作同键目标容差：超出则旧 PENDING 作废、按新目标重新申请。 */
+    private static final double TARGET_TOLERANCE_M = 10.0;
 
     /** 审批结果码（Controller 映射 HTTP 状态）。 */
     public enum Code {
@@ -66,7 +84,16 @@ public class ApprovalService {
     private final int retentionSeconds;
     /** 批准后的消费窗口：cron 间隔可能很长，APPROVED 单在窗口内不会因保留期被清掉。 */
     private final int approvedTtlSeconds;
+    /** 分发动作结算后的重申请冷却（秒）：避免执行后障碍报告继续刷屏。 */
+    @Value("${aerofleet.approval.obstacle-cooldown-seconds:30}")
+    int obstacleCooldownSeconds = 30;
+    /** 分发动作批准后的执行窗口（秒）：位置变更基于当时障碍态势，不能沿用 7 天窗口。 */
+    @Value("${aerofleet.approval.obstacle-approved-window-seconds:120}")
+    int obstacleApprovedWindowSeconds = 120;
+    /** 执行认领租约（毫秒）：认领后阻止重复执行；执行者崩溃后租约过期可重试。 */
+    volatile long claimLeaseMs = 30_000;
     private volatile AuditService auditService;
+    private volatile ApplicationEventPublisher eventPublisher;
     private final AtomicLong idGenerator = new AtomicLong(1);
     private final ConcurrentHashMap<Long, ApprovalRequest> requests = new ConcurrentHashMap<>();
 
@@ -87,23 +114,42 @@ public class ApprovalService {
         this.auditService = auditService;
     }
 
+    /** 批准事件发布器（可空：纯单测不注入；缺失时靠分发器扫描兜底）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEventPublisher(ApplicationEventPublisher eventPublisher) {
+        this.eventPublisher = eventPublisher;
+    }
+
     /** 该动作是否受审批管理（有消费方可按完整生命周期执行）。 */
     public boolean supports(String action) {
         return action != null && APPROVAL_MANAGED_ACTIONS.contains(action);
     }
 
+    /** 该动作是否由已批准命令分发器异步执行（批准即执行）。 */
+    public boolean isDispatched(String action) {
+        return action != null && DISPATCHED_ACTIONS.contains(action);
+    }
+
     /**
      * 创建（或复用）一张 PENDING 申请单。
      * <p>
-     * 去重键 = sysid + action + source + 租户 + <b>参数快照</b>（dockId/scheduleId 等）：
-     * 不同 schedule 共用同一 sysid 时不会复用旧单，审批所见与将要执行的任务一致。
+     * 调度周期动作的去重键 = sysid + action + source + 租户 + <b>参数快照</b>
+     * （dockId/scheduleId 等）：不同 schedule 共用同一 sysid 时不会复用旧单，
+     * 审批所见与将要执行的任务一致。
+     * <p>
+     * 分发动作（{@link #isDispatched}）按「基础键 + 目标容差」处理，见
+     * {@link #submitDispatched}：目标坐标每个报告都会因飞机移动/机头变化而微变，
+     * 逐字节一致去重会导致审批队列刷屏。
      *
-     * @return 申请单；动作不支持或队列满时返回 null（调用方保持"拒绝"语义）
+     * @return 申请单；动作不支持、队列满或冷却中时返回 null（调用方保持"拒绝"语义）
      */
     public synchronized ApprovalRequest submit(int sysid, String action, String source,
                                                Map<String, Object> params, Integer tenantId) {
         if (!supports(action)) {
             return null;
+        }
+        if (isDispatched(action)) {
+            return submitDispatched(sysid, action, source, params, tenantId);
         }
         for (ApprovalRequest existing : requests.values()) {
             if (existing.getStatus() == ApprovalRequest.Status.PENDING
@@ -111,6 +157,12 @@ public class ApprovalService {
                 return existing;
             }
         }
+        return create(sysid, action, source, params, tenantId);
+    }
+
+    /** 创建申请单（PENDING 上限 fail-closed + 审计；调用方已持服务锁）。 */
+    private ApprovalRequest create(int sysid, String action, String source,
+                                   Map<String, Object> params, Integer tenantId) {
         if (pendingCount(null) >= maxPending) {
             log.warn("审批队列已满（{}），拒绝新的自动命令申请 sysid={} action={} source={}",
                     maxPending, sysid, action, source);
@@ -128,6 +180,121 @@ public class ApprovalService {
         log.info("自动命令申请已入队：approval={} sysid={} action={} source={} ttl={}s",
                 id, sysid, action, source, ttlSeconds);
         return request;
+    }
+
+    /**
+     * 分发动作的去重/作废语义（障碍反方向的目标坐标每个报告都可能微变）：
+     * <ul>
+     *   <li>同键 PENDING 且目标在 {@link #TARGET_TOLERANCE_M} 内 → 复用（不重复打扰审批人）；</li>
+     *   <li>同键 PENDING 但目标已移动 >10m → 旧单作废（EXPIRED, superseded）、按新目标新建；</li>
+     *   <li>同键 APPROVED 未执行 → 复用（已批准的旧目标优先执行，不得静默替换批准内容）；</li>
+     *   <li>同键冷却窗口内刚结算（执行/拒绝/过期）→ 拒绝本次申请，避免刷屏。</li>
+     * </ul>
+     */
+    private ApprovalRequest submitDispatched(int sysid, String action, String source,
+                                             Map<String, Object> params, Integer tenantId) {
+        Map<String, Object> effectiveParams = params == null ? Map.of() : params;
+        long now = System.currentTimeMillis();
+        ApprovalRequest pendingMatch = null;
+        ApprovalRequest approvedMatch = null;
+        boolean coolingDown = false;
+        for (ApprovalRequest existing : requests.values()) {
+            if (!sameBaseKey(existing, sysid, action, source, tenantId)) {
+                continue;
+            }
+            ApprovalRequest.Status status = existing.getStatus();
+            if (status == ApprovalRequest.Status.PENDING) {
+                if (targetCompatible(existing.getParams(), effectiveParams)) {
+                    pendingMatch = existing;
+                } else if (!supersede(existing, effectiveParams)) {
+                    // 并发被批准/拒绝（supersede 空转）：按最新状态归类，
+                    // 避免在 APPROVED 存量上再建第二张 PENDING（双执行）。
+                    if (existing.getStatus() == ApprovalRequest.Status.APPROVED
+                            && !existing.isExecuted()) {
+                        approvedMatch = existing;
+                    }
+                }
+            } else if (status == ApprovalRequest.Status.APPROVED && !existing.isExecuted()) {
+                approvedMatch = existing;
+            } else if (existing.getSettledAt() > 0
+                    && now - existing.getSettledAt() < obstacleCooldownSeconds * 1000L) {
+                coolingDown = true;
+            }
+        }
+        if (pendingMatch != null) {
+            return pendingMatch;
+        }
+        if (approvedMatch != null) {
+            return approvedMatch;
+        }
+        if (coolingDown) {
+            log.info("分发动作冷却中（{}s）：sysid={} action={}，忽略本次申请",
+                    obstacleCooldownSeconds, sysid, action);
+            return null;
+        }
+        return create(sysid, action, source, params, tenantId);
+    }
+
+    /**
+     * 作废一张仍 PENDING 的旧申请单（目标已变化，审批所见将与将执行内容不一致）。
+     *
+     * @return true=已作废；false=锁内复核发现状态已不是 PENDING（并发批准/拒绝，调用方按最新状态处理）
+     */
+    private boolean supersede(ApprovalRequest request, Map<String, Object> newParams) {
+        synchronized (request) {
+            if (request.getStatus() != ApprovalRequest.Status.PENDING) {
+                return false;
+            }
+            request.setStatus(ApprovalRequest.Status.EXPIRED);
+            request.setDecidedAt(System.currentTimeMillis());
+            request.setDecisionReason("superseded: target changed >"
+                    + (int) TARGET_TOLERANCE_M + "m; new params=" + newParams);
+        }
+        audit("system", "APPROVAL_SUPERSEDED", request.getId(),
+                "sysid=" + request.getSysid() + " action=" + request.getAction()
+                        + " reason=target moved; new params=" + newParams, null);
+        log.info("审批申请已作废（目标变化 >{}m）：approval={} sysid={} action={}",
+                (int) TARGET_TOLERANCE_M, request.getId(), request.getSysid(),
+                request.getAction());
+        return true;
+    }
+
+    /**
+     * 认领一张分发动作的已批准申请单（CAS/租约语义：租约内只会有一个执行者）。
+     * <p>
+     * 批准窗口按动作区分：分发动作使用短窗口（默认 120s），过期即失效并标记 EXPIRED
+     * ——避免服务重启后执行数天前批准的位置变更。
+     *
+     * @return 认领成功返回申请单；非分发动作/非 APPROVED/已执行/已过期/租约未释放 → null
+     */
+    public ApprovalRequest claimForExecution(long id) {
+        ApprovalRequest r = requests.get(id);
+        if (r == null || !isDispatched(r.getAction())) {
+            return null;
+        }
+        synchronized (r) {
+            long now = System.currentTimeMillis();
+            if (r.getStatus() != ApprovalRequest.Status.APPROVED || r.isExecuted()) {
+                return null;
+            }
+            if (now > r.getExpiresAt()) {
+                r.setStatus(ApprovalRequest.Status.EXPIRED);
+                r.setDecidedAt(now);
+                r.setSettledAt(now);
+                r.setDecisionReason("approved but not executed within "
+                        + approvedWindowSeconds(r.getAction()) + "s");
+                audit("system", "APPROVAL_EXPIRED", id,
+                        "sysid=" + r.getSysid() + " action=" + r.getAction()
+                                + " approved but not executed in window", null);
+                return null;
+            }
+            if (r.getClaimedBy() != null && now - r.getClaimedAt() < claimLeaseMs) {
+                return null; // 另一个执行者持有租约
+            }
+            r.setClaimedBy("approved-command-dispatcher");
+            r.setClaimedAt(now);
+            return r;
+        }
     }
 
     /**
@@ -163,6 +330,7 @@ public class ApprovalService {
                 return;
             }
             r.setExecuted(true);
+            r.setSettledAt(System.currentTimeMillis());
             if (!success) {
                 r.setStatus(ApprovalRequest.Status.FAILED);
                 r.setExecutionError(detail);
@@ -228,14 +396,16 @@ public class ApprovalService {
             r.setDecidedBy(approver);
             r.setDecidedAt(now);
             r.setDecisionReason(reason);
-            // 批准后的消费窗口独立于审批 TTL：等待下一次调度周期（cron 间隔可能很长）
-            r.setExpiresAt(now + approvedTtlSeconds * 1000L);
+            // 批准后的消费窗口按动作区分：分发动作是「基于当时障碍态势的位置变更」，
+            // 只给短窗口（默认 120s）；调度周期动作沿用长窗口（cron 间隔可能很长）。
+            r.setExpiresAt(now + approvedWindowSeconds(r.getAction()) * 1000L);
         }
         audit(approver, "APPROVAL_APPROVED", id,
                 "sysid=" + r.getSysid() + " action=" + r.getAction()
                         + " reason=" + reason, ip);
-        log.info("自动命令申请已批准（等待下一次调度周期执行）：approval={} sysid={} by={}",
-                id, r.getSysid(), approver);
+        publishApproved(r);
+        log.info("自动命令申请已批准（等待消费执行）：approval={} sysid={} action={} by={}",
+                id, r.getSysid(), r.getAction(), approver);
         return new Outcome(Code.APPROVED, r);
     }
 
@@ -254,6 +424,7 @@ public class ApprovalService {
             r.setDecidedBy(approver);
             r.setDecidedAt(System.currentTimeMillis());
             r.setDecisionReason(reason);
+            r.setSettledAt(System.currentTimeMillis());
         }
         audit(approver, "APPROVAL_REJECTED", id,
                 "sysid=" + r.getSysid() + " action=" + r.getAction()
@@ -281,14 +452,16 @@ public class ApprovalService {
                 if (r.getStatus() == ApprovalRequest.Status.PENDING && now > r.getExpiresAt()) {
                     r.setStatus(ApprovalRequest.Status.EXPIRED);
                     r.setDecidedAt(now);
+                    r.setSettledAt(now);
                     r.setDecisionReason("expired after " + ttlSeconds + "s");
                 } else if (r.getStatus() == ApprovalRequest.Status.APPROVED
                         && !r.isExecuted() && now > r.getExpiresAt()) {
-                    // 批准了但一直没等到调度周期（或任务已不存在）：授权失效，需重新批准
+                    // 批准了但一直没等到调度周期/分发执行（或任务已不存在）：授权失效，需重新批准
                     r.setStatus(ApprovalRequest.Status.EXPIRED);
                     r.setDecidedAt(now);
+                    r.setSettledAt(now);
                     r.setDecisionReason("approved but not consumed within "
-                            + approvedTtlSeconds + "s");
+                            + approvedWindowSeconds(r.getAction()) + "s");
                 } else {
                     continue;
                 }
@@ -341,6 +514,60 @@ public class ApprovalService {
                 && Objects.equals(r.getSource(), source)
                 && Objects.equals(r.getTenantId(), tenantId)
                 && Objects.equals(r.getParams(), params == null ? Map.of() : params);
+    }
+
+    /** 分发动作的基础键（不含参数快照：目标坐标按容差比较）。 */
+    private static boolean sameBaseKey(ApprovalRequest r, int sysid, String action, String source,
+                                       Integer tenantId) {
+        return r.getSysid() == sysid
+                && r.getAction().equals(action)
+                && Objects.equals(r.getSource(), source)
+                && Objects.equals(r.getTenantId(), tenantId);
+    }
+
+    /** 按动作区的批准后执行窗口（秒）。 */
+    private int approvedWindowSeconds(String action) {
+        if (!isDispatched(action)) {
+            return approvedTtlSeconds;
+        }
+        return Math.min(approvedTtlSeconds, Math.max(1, obstacleApprovedWindowSeconds));
+    }
+
+    /** 两张申请单的目标是否兼容（lat/lon 距离 ≤ 容差；缺坐标时退回参数全等）。 */
+    private static boolean targetCompatible(Map<String, Object> a, Map<String, Object> b) {
+        Double latA = asDouble(a.get("lat"));
+        Double lonA = asDouble(a.get("lon"));
+        Double latB = asDouble(b.get("lat"));
+        Double lonB = asDouble(b.get("lon"));
+        if (latA == null || lonA == null || latB == null || lonB == null) {
+            return Objects.equals(a, b);
+        }
+        return distanceMeters(latA, lonA, latB, lonB) <= TARGET_TOLERANCE_M;
+    }
+
+    private static Double asDouble(Object value) {
+        return value instanceof Number number ? number.doubleValue() : null;
+    }
+
+    /** 等距圆柱近似（<1km 尺度误差可忽略；仅用于去重判断，不用于导航）。 */
+    private static double distanceMeters(double lat1, double lon1, double lat2, double lon2) {
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLon = Math.toRadians(lon2 - lon1) * Math.cos(Math.toRadians((lat1 + lat2) / 2));
+        return 6371000.0 * Math.sqrt(dLat * dLat + dLon * dLon);
+    }
+
+    /** 广播批准事件（分发器异步执行；发布失败不影响状态，扫描会兜底）。 */
+    private void publishApproved(ApprovalRequest request) {
+        ApplicationEventPublisher publisher = eventPublisher;
+        if (publisher == null) {
+            return;
+        }
+        try {
+            publisher.publishEvent(new ApprovalApprovedEvent(request.getId(), request.getAction()));
+        } catch (Exception e) {
+            log.warn("审批批准事件发布失败 approval={}（扫描兜底仍会执行）：{}",
+                    request.getId(), e.getMessage());
+        }
     }
 
     private boolean visibleTo(ApprovalRequest r, Integer effectiveTenant) {

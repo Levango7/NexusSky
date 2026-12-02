@@ -60,6 +60,12 @@ public final class DroneSimMain {
                 config.imuEnabled ? "on" : "off");
 
         try (VirtualDrone drone = new VirtualDrone(config)) {
+            // 2026-12-02：M3 障碍上报需要显式启用（此前 CLI 形态没有入口，
+            // 只有单测能 setObstacleEnabled(true)；无超声波源的预算模式下开启也无效）。
+            if (config.obstacleEnabled) {
+                drone.setObstacleEnabled(true);
+                log.info("[sim] obstacle detection reports: enabled (5Hz, scenario obstacle source)");
+            }
             drone.start();
             SimLog.info("listening on UDP " + config.port
                     + " (waiting for GCS packets to learn peer address)");

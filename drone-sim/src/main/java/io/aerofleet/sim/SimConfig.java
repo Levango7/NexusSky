@@ -26,8 +26,8 @@ public final class SimConfig {
      * 不吞下一 token、不要求后随参数。
      */
     private static final Set<String> BOOLEAN_FLAGS = Set.of(
-            "env", "actuators", "lidar", "imu", "mesh", "sat-relay", "terrain-adapt",
-            "celltower", "rid", "reject-unsigned", "autonomy-exec");
+            "env", "actuators", "lidar", "imu", "obstacle", "mesh", "sat-relay",
+            "terrain-adapt", "celltower", "rid", "reject-unsigned", "autonomy-exec");
 
     public final int port;
     public final int sysid;
@@ -71,6 +71,13 @@ public final class SimConfig {
     public final boolean lidarEnabled;
     public final boolean imuEnabled;
     public final long imuSeed;
+    /**
+     * M3 障碍物检测上报开关（--obstacle）：true 时 5Hz 发 ObstacleReportMsg(30010)。
+     * 默认关闭（既有行为不变）；仅 budget toy/standard（及 emergency-*）装配超声波源，
+     * 其它预算下无上报源。2026-12-02 补：此前只有单测能 setObstacleEnabled(true)，
+     * CLI 形态无法复现「障碍场景 → 云端审批」链路。
+     */
+    public final boolean obstacleEnabled;
     /** 药箱容量 L（--spray-capacity，默认 20）。 */
     public final double sprayCapacity;
     /** 最大流量 mL/s（--spray-rate-max，默认 2000）。 */
@@ -150,6 +157,7 @@ public final class SimConfig {
                       double sprayRateMax, double gripperPayloadMax,
                       double sprayCrosswindMax,
                       boolean lidarEnabled, boolean imuEnabled, long imuSeed,
+                      boolean obstacleEnabled,
                        boolean meshEnabled, MeshRouterConfig meshRouterConfig,
                         boolean satRelayEnabled, SatRelayConfig satRelayConfig,
                          boolean terrainAdaptEnabled, double terrainGridResolution,
@@ -187,6 +195,7 @@ public final class SimConfig {
         this.lidarEnabled = lidarEnabled;
         this.imuEnabled = imuEnabled;
         this.imuSeed = imuSeed;
+        this.obstacleEnabled = obstacleEnabled;
         this.sprayCapacity = sprayCapacity;
         this.sprayRateMax = sprayRateMax;
         this.gripperPayloadMax = gripperPayloadMax;
@@ -224,7 +233,7 @@ public final class SimConfig {
                 "none", "0.0.0.0", true, "flat", "off", "none", 0, "127.0.0.1", "none",
                 false, "calm", 0, 50, new double[]{-40, 55},
                 false, 20.0, 2000.0, 10.0, 6.0,
-                false, false, 42L,
+                false, false, 42L, false,
                 false, MeshRouterConfig.defaults(),
                 false, SatRelayConfig.defaults(),
                 false, 100.0,
@@ -273,6 +282,8 @@ public final class SimConfig {
         boolean lidarEnabled = false;
         boolean imuEnabled = false;
         long imuSeed = 42L;
+        // M3 障碍物检测上报开关：默认关闭（CLI --obstacle 显式开启）
+        boolean obstacleEnabled = false;
         // M5 mesh 路由参数默认值（FR-01）
         boolean meshEnabled = false;
         // mesh 子参数先收集，构造期统一解析
@@ -399,6 +410,7 @@ public final class SimConfig {
                     case "lidar" -> lidarEnabled = true;
                     case "imu" -> imuEnabled = true;
                     case "imu-seed" -> imuSeed = Long.parseLong(value);
+                    case "obstacle" -> obstacleEnabled = true;
                     case "spray-capacity" -> sprayCapacity = Double.parseDouble(value);
                     case "spray-rate-max" -> sprayRateMax = Double.parseDouble(value);
                     case "gripper-payload-max" -> gripperPayloadMax = Double.parseDouble(value);
@@ -494,7 +506,7 @@ public final class SimConfig {
                 envEnabled, envScenario, envSeed, envWindMax, envTempRange,
                 actuatorsEnabled, sprayCapacity, sprayRateMax, gripperPayloadMax,
                 sprayCrosswindMax,
-                lidarEnabled, imuEnabled, imuSeed,
+                lidarEnabled, imuEnabled, imuSeed, obstacleEnabled,
                 meshEnabled, meshRouterConfig,
                 satRelayEnabled, satRelayConfig,
                 terrainAdaptEnabled, terrainGridResolution,
@@ -546,6 +558,7 @@ public final class SimConfig {
         log.info("[sim]   --lidar                inject SimulatedLiDARSource -> LIDAR_DATA 1Hz (default off)");
         log.info("[sim]   --imu                  inject SimulatedImuSource -> IMU_DATA 10Hz (default off)");
         log.info("[sim]   --imu-seed N           IMU noise seed (default 42)");
+        log.info("[sim]   --obstacle             enable M3 obstacle detection reports (default off; needs budget toy/standard)");
         log.info("[sim]   --mesh                  enable mesh routing engine (default off)");
         log.info("[sim]   --mesh-hello-ms         HELLO broadcast interval ms (default 1000)");
         log.info("[sim]   --mesh-neighbor-timeout-ms  neighbor timeout ms (default 5000)");
