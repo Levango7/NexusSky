@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.mission.formation;
 
+import io.aerofleet.cloud.gate.AutoCommandGate;
 import io.aerofleet.cloud.mission.common.DroneCommandService;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
@@ -9,15 +10,23 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 队形保持与修复（FR-07/FR-08/FR-16，DFX 4.1 ≤1Hz，DFX 4.2 并发安全）。
  *
  * 1Hz 周期检查各机实际位置与目标位置偏差：
- *   - STABLE 状态：偏差超容差（{@link #KEEP_TOLERANCE_M}）下发 DO_REPOSITION 修正（FR-08），
+ *   - STABLE 状态：偏差超容差（{@link #KEEP_TOLERANCE_M}）请求 DO_REPOSITION 修正（FR-08），
  *     容差内不下发（FR-07，避免抖动）
  *   - TRANSITIONING 状态：所有在线成员到位 → 转 STABLE（FR-16）
+ *
+ * 审批（PR3b-3，用户决策 1A）：修正属自动位置变更，经 {@link AutoCommandGate}
+ * 动作 {@code FORMATION_REPOSITION}（params 含 formationId + 目标坐标）：
+ * 审批开启时只入队（同目标 1Hz 去重为一张申请单），批准后由
+ * {@code ApprovedCommandDispatcher} 执行；逃生阀 {@code require-approval=false}
+ * 时保持原直接下发语义。
  *
  * 复用（只读/逐机，不修改既有服务）：
  *   - FormationService.activeFormations()：读取编队状态 + 目标位置
@@ -38,16 +47,19 @@ public class FormationKeeper {
     private final FormationService formationService;
     private final DeviceRegistry registry;
     private final DroneCommandService commands;
+    private final AutoCommandGate gate;
 
     /** 修正命令计数（供监控/单测观测）。 */
     private final AtomicInteger correctionCount = new AtomicInteger(0);
 
     public FormationKeeper(FormationService formationService,
                            DeviceRegistry registry,
-                           DroneCommandService commands) {
+                           DroneCommandService commands,
+                           AutoCommandGate gate) {
         this.formationService = formationService;
         this.registry = registry;
         this.commands = commands;
+        this.gate = gate;
     }
 
     /**
@@ -92,7 +104,25 @@ public class FormationKeeper {
             }
             double dist = distanceM(snap.lat, snap.lon, target.lat(), target.lon());
             if (dist > KEEP_TOLERANCE_M) {
-                // FR-08 偏差超容差：下发 DO_REPOSITION 修正
+                // FR-08 偏差超容差：修正属自动位置变更，先过审批门（PR3b-3，用户决策 1A）。
+                // 同目标 1Hz 重复调用由 ApprovalService 按参数快照去重为一张申请单；
+                // 批准后由 ApprovedCommandDispatcher 用申请单坐标执行。
+                Map<String, Object> params = new LinkedHashMap<>();
+                params.put("formationId", f.formationId);
+                params.put("lat", target.lat());
+                params.put("lon", target.lon());
+                params.put("alt", target.alt());
+                AutoCommandGate.Decision decision = gate.decide(sysid, "FORMATION_REPOSITION",
+                        "formation-keeper", params, registry.tenantOf(sysid));
+                if (!decision.isAllowed()) {
+                    // QUEUED（待批准）/DENIED：未下发任何命令，也不记修正成功
+                    log.info("formation {} repair held: sysid={} deviation={}m "
+                                    + "(verdict={} approval={})",
+                            f.formationId, sysid, String.format("%.1f", dist),
+                            decision.verdict(), decision.approvalId());
+                    continue;
+                }
+                // 逃生阀（require-approval=false）：直接下发 DO_REPOSITION 修正
                 try {
                     commands.command(sysid, MavEnums.MAV_CMD_DO_REPOSITION,
                             0, 0, 0, Float.NaN,  // param4=yaw=NaN=不变

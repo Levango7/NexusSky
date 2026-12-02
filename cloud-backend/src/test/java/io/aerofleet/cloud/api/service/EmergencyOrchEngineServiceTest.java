@@ -3,6 +3,7 @@ package io.aerofleet.cloud.api.service;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.security.TenantContext;
+import io.aerofleet.orch.FleetCommandSink;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
@@ -13,19 +14,34 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * M9 编排引擎云端宿主（PR2）单测：
+ * M9 编排引擎云端宿主（PR2/PR3b-3）单测：
  * <ul>
  *   <li>开关关闭（默认）时行为零变化：不产生 enginePlanId；</li>
  *   <li>开启时：引擎计划被创建、五阶段状态/覆盖率/连通率投影回既有 plan Map；</li>
  *   <li>abort 同步中止引擎计划并做最后一次投影；</li>
- *   <li>机队快照来自 DeviceRegistry（只读端口）。</li>
+ *   <li>机队快照来自 DeviceRegistry（只读端口）；</li>
+ *   <li>执行端口由宿主实现（本测试注入 no-op sink，验证投影与开关语义）。</li>
  * </ul>
- * 注意：本服务结构上不持有任何命令下发组件——「零飞控命令」由依赖面保证。
  */
 @DisplayName("EmergencyOrchEngineService M9 云端宿主 (PR2)")
 class EmergencyOrchEngineServiceTest {
 
     private final ApplicationEventPublisher noopPublisher = event -> { };
+
+    /** 本测试关注投影/开关语义，不关心执行面：执行端口用 no-op（拒绝部署、只吞记录）。 */
+    private static final FleetCommandSink NOOP_SINK = new FleetCommandSink() {
+        @Override
+        public boolean reposition(int droneId, double targetLat, double targetLon,
+                                  double targetAlt, String missionRef) {
+            return false;
+        }
+
+        @Override
+        public void recordPayload(int droneId, int cellType, int relayRole, int txPower,
+                                  String missionRef) {
+            // no-op
+        }
+    };
 
     private DeviceRegistry registryWithDrones() {
         DeviceRegistry registry = new DeviceRegistry();
@@ -49,7 +65,7 @@ class EmergencyOrchEngineServiceTest {
     @DisplayName("引擎关闭（默认）：不创建引擎计划，台账行为不变")
     void disabledLeavesPlanUnchanged() {
         EmergencyOrchEngineService engine =
-                new EmergencyOrchEngineService(registryWithDrones(), false);
+                new EmergencyOrchEngineService(registryWithDrones(), NOOP_SINK, false);
         EmergencyOrchService svc = newService(engine);
 
         long planId = svc.start(0, 450000000, -730000000, 2000, List.of(101, 102));
@@ -66,7 +82,7 @@ class EmergencyOrchEngineServiceTest {
     @DisplayName("引擎开启：五阶段推进并投影回 plan Map（覆盖率/连通率/状态）")
     void enabledProjectsEnginePhases() {
         EmergencyOrchEngineService engine =
-                new EmergencyOrchEngineService(registryWithDrones(), true);
+                new EmergencyOrchEngineService(registryWithDrones(), NOOP_SINK, true);
         EmergencyOrchService svc = newService(engine);
 
         long planId = svc.start(0, 450000000, -730000000, 2000, List.of(101, 102, 103));
@@ -99,7 +115,7 @@ class EmergencyOrchEngineServiceTest {
     @DisplayName("abort：同步中止引擎计划并投影 ABORTED，跟踪表被清理")
     void abortStopsEnginePlan() {
         EmergencyOrchEngineService engine =
-                new EmergencyOrchEngineService(registryWithDrones(), true);
+                new EmergencyOrchEngineService(registryWithDrones(), NOOP_SINK, true);
         EmergencyOrchService svc = newService(engine);
 
         long planId = svc.start(0, 450000000, -730000000, 2000, List.of(101, 102));
@@ -121,7 +137,7 @@ class EmergencyOrchEngineServiceTest {
     @DisplayName("tick：ABORTED 后不再复活为 RUNNING（投影不回写运行态）")
     void tickDoesNotResurrectAbortedPlan() {
         EmergencyOrchEngineService engine =
-                new EmergencyOrchEngineService(registryWithDrones(), true);
+                new EmergencyOrchEngineService(registryWithDrones(), NOOP_SINK, true);
         EmergencyOrchService svc = newService(engine);
 
         long planId = svc.start(0, 450000000, -730000000, 2000, List.of(101, 102));
@@ -155,7 +171,7 @@ class EmergencyOrchEngineServiceTest {
         other.lon = -73.001;
         other.tenantId = 8;
 
-        EmergencyOrchEngineService engine = new EmergencyOrchEngineService(registry, true);
+        EmergencyOrchEngineService engine = new EmergencyOrchEngineService(registry, NOOP_SINK, true);
         EmergencyOrchService svc = newService(engine);
 
         Integer previous = TenantContext.getTenantId();
@@ -176,7 +192,7 @@ class EmergencyOrchEngineServiceTest {
     @DisplayName("机队快照缺失/位置未知：引擎回退占位默认值，计划仍推进")
     void unknownFleetStillProgresses() {
         EmergencyOrchEngineService engine = new EmergencyOrchEngineService(
-                new DeviceRegistry(), true);
+                new DeviceRegistry(), NOOP_SINK, true);
         EmergencyOrchService svc = newService(engine);
 
         long planId = svc.start(0, 450000000, -730000000, 2000, List.of(999, 1000));

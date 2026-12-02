@@ -51,14 +51,16 @@ public class ApprovalService {
 
     /** 受审批管理的动作（有消费方，可按完整生命周期执行）。 */
     private static final Set<String> APPROVAL_MANAGED_ACTIONS =
-            Set.of("ARM_START_MISSION", "OBSTACLE_REPOSITION");
+            Set.of("ARM_START_MISSION", "OBSTACLE_REPOSITION", "FLEET_REPOSITION",
+                    "FORMATION_REPOSITION");
 
     /**
      * 由 {@link ApprovedCommandDispatcher} 异步消费的动作（批准即由分发器执行）。
      * 与 ARM_START_MISSION 的「下一次调度周期消费」不同：位置变更必须在批准后立即
      * 经统一分发通道执行，且执行使用申请单里审批人看到的坐标。
      */
-    private static final Set<String> DISPATCHED_ACTIONS = Set.of("OBSTACLE_REPOSITION");
+    private static final Set<String> DISPATCHED_ACTIONS = Set.of(
+            "OBSTACLE_REPOSITION", "FLEET_REPOSITION", "FORMATION_REPOSITION");
 
     /** 分发动作同键目标容差：超出则旧 PENDING 作废、按新目标重新申请。 */
     private static final double TARGET_TOLERANCE_M = 10.0;
@@ -199,7 +201,7 @@ public class ApprovalService {
         ApprovalRequest approvedMatch = null;
         boolean coolingDown = false;
         for (ApprovalRequest existing : requests.values()) {
-            if (!sameBaseKey(existing, sysid, action, source, tenantId)) {
+            if (!sameBaseKey(existing, sysid, action, source, tenantId, effectiveParams)) {
                 continue;
             }
             ApprovalRequest.Status status = existing.getStatus();
@@ -518,11 +520,28 @@ public class ApprovalService {
 
     /** 分发动作的基础键（不含参数快照：目标坐标按容差比较）。 */
     private static boolean sameBaseKey(ApprovalRequest r, int sysid, String action, String source,
-                                       Integer tenantId) {
+                                       Integer tenantId, Map<String, Object> params) {
         return r.getSysid() == sysid
                 && r.getAction().equals(action)
                 && Objects.equals(r.getSource(), source)
-                && Objects.equals(r.getTenantId(), tenantId);
+                && Objects.equals(r.getTenantId(), tenantId)
+                && Objects.equals(scopeOf(r.getParams()), scopeOf(params));
+    }
+
+    /**
+     * 分发动作的去重作用域：机队部署用 missionRef（含 planId），编队保持用
+     * formationId；避障动作为 null。同一架飞机可能属于不同计划/编队，
+     * 作用域必须进基础键，否则不同计划的申请单会互相串用/被静默替换。
+     */
+    private static Object scopeOf(Map<String, Object> params) {
+        if (params == null) {
+            return null;
+        }
+        Object scope = params.get("missionRef");
+        if (scope == null) {
+            scope = params.get("formationId");
+        }
+        return scope;
     }
 
     /** 按动作区的批准后执行窗口（秒）。 */

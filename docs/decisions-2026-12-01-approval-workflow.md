@@ -151,12 +151,58 @@ sysid=9）+ cloud-backend（dev + H2 mem + `require-approval=true`）**本机实
 口径：这是"自研模拟器 + 云端审批/分发"的 T2 级 E2E；ArduPilot SITL/真机（T1）
 仍需 Linux/WSL 安装 ArduPilot 或用户安排实机。
 
+## PR3b-3 交付：引擎执行端口 + 编队保持过门（2026-12-02）
+
+**引擎执行端口**（`orchestration-core` 新增 `FleetCommandSink` 端口）：
+- 引擎阶段 2（组网部署）按 `DeploymentPlan` 逐机请求 `reposition(droneId, lat, lon,
+  alt, missionRef)`，`missionRef=orch-plan:<id>` 进审批申请单溯源；null sink 时保持
+  迁移前行为（只记录台账）。
+- 单机拒绝/异常只记台账（`FleetDeployment requested/accepted`），**不让阶段失败**。
+
+**云端实现 `CloudFleetCommandSink`**（用户决策 1A）：
+- **仅空中机**：离线/未解锁/在地面（`relativeAlt≤0`）的成员拒绝部署请求；
+- **逐机审批**：动作名 `FLEET_REPOSITION` 经 `AutoCommandGate` 入队，人工批准后由
+  `ApprovedCommandDispatcher` 异步执行（与避障共用分发通道与
+  `RepositionExecutor` 的 fail-closed 复核）；逃生阀 `require-approval=false` 时直接下发；
+- **载荷仅记录**：cell/relay/txPower 只写日志台账，绝不产生飞控命令。
+
+**执行前复核抽取**：新增 `RepositionExecutor`（租户/在线/armed/目标有限性/
+GUIDED/围栏），`ApprovedCommandDispatcher` 与 `CloudFleetCommandSink` 共用，
+消除两份执行逻辑。分发动作集合扩展为
+`OBSTACLE_REPOSITION / FLEET_REPOSITION / FORMATION_REPOSITION`（仍永不含
+`ARM_START_MISSION`）。
+
+**FormationKeeper 过门**：STABLE 状态的偏差修正（FR-08）此前直接下发
+`DO_REPOSITION`，绕过审批。现改为动作 `FORMATION_REPOSITION`（params 含
+formationId + 目标坐标）过 `AutoCommandGate`：审批开启时只入队（同目标 1Hz
+去重为一张申请单），批准后由分发器执行；逃生阀保持原直接下发语义。
+**包络授权**（编队创建时一次性批准长期容差修正）作为后续优化，本轮采用严格逐次过门。
+
+**E2E 证据（T2，`scripts/e2e-orch-fleet-deploy.ps1`，本机 15/15 PASS）**：
+双 drone-sim 上线/arm/takeoff（仅空中机门槛）→ `POST /emergency/orch/start` →
+引擎阶段 2 COMPLETED → 生成 `FLEET_REPOSITION` PENDING（params 含目标 +
+missionRef）→ **批准前双 sim 零 DO_REPOSITION** → 逐机批准 → dispatcher
+`executed=true` → 对应 sim 收到真实 `COMMAND_INT` 且经纬度与申请单一致 →
+重复批准 409 → 后端日志出现 `fleet payload (record-only)`。
+**口径**：自研模拟器 T2，不是 PX4/ArduPilot SITL，不是 T1 真机。
+
+**已知边界（本轮）**：
+1. abort 计划**不会撤回**已入队的 `FLEET_REPOSITION` 申请单——审批人需按
+   `missionRef=orch-plan:<id>` 核对计划状态；申请单与计划生命周期的联动
+   （abort→EXPIRED）留给 PR4 自愈闭环；
+2. 同一飞机若同时属于多个编队，`FORMATION_REPOSITION` 去重键含 `formationId`
+   作用域（不会互相串用）；但逐次审批在持续漂移场景可能产生周期性申请
+   （30s 冷却），包络授权属后续优化；
+3. 审批单仍为内存态（重启丢未执行 APPROVED；审计链保留历史）。
+
 ## 重开条件汇总
 
 | 事项 | 重开条件 |
 |---|---|
 | 自动避障重定位可审批 | ✅ 已交付（PR3b-2）：申请单携带目标坐标，GUIDED/围栏在分发器执行前复核 |
 | 批准后立即执行 | ✅ 分发动作已交付（事件 + 扫描）；ARM_START_MISSION 仍按下一调度周期执行 |
+| 引擎部署执行链 | ✅ 已交付（PR3b-3）：仅空中机、逐机审批、载荷仅记录 |
+| FormationKeeper 包络授权 | 逐次审批体验负担明显时：编队创建一次批准 + 容差/时效包络（需持久化支持） |
 | 审批单持久化 / 多实例共享 | 需要集群部署或审计要求升级时 |
 | GCS 审批面板 | 无 REST 客户端也想用人确认时（当前 REST 已可用） |
 | 放宽为 B（分级）/C（全自动） | 付费客户书面要求 + 合同责任条款明确 + 审计/逃生阀演练通过 |

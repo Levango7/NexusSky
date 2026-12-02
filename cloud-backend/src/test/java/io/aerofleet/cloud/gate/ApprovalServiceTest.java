@@ -267,6 +267,41 @@ class ApprovalServiceTest {
     }
 
     @Test
+    @DisplayName("分发动作：FLEET_REPOSITION / FORMATION_REPOSITION 纳入审批管理（PR3b-3）")
+    void fleetAndFormationActionsManaged() {
+        assertThat(service.supports("FLEET_REPOSITION")).isTrue();
+        assertThat(service.supports("FORMATION_REPOSITION")).isTrue();
+        assertThat(service.isDispatched("FLEET_REPOSITION")).isTrue();
+        assertThat(service.isDispatched("FORMATION_REPOSITION")).isTrue();
+    }
+
+    @Test
+    @DisplayName("分发作用域：不同 missionRef/formationId 的同机申请不互相复用/作废")
+    void dispatchedScopeSeparatesRequests() {
+        Map<String, Object> fleetA = target(45.0, -73.0, 50.0);
+        fleetA.put("missionRef", "orch-plan:1");
+        Map<String, Object> fleetB = target(45.0, -73.0, 50.0);
+        fleetB.put("missionRef", "orch-plan:2");
+        ApprovalRequest a = service.submit(9, "FLEET_REPOSITION",
+                "emergency-orchestrator", fleetA, 7);
+        ApprovalRequest b = service.submit(9, "FLEET_REPOSITION",
+                "emergency-orchestrator", fleetB, 7);
+        assertThat(b.getId()).isNotEqualTo(a.getId());
+        assertThat(a.getStatus()).isEqualTo(ApprovalRequest.Status.PENDING);
+        assertThat(service.size()).isEqualTo(2);
+
+        Map<String, Object> formation1 = target(45.0, -73.0, 50.0);
+        formation1.put("formationId", 1);
+        Map<String, Object> formation2 = target(45.0, -73.0, 50.0);
+        formation2.put("formationId", 2);
+        ApprovalRequest c = service.submit(10, "FORMATION_REPOSITION",
+                "formation-keeper", formation1, 7);
+        ApprovalRequest d = service.submit(10, "FORMATION_REPOSITION",
+                "formation-keeper", formation2, 7);
+        assertThat(d.getId()).isNotEqualTo(c.getId());
+    }
+
+    @Test
     @DisplayName("分发去重：同键目标 ≤10m 复用同一 PENDING（坐标微变不刷屏）")
     void obstacleRepositionDeduplicatesWithinTolerance() {
         ApprovalRequest first = service.submit(9, "OBSTACLE_REPOSITION", "o",
