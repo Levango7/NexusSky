@@ -46,6 +46,9 @@ public class OrchestrationEngine {
     // 机队执行端口（可为 null：阶段 2 仅记录部署台账，不下发部署请求）
     private final FleetCommandSink fleetCommandSink;
 
+    // 动态重构器（PR4 自愈决策：MESH_SELF_HEAL vs FULL_REPLAN，阈值来自 config）
+    private final DynamicReconfigurator reconfigurator;
+
     /**
      * 构造器（无机队状态端口：覆盖规划使用占位默认值，行为与迁移前一致）。
      *
@@ -114,6 +117,9 @@ public class OrchestrationEngine {
         this.terrainIntegration = terrainIntegration;
         this.fleetStateProvider = fleetStateProvider;
         this.fleetCommandSink = fleetCommandSink;
+        this.reconfigurator = new DynamicReconfigurator(config.heartbeatTimeoutMs,
+                config.lowBatteryThreshold, config.criticalBatteryThreshold,
+                config.coverageDeclineReplanThreshold);
     }
 
     /**
@@ -204,9 +210,22 @@ public class OrchestrationEngine {
             cellIntegration.removeCellTower(droneId);
         }
         for (OrchestrationPlan plan : plans.values()) {
-            if (plan.getDroneIds().contains(droneId)) {
-                logEvent(plan, "DroneLost droneId=" + droneId);
-                plan.setCurrentPriority(2);  // 提升优先级
+            if (!plan.getDroneIds().contains(droneId)) {
+                continue;
+            }
+            logEvent(plan, "DroneLost droneId=" + droneId);
+            plan.setCurrentPriority(2);  // 提升优先级
+            // PR4 自愈闭环：持续服务中丢机 → 结束 phase3、进入 phase4 重规划
+            if (plan.getCurrentPhase() == OrchestrationPhase.CONTINUOUS_SERVICE
+                    && plan.getCurrentPhaseState().getStatus()
+                    == OrchestrationState.Status.RUNNING) {
+                plan.setLastLostDroneId(droneId);
+                OrchestrationState service = plan.getCurrentPhaseState();
+                service.complete();
+                logEvent(plan, "PhaseComplete " + service.getPhase().label);
+                if (plan.advancePhase()) {
+                    executePhase(plan, plan.getCurrentPhaseIndex());
+                }
             }
         }
         ORCH_LOG.warning("Drone lost: " + droneId);
@@ -319,7 +338,6 @@ public class OrchestrationEngine {
     private void doCoveragePlanning(OrchestrationPlan plan) {
         double centerLat = plan.getDisasterCenterLat() / 1e7;
         double centerLon = plan.getDisasterCenterLon() / 1e7;
-        int radius = plan.getDisasterRadius();
         List<Integer> droneIds = plan.getDroneIds();
 
         // 构建 DroneInfo 列表：优先用宿主注入的机队状态端口（真实电量/位置/能力）；
@@ -342,18 +360,28 @@ public class OrchestrationEngine {
             }
         }
 
-        // 用配置参数构造 CoverageOptimizer 并执行覆盖优化
-        CoverageOptimizer optimizer = new CoverageOptimizer(
-                config.coverageOptStepM, config.localOptRangeM,
-                config.localOptIterations, config.meshOneHopRangeM);
-        DeploymentPlan deploymentPlan = optimizer.optimize(
-                centerLat, centerLon, radius, drones, plan.getScenarioType());
-
+        DeploymentPlan deploymentPlan = optimize(plan, drones);
         plan.setDeploymentPlan(deploymentPlan);
         int coveragePct = (int) Math.round(deploymentPlan.getCoverageRate());
         plan.setCoverageRate(coveragePct);
         logEvent(plan, "CoveragePlanning done (drones=" + deploymentPlan.getDeployments().size()
                 + ", coverage=" + coveragePct + "%)");
+    }
+
+    /**
+     * 用给定机队状态跑覆盖优化（阶段 1 与自愈重规划共用，PR4）。
+     *
+     * @param plan   计划（提供灾区中心/半径/场景）
+     * @param drones 参与优化的机队状态
+     * @return 部署方案
+     */
+    private DeploymentPlan optimize(OrchestrationPlan plan, List<DroneInfo> drones) {
+        CoverageOptimizer optimizer = new CoverageOptimizer(
+                config.coverageOptStepM, config.localOptRangeM,
+                config.localOptIterations, config.meshOneHopRangeM);
+        return optimizer.optimize(plan.getDisasterCenterLat() / 1e7,
+                plan.getDisasterCenterLon() / 1e7, plan.getDisasterRadius(),
+                drones, plan.getScenarioType());
     }
 
     /**
@@ -394,42 +422,47 @@ public class OrchestrationEngine {
 
         // PR3b-3：机队执行端口。引擎只发部署请求，宿主负责「仅空中机 + 逐机审批」；
         // 单机拒绝/排队是正常控制面结果（accepted < requested），不让阶段失败。
-        // cell/relay/txPower 仅由宿主记录台账，不产生飞控命令。
         if (fleetCommandSink != null) {
-            // OrchestrationPlan 的 deploymentPlan 字段是 Object（历史占位，避免跨模块
-            // 编译依赖）；PR1 迁移后同模块，这里显式收窄。
-            Object rawPlan = plan.getDeploymentPlan();
-            DeploymentPlan deploymentPlan =
-                    rawPlan instanceof DeploymentPlan dp ? dp : null;
-            int requested = 0;
-            int accepted = 0;
-            if (deploymentPlan != null) {
-                String missionRef = "orch-plan:" + plan.getPlanId();
-                for (DroneDeployment deployment : deploymentPlan.getDeployments()) {
-                    requested++;
-                    try {
-                        boolean ok = fleetCommandSink.reposition(deployment.droneId,
-                                deployment.targetLat, deployment.targetLon,
-                                deployment.targetAlt, missionRef);
-                        if (ok) {
-                            accepted++;
-                        }
-                        fleetCommandSink.recordPayload(deployment.droneId,
-                                deployment.cellType, deployment.relayRole,
-                                deployment.txPower, missionRef);
-                    } catch (Exception e) {
-                        logEvent(plan, "FleetDeployment error drone=" + deployment.droneId
-                                + " reason=" + (e.getMessage() != null
-                                ? e.getMessage() : e.getClass().getSimpleName()));
-                    }
-                }
-            } else {
-                logEvent(plan, "FleetDeployment skipped (no DeploymentPlan)");
-            }
-            logEvent(plan, "FleetDeployment requested=" + requested + " accepted=" + accepted);
+            issueDeployments(plan, plan.getDeploymentPlan());
         }
 
         plan.setConnectRate(100);
+    }
+
+    /**
+     * 经执行端口逐机请求部署 + 记录载荷（阶段 2 与自愈重规划共用，PR3b-3/PR4）。
+     *
+     * @param plan    计划
+     * @param rawPlan plan 的 deploymentPlan 字段（Object 历史占位，显式收窄）
+     */
+    private void issueDeployments(OrchestrationPlan plan, Object rawPlan) {
+        DeploymentPlan deploymentPlan = rawPlan instanceof DeploymentPlan dp ? dp : null;
+        int requested = 0;
+        int accepted = 0;
+        if (deploymentPlan != null) {
+            String missionRef = "orch-plan:" + plan.getPlanId();
+            for (DroneDeployment deployment : deploymentPlan.getDeployments()) {
+                requested++;
+                try {
+                    boolean ok = fleetCommandSink.reposition(deployment.droneId,
+                            deployment.targetLat, deployment.targetLon,
+                            deployment.targetAlt, missionRef);
+                    if (ok) {
+                        accepted++;
+                    }
+                    fleetCommandSink.recordPayload(deployment.droneId,
+                            deployment.cellType, deployment.relayRole,
+                            deployment.txPower, missionRef);
+                } catch (Exception e) {
+                    logEvent(plan, "FleetDeployment error drone=" + deployment.droneId
+                            + " reason=" + (e.getMessage() != null
+                            ? e.getMessage() : e.getClass().getSimpleName()));
+                }
+            }
+        } else {
+            logEvent(plan, "FleetDeployment skipped (no DeploymentPlan)");
+        }
+        logEvent(plan, "FleetDeployment requested=" + requested + " accepted=" + accepted);
     }
 
     /**
@@ -440,10 +473,41 @@ public class OrchestrationEngine {
     }
 
     /**
-     * 阶段 4：自愈重构。简化实现：记录日志。
+     * 阶段 4：自愈重构（PR4）。
+     * <p>
+     * 由 {@link #onDroneLost} 在持续服务阶段触发：用宿主机队状态端口取「仍可用」的
+     * 成员重跑覆盖优化，经 {@link DynamicReconfigurator} 决策：
+     * <ul>
+     *   <li>MESH_SELF_HEAL（覆盖下降 &lt; 阈值）：仅记录，不重发位置变更；</li>
+     *   <li>FULL_REPLAN（覆盖下降 ≥ 阈值）：更新部署方案并经执行端口逐机请求
+     *       （宿主审批后由分发器执行）。</li>
+     * </ul>
+     * 无状态端口/无可用成员时跳过（记录事件，不伪造重构）。
      */
     private void doSelfHealing(OrchestrationPlan plan) {
-        logEvent(plan, "SelfHealing done (simplified)");
+        int lost = plan.getLastLostDroneId();
+        if (fleetStateProvider == null) {
+            logEvent(plan, "SelfHealing skipped (fleetStateProvider=null) lostDrone=" + lost);
+            return;
+        }
+        List<DroneInfo> remaining = fleetStateProvider.snapshot(plan.getDroneIds());
+        if (remaining == null || remaining.isEmpty()) {
+            logEvent(plan, "SelfHealing skipped (no available drones) lostDrone=" + lost);
+            return;
+        }
+        int before = plan.getCoverageRate();
+        DeploymentPlan replanned = optimize(plan, remaining);
+        int after = (int) Math.round(replanned.getCoverageRate());
+        ReconfigResult decision = reconfigurator.onDroneLost(
+                plan.getPlanId(), lost, before, after);
+        logEvent(plan, "SelfHealing decision=" + decision.type
+                + " drones=" + remaining.size() + " coverage=" + before + "->" + after
+                + " reason=" + decision.description);
+        plan.setDeploymentPlan(replanned);
+        plan.setCoverageRate(after);
+        if (decision.type == ReconfigResult.Type.FULL_REPLAN && fleetCommandSink != null) {
+            issueDeployments(plan, replanned);
+        }
     }
 
     /**

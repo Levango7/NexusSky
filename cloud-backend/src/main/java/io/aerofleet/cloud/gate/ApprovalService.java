@@ -317,6 +317,46 @@ public class ApprovalService {
     }
 
     /**
+     * 按任务作用域撤回 PENDING 申请单（计划中止时用，PR4）。
+     * <p>
+     * 只撤 PENDING：APPROVED（等分发）与终态不动——已批准的授权由调用方按业务语义处理。
+     * 作用域匹配 {@link #scopeOf}（missionRef/formationId），
+     * {@code missionRef="orch-plan:<id>"} 用于计划中止。
+     *
+     * @param scope  作用域值（如 {@code orch-plan:12}）
+     * @param reason 撤回原因（写 decisionReason + 审计）
+     * @return 撤回数量
+     */
+    public int cancelPendingByScope(String scope, String reason) {
+        int cancelled = 0;
+        long now = System.currentTimeMillis();
+        for (ApprovalRequest r : requests.values()) {
+            if (r.getStatus() != ApprovalRequest.Status.PENDING
+                    || !Objects.equals(scopeOf(r.getParams()), scope)) {
+                continue;
+            }
+            synchronized (r) {
+                if (r.getStatus() != ApprovalRequest.Status.PENDING) {
+                    continue;
+                }
+                r.setStatus(ApprovalRequest.Status.EXPIRED);
+                r.setDecidedAt(now);
+                r.setSettledAt(now);
+                r.setDecisionReason(reason);
+            }
+            cancelled++;
+            audit("system", "APPROVAL_EXPIRED", r.getId(),
+                    "sysid=" + r.getSysid() + " action=" + r.getAction()
+                            + " scope=" + scope + " reason=" + reason, null);
+        }
+        if (cancelled > 0) {
+            log.info("按作用域撤回审批申请单：scope={} count={} reason={}",
+                    scope, cancelled, reason);
+        }
+        return cancelled;
+    }
+
+    /**
      * 回写一次执行尝试的结果（由自动路径在 arm+startMission 被接受/失败时调用）。
      * <p>
      * 成功 → executed=true（仍 APPROVED）；失败 → FAILED + executionError，需重新批准。
