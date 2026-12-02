@@ -302,6 +302,27 @@ class ApprovalServiceTest {
     }
 
     @Test
+    @DisplayName("按作用域撤回：只撤 PENDING；APPROVED/其它作用域不动（PR4 abort 联动）")
+    void cancelPendingByScopeOnlyPending() {
+        Map<String, Object> plan1 = target(45.0, -73.0, 50.0);
+        plan1.put("missionRef", "orch-plan:1");
+        Map<String, Object> plan2 = target(45.0, -73.0, 50.0);
+        plan2.put("missionRef", "orch-plan:2");
+        ApprovalRequest pending = service.submit(9, "FLEET_REPOSITION",
+                "emergency-orchestrator", plan1, 7);
+        ApprovalRequest approved = service.submit(9, "FLEET_REPOSITION",
+                "emergency-orchestrator", plan2, 7);
+        service.approve(approved.getId(), "alice", "", "", 7);
+
+        int cancelled = service.cancelPendingByScope("orch-plan:1", "plan aborted");
+
+        assertThat(cancelled).isEqualTo(1);
+        assertThat(pending.getStatus()).isEqualTo(ApprovalRequest.Status.EXPIRED);
+        assertThat(pending.getDecisionReason()).contains("plan aborted");
+        assertThat(approved.getStatus()).isEqualTo(ApprovalRequest.Status.APPROVED);
+    }
+
+    @Test
     @DisplayName("分发去重：同键目标 ≤10m 复用同一 PENDING（坐标微变不刷屏）")
     void obstacleRepositionDeduplicatesWithinTolerance() {
         ApprovalRequest first = service.submit(9, "OBSTACLE_REPOSITION", "o",

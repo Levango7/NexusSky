@@ -1,5 +1,36 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(m9-self-heal): 持续服务自愈闭环 + 在线率/部署投影（PR4）
+
+### 问题
+
+- 引擎阶段 3（持续服务）没有实际监控；丢机只提优先级，phase 4 从未真正执行；
+- connectRate 长期不投影（避免引擎占位 100% 假证据），但也没有替代的真实观测；
+- 部署方案只存在引擎内存里，REST 看不到「谁去哪里」；abort 计划后待批部署申请单
+  仍留在队列里（批了就会部署已中止的任务）。
+
+### 改
+
+- **引擎自愈（orchestration-core）**：`onDroneLost` 在 CONTINUOUS_SERVICE 期间
+  phase3 完成 → phase4 执行；`doSelfHealing` 用 FleetStateProvider 快照重跑覆盖优化，
+  经 `DynamicReconfigurator` 决策：MESH_SELF_HEAL（下降 < 阈值）仅记录；
+  FULL_REPLAN（≥ 阈值）更新部署方案并经 `FleetCommandSink` 逐机请求（审批后执行）。
+- **配置修正**：`coverageDeclineReplanThreshold` 生产值 `10.0` → `0.10`（比例字段；
+  自愈此前未接线所以未暴露）。
+- **宿主（EmergencyOrchEngineService）**：
+  - tick 检测「曾经在线→现在离线」成员（seenOnline/lostNotified，每 plan+sysid 一次）
+    触发自愈；tick 线程显式绑定 `PLAN_TENANT`（防跨租户机队混入重规划）；
+  - 投影 `connectRate` = **实时在线率观测**（plan 成员 online 比例；非引擎占位 100%，
+    非 mesh 拓扑连通率）、`engineDeployments`（目标/基站/中继/txPower/预算）；
+  - **abort 联动**：撤回同 `missionRef` 作用域内仍 PENDING 的申请单（APPROVED/终态不动）。
+- **测试 +7**（SelfHealingTest 4 / EmergencyOrchEngineServiceTest +2 /
+  ApprovalServiceTest +1）；全仓 6366→6373（core 122→126、cloud 4110→4113）。
+- 新增 E2E `e2e-orch-self-heal.ps1` 本机 20/20 PASS（T2）：杀机→心跳超时→phase4→
+  新审批→幸存机重部署；connectRate=50、engineDeployments 收缩、重放 409。
+
+**边界**：connectRate 语义是「机队在线率」；低电量轮换/地形变化重规划未接线；
+审批单仍为内存态；E2E 为自研模拟器 T2，不宣称 T1。
+
 ## [Unreleased] — feat(m9-fleet-sink): 引擎执行端口 + 编队保持过门（PR3b-3）
 
 ### 问题
@@ -3891,7 +3922,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-02 共有 334 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-02 共有 335 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -3918,7 +3949,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 334 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 335 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

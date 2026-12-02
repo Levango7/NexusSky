@@ -1,13 +1,17 @@
 package io.aerofleet.cloud.api.service;
 
+import io.aerofleet.cloud.gate.ApprovalService;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.security.TenantContext;
+import io.aerofleet.orch.DeploymentPlan;
+import io.aerofleet.orch.DroneDeployment;
 import io.aerofleet.orch.DroneInfo;
 import io.aerofleet.orch.FleetCommandSink;
 import io.aerofleet.orch.FleetStateProvider;
 import io.aerofleet.orch.OrchestrationConfig;
 import io.aerofleet.orch.OrchestrationEngine;
+import io.aerofleet.orch.OrchestrationPhase;
 import io.aerofleet.orch.OrchestrationPlan;
 import io.aerofleet.orch.OrchestrationState;
 import org.slf4j.Logger;
@@ -67,6 +71,10 @@ public class EmergencyOrchEngineService {
     private final OrchestrationEngine engine;
     private final ExecutorService executor;
 
+    /** 审批服务（可空：纯单测不注入；缺失时 abort 只中止引擎，不撤申请单）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private volatile ApprovalService approvals;
+
     /** cloud planId -> 跟踪记录（含 plan Map 引用，供投影与 abort 使用）。 */
     private final ConcurrentHashMap<Long, TrackedPlan> tracked = new ConcurrentHashMap<>();
 
@@ -86,9 +94,12 @@ public class EmergencyOrchEngineService {
         }
         // 配置口径与 orchestration-core 的文档默认值一致（design.md M9 配置项取值策略）。
         // maxConcurrentPlans 与跟踪上限解耦：引擎计划在 abort/淘汰时显式 remove（见 #1 审查修复）。
+        // coverageDeclineReplanThreshold 是**比例**（0~1）：0.10 = 覆盖下降 10% 触发全量重规划。
+        // 2026-12-02 PR4 修正：此前误传 10.0（=1000%），自愈从未接线所以未暴露；
+        // 接线 DynamicReconfigurator 后必须用真实比例，否则永远走 MESH_SELF_HEAL。
         OrchestrationConfig config = new OrchestrationConfig(
                 true, MAX_TRACKED_PLANS, 50, 30000L, 30, 15, 3,
-                500.0, 100.0, 3, 2000.0, 10.0);
+                500.0, 100.0, 3, 2000.0, 0.10);
         this.engine = new OrchestrationEngine(config, null, null, null, null,
                 this::snapshotFleet, fleetCommandSink);
         this.executor = Executors.newSingleThreadExecutor(r -> {
@@ -195,6 +206,7 @@ public class EmergencyOrchEngineService {
             engine.abortOrchestration(enginePlanId);
             engine.removePlan(enginePlanId);
             tracked.remove(tp.cloudPlanId);
+            cancelScopedApprovals(enginePlanId);
             return null;
         }
         tp.plan.put("enginePlanId", enginePlanId);
@@ -223,6 +235,7 @@ public class EmergencyOrchEngineService {
         }
         try {
             engine.abortOrchestration(enginePlanId);
+            cancelScopedApprovals(enginePlanId);
             project(tp);
         } catch (Exception e) {
             log.warn("M9 引擎中止失败 cloudPlanId={}：{}", cloudPlanId, e.getMessage());
@@ -242,6 +255,7 @@ public class EmergencyOrchEngineService {
         try {
             engine.tick(System.currentTimeMillis());
             for (TrackedPlan tp : tracked.values()) {
+                detectLostDrones(tp);
                 project(tp);
                 Object status = tp.plan.get("status");
                 // 仅终态停止跟踪（PAUSED 等中间态继续投影，避免误停）
@@ -329,12 +343,112 @@ public class EmergencyOrchEngineService {
     // =====================================================================
 
     /**
+     * 计划中止：撤回该计划作用域内仍 PENDING 的申请单（APPROVED/终态不动）。
+     * 避免中止的计划在审批队列里留下「批了就会部署」的死单。
+     */
+    private void cancelScopedApprovals(Long enginePlanId) {
+        ApprovalService svc = approvals;
+        if (svc == null || enginePlanId == null) {
+            return;
+        }
+        try {
+            int n = svc.cancelPendingByScope("orch-plan:" + enginePlanId, "plan aborted");
+            if (n > 0) {
+                log.info("M9 计划中止：撤回 {} 张待批部署申请单 enginePlan={}", n, enginePlanId);
+            }
+        } catch (Exception e) {
+            log.warn("M9 撤回待批申请单失败 enginePlan={}：{}", enginePlanId, e.getMessage());
+        }
+    }
+
+    /**
+     * 自愈触发（PR4）：持续服务阶段检测「曾经在线、现在离线」的计划成员。
+     * 每个 plan+sysid 只上报一次，交给引擎 {@code onDroneLost} → phase4 重规划。
+     */
+    private void detectLostDrones(TrackedPlan tp) {
+        OrchestrationPlan ep = engine.getPlan(tp.enginePlanId);
+        if (ep == null) {
+            return;
+        }
+        if (ep.getCurrentPhase() != OrchestrationPhase.CONTINUOUS_SERVICE
+                || ep.getCurrentPhaseState().getStatus()
+                != OrchestrationState.Status.RUNNING) {
+            return;
+        }
+        for (Integer id : ep.getDroneIds()) {
+            DroneSnapshot snap = registry.get(id);
+            boolean online = snap != null && snap.online;
+            if (online) {
+                tp.seenOnline.add(id);
+            } else if (tp.seenOnline.contains(id) && tp.lostNotified.add(id)) {
+                log.info("M9 自愈触发：plan={} sysid={} 心跳超时离线，转 phase4 重规划",
+                        tp.cloudPlanId, id);
+                // 自愈在 tick 线程执行：必须显式绑定 plan 租户，否则 snapshotFleet
+                // 的 PLAN_TENANT 为空会退化为全局（跨租户机队混入重规划）。
+                Integer previous = PLAN_TENANT.get();
+                PLAN_TENANT.set(tp.tenantId);
+                try {
+                    engine.onDroneLost(id);
+                } finally {
+                    if (previous == null) {
+                        PLAN_TENANT.remove();
+                    } else {
+                        PLAN_TENANT.set(previous);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 机队在线率观测（0-100）：plan 成员中当前 online 的比例。
+     * <p>
+     * 这是「机队在线率」，不是 mesh 拓扑连通率；引擎内置的 connectRate=100 占位值
+     * 仍不投影（PR2 审查 Important #5），本观测值在 host 侧实时计算。
+     */
+    private int onlineRate(OrchestrationPlan ep) {
+        List<Integer> ids = ep.getDroneIds();
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        int online = 0;
+        for (Integer id : ids) {
+            DroneSnapshot s = registry.get(id);
+            if (s != null && s.online) {
+                online++;
+            }
+        }
+        return (int) Math.round(100.0 * online / ids.size());
+    }
+
+    /** 引擎部署方案投影（目标点/基站/中继；空方案返回空列表）。 */
+    private List<Map<String, Object>> deploymentsView(OrchestrationPlan ep) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Object raw = ep.getDeploymentPlan();
+        if (raw instanceof DeploymentPlan dp) {
+            for (DroneDeployment d : dp.getDeployments()) {
+                Map<String, Object> m = new java.util.LinkedHashMap<>();
+                m.put("droneId", d.droneId);
+                m.put("targetLat", d.targetLat);
+                m.put("targetLon", d.targetLon);
+                m.put("targetAlt", d.targetAlt);
+                m.put("cellType", d.cellType);
+                m.put("relayRole", d.relayRole);
+                m.put("txPower", d.txPower);
+                m.put("expectedCoverage", d.expectedCoverage);
+                m.put("batteryBudget", d.batteryBudget);
+                out.add(m);
+            }
+        }
+        return out;
+    }
+
+    /**
      * 把引擎计划状态写回云端 plan Map（字段形状与既有台账一致）。
      * <p>
-     * 只投影「五阶段状态 + 当前阶段 + 覆盖率」。<b>不投影 connectRate</b>：
-     * 引擎在 mesh/cell/sat 全 null 时仍写 connectRate=100（占位假值），
-     * 投影出去会把「没有组网证据」显示成「100% 连通」（PR2 审查 Important #5）。
-     * 连通率待 PR3/4 接入真实拓扑观测后再投影。
+     * 投影「五阶段状态 + 当前阶段 + 覆盖率 + 机队在线率观测 + 引擎部署方案」。
+     * <b>不投影引擎内置 connectRate=100 占位值</b>；{@code connectRate} 字段由 host
+     * 按当前 online 比例计算（PR4）。
      */
     @SuppressWarnings("unchecked")
     private void project(TrackedPlan tp) {
@@ -362,6 +476,8 @@ public class EmergencyOrchEngineService {
         plan.put("phase", ep.getCurrentPhaseIndex());
         plan.put("phaseStatus", ep.getCurrentPhaseState().getStatus().ordinal());
         plan.put("coverageRate", ep.getCoverageRate());
+        plan.put("connectRate", onlineRate(ep));
+        plan.put("engineDeployments", deploymentsView(ep));
     }
 
     private static long durationMs(OrchestrationState st) {
@@ -380,6 +496,10 @@ public class EmergencyOrchEngineService {
         final Integer tenantId;
         volatile Long enginePlanId;
         volatile boolean aborted;
+        /** 曾经在线过的成员（用于区分「启动时就离线」与「服务中丢机」）。 */
+        final Set<Integer> seenOnline = ConcurrentHashMap.newKeySet();
+        /** 已上报给引擎的丢机（每 plan+sysid 只上报一次）。 */
+        final Set<Integer> lostNotified = ConcurrentHashMap.newKeySet();
 
         TrackedPlan(long cloudPlanId, Map<String, Object> plan, Integer tenantId) {
             this.cloudPlanId = cloudPlanId;

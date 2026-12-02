@@ -99,10 +99,11 @@ class EmergencyOrchEngineServiceTest {
         assertThat(phases.get(2).get("status")).isEqualTo("COMPLETED");
         assertThat(phases.get(3).get("status")).isEqualTo("RUNNING");
         assertThat(phases.get(4).get("status")).isEqualTo("PENDING");
-        // 覆盖率来自覆盖优化；connectRate 不投影（引擎在无组网集成时写占位 100%，
-        // 投影出去会显示「100% 连通」假证据 —— PR2 审查 Important #5）
+        // 覆盖率来自覆盖优化；connectRate 在 PR4 起投影 **host 实时观测的机队在线率**
+        // （不再投影引擎内置的占位 100%，也不再把「有观测」误判成「无观测」）——
+        // 本用例三机全在线 → 100。online 比例的负向情形见 lostDroneTriggersSelfHealingProjection。
         assertThat(((Number) plan.get("coverageRate")).intValue()).isGreaterThan(0);
-        assertThat(((Number) plan.get("connectRate")).intValue()).isZero();
+        assertThat(((Number) plan.get("connectRate")).intValue()).isEqualTo(100);
         assertThat(plan.get("phase")).isEqualTo(3);
         assertThat(plan.get("phaseStatus")).isEqualTo(1); // RUNNING
 
@@ -204,5 +205,54 @@ class EmergencyOrchEngineServiceTest {
         List<Map<String, Object>> phases = (List<Map<String, Object>>) plan.get("phases");
         assertThat(phases.get(1).get("status")).isEqualTo("COMPLETED");
         assertThat(((Number) plan.get("coverageRate")).intValue()).isGreaterThan(0);
+    }
+
+    @Test
+    @DisplayName("投影：connectRate=机队在线率观测；engineDeployments 来自部署方案（PR4）")
+    void projectsOnlineRateAndDeployments() {
+        EmergencyOrchEngineService engine =
+                new EmergencyOrchEngineService(registryWithDrones(), NOOP_SINK, true);
+        EmergencyOrchService svc = newService(engine);
+
+        long planId = svc.start(0, 450000000, -730000000, 2000, List.of(101, 102, 103));
+        assertThat(engine.awaitIdle(5000)).isTrue();
+        engine.tick();
+
+        Map<String, Object> plan = svc.getPlan(planId);
+        assertThat(((Number) plan.get("connectRate")).intValue()).isEqualTo(100);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> deployments =
+                (List<Map<String, Object>>) plan.get("engineDeployments");
+        assertThat(deployments).isNotEmpty();
+        assertThat(deployments.get(0)).containsKeys("droneId", "targetLat", "targetLon",
+                "targetAlt", "cellType", "relayRole", "txPower");
+    }
+
+    @Test
+    @DisplayName("自愈闭环：服务中丢机 → phase4 重规划，connectRate=50，部署方案收缩（PR4）")
+    void lostDroneTriggersSelfHealingProjection() {
+        DeviceRegistry registry = registryWithDrones();
+        EmergencyOrchEngineService engine =
+                new EmergencyOrchEngineService(registry, NOOP_SINK, true);
+        EmergencyOrchService svc = newService(engine);
+
+        long planId = svc.start(0, 450000000, -730000000, 2000, List.of(101, 102));
+        assertThat(engine.awaitIdle(5000)).isTrue();
+
+        engine.tick(); // 记录 seenOnline（101/102 均在线）
+        registry.get(102).online = false;
+        engine.tick(); // 检测丢机 → onDroneLost → phase4 重规划
+        engine.tick(); // 再投影一次
+
+        Map<String, Object> plan = svc.getPlan(planId);
+        assertThat(((Number) plan.get("phase")).intValue()).isEqualTo(4);
+        assertThat(((Number) plan.get("connectRate")).intValue()).isEqualTo(50);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> deployments =
+                (List<Map<String, Object>>) plan.get("engineDeployments");
+        assertThat(deployments).hasSize(1);
+        assertThat(((Number) deployments.get(0).get("droneId")).intValue()).isEqualTo(101);
+        assertThat(engine.engineEvents(planId))
+                .anyMatch(e -> e.contains("SelfHealing decision="));
     }
 }

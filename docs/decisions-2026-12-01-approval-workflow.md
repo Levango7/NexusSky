@@ -195,6 +195,38 @@ missionRef）→ **批准前双 sim 零 DO_REPOSITION** → 逐机批准 → dis
    （30s 冷却），包络授权属后续优化；
 3. 审批单仍为内存态（重启丢未执行 APPROVED；审计链保留历史）。
 
+## PR4 交付：持续服务自愈闭环 + 在线率/部署方案投影（2026-12-02）
+
+**引擎自愈（orchestration-core）**：
+- `onDroneLost` 在 CONTINUOUS_SERVICE 期间：phase3 完成 → phase4 执行；
+- `doSelfHealing` 用 `FleetStateProvider` 快照重跑覆盖优化，经 `DynamicReconfigurator`
+  决策：MESH_SELF_HEAL（覆盖下降 < 阈值）仅记录；FULL_REPLAN（≥ 阈值）更新部署方案
+  并经 `FleetCommandSink` 逐机请求（审批后由分发器执行）；
+- **配置修正**：`coverageDeclineReplanThreshold` 生产值 `10.0` → `0.10`（比例字段；
+  自愈此前未接线所以未暴露）。
+
+**宿主（EmergencyOrchEngineService）**：
+- tick 检测「曾经在线→现在离线」的计划成员（seenOnline/lostNotified，每 plan+sysid
+  一次）→ `onDroneLost`；tick 线程显式绑定 `PLAN_TENANT`（防跨租户机队混入重规划）；
+- **connectRate 投影** = 实时**机队在线率**观测（plan 成员 online 比例），不是引擎
+  占位 100%，也不是 mesh 拓扑连通率（字段语义在此写明）；
+- **engineDeployments 投影**：目标点/基站/中继/txPower/预期覆盖/电量预算；
+- **abort 联动**：计划中止时撤回该 `missionRef` 作用域内仍 PENDING 的申请单
+  （APPROVED/终态不动），不留「批了就会部署」的死单。
+
+**E2E 证据（T2，`scripts/e2e-orch-self-heal.ps1`，本机 20/20 PASS）**：
+双 sim 上线/arm/takeoff → orch start(radius=8000) → 初始 2 张 FLEET_REPOSITION
+批准执行 → 杀 sim2 → 心跳超时（10s 阈值）→ 宿主自愈：phase=4/COMPLETED、
+connectRate=50、engineDeployments=1 → 新 FLEET_REPOSITION（幸存机）批准 →
+sim1 收到第 2 次真实 DO_REPOSITION → 重放 409。
+**口径**：自研模拟器 T2，不是 PX4/ArduPilot SITL，不是 T1 真机。
+
+**已知边界（本轮）**：
+1. connectRate 语义是「机队在线率」（心跳/online 观测），不是 mesh 拓扑连通率；
+2. 自愈只支持丢机触发的 FULL_REPLAN/MESH_SELF_HEAL；低电量轮换/地形变化的
+   PARTIAL_REPLAN 仍未接线（DynamicReconfigurator 已有决策 API）；
+3. 审批单仍为内存态（重启丢未执行 APPROVED；审计链保留历史）。
+
 ## 重开条件汇总
 
 | 事项 | 重开条件 |
@@ -202,6 +234,9 @@ missionRef）→ **批准前双 sim 零 DO_REPOSITION** → 逐机批准 → dis
 | 自动避障重定位可审批 | ✅ 已交付（PR3b-2）：申请单携带目标坐标，GUIDED/围栏在分发器执行前复核 |
 | 批准后立即执行 | ✅ 分发动作已交付（事件 + 扫描）；ARM_START_MISSION 仍按下一调度周期执行 |
 | 引擎部署执行链 | ✅ 已交付（PR3b-3）：仅空中机、逐机审批、载荷仅记录 |
+| 持续服务自愈闭环 | ✅ 已交付（PR4）：丢机→phase4 重规划→审批→幸存机重部署；connectRate/部署投影 |
+| 计划中止撤回待批申请 | ✅ 已交付（PR4）：abort 撤回同 missionRef 的 PENDING 申请单 |
+| 低电量轮换 / 地形变化重规划 | 需要轮换/重测绘执行链时（DynamicReconfigurator 决策 API 已有，执行属后续） |
 | FormationKeeper 包络授权 | 逐次审批体验负担明显时：编队创建一次批准 + 容差/时效包络（需持久化支持） |
 | 审批单持久化 / 多实例共享 | 需要集群部署或审计要求升级时 |
 | GCS 审批面板 | 无 REST 客户端也想用人确认时（当前 REST 已可用） |

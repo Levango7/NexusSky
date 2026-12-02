@@ -42,6 +42,8 @@ public class OrchestrationPlan {
     private final ConcurrentLinkedQueue<String> eventLog;
     // T3 会创建 DeploymentPlan 类；此处用 Object 占位避免编译依赖
     private volatile Object deploymentPlan;
+    /** 最近一次触发自愈的丢失飞机 ID（-1=无；phase3→4 过渡时由引擎写入）。 */
+    private volatile int lastLostDroneId = -1;
 
     /**
      * 构造器。
@@ -82,6 +84,17 @@ public class OrchestrationPlan {
         this.currentPriority = 2;  // 默认高优先级
         this.eventLog = new ConcurrentLinkedQueue<String>();
         this.deploymentPlan = null;
+        this.lastLostDroneId = -1;
+    }
+
+    /** @return 最近一次触发自愈的丢失飞机 ID（-1=无）。 */
+    public int getLastLostDroneId() {
+        return lastLostDroneId;
+    }
+
+    /** 引擎内部：记录触发自愈的丢失飞机 ID（phase3→4 过渡时写入）。 */
+    void setLastLostDroneId(int droneId) {
+        this.lastLostDroneId = droneId;
     }
 
     /** 记录事件日志（线程安全）。 */
