@@ -1,5 +1,25 @@
 # NexusSky 变更日志
 
+## [Unreleased] — ci(maven-cache): 焐入 clean 插件，根除 CodeQL/clean 429 复发（缓存代次 v5）
+
+### 问题
+
+- `maven-warm` 只跑 `mvn -B -DskipTests verify`（verify 生命周期不含 clean），
+  `maven-clean-plugin` 从未进缓存；任何执行 `clean` 的下游 job（Java Level、JDK26 编译、
+  CodeQL autobuild）在缓存未命中时都要现场下载，共享 runner IP 撞 Central 429 即红
+  （2026-12-02 PR #381 的 CodeQL 实测：`maven-clean-plugin:pom:3.5.0 (absent): HTTP 429`）。
+- 离线完整性自检同样只验 `verify`，对 clean 插件缺失结构性不可见。
+
+### 改
+
+- maven-warm 冷缓存填充/在线补齐改 `mvn -B clean verify -DskipTests`（经
+  `ci-mvn-retry.sh`：首次取 clean 插件本身也可能撞 429）；离线自检改
+  `mvn -B -o clean verify -DskipTests`（clean 插件缺失会立刻判红并在线补齐）。
+- **缓存代次 v4→v5**（必须：旧缓存命中路径不会覆盖保存，不抬代次则修复合永不生效）；
+  ci.yml 20 处 + capacity-smoke 1 处 + 守卫 CANON 同步；
+  `ci-maven-cache-key.sh` self-test 5/5、站点 21 处同源（mismatch=0）。
+- 无代码/测试变更（测试计数不变）。
+
 ## [Unreleased] — feat(m9-self-heal): 持续服务自愈闭环 + 在线率/部署投影（PR4）
 
 ### 问题
@@ -3922,7 +3942,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-02 共有 335 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-03 共有 336 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -3949,7 +3969,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 335 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 336 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
