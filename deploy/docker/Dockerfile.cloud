@@ -18,6 +18,9 @@
 ARG BASE_REGISTRY=docker.io/library
 FROM ${BASE_REGISTRY}/maven:3.9-eclipse-temurin-17 AS builder
 WORKDIR /build
+# Maven Central 429 兜底：使用仓库内的镜像 settings（阿里云 public 为 central 完整镜像，
+# Maven 仍会强制校验 .sha1）。如需回到官方 central：删除下面一行 COPY 并预置自己的 settings。
+COPY deploy/docker/maven-settings.xml /root/.m2/settings.xml
 
 # 先拷 pom 与子模块 pom，利用层缓存加速依赖解析
 COPY pom.xml ./
@@ -43,9 +46,14 @@ COPY cloud-backend/src ./cloud-backend/src
 # 只拷 pom 不拷 src 会让 `-DskipTests`（仍编译测试）在 testCompile 阶段红。
 COPY regulator-sim/src ./regulator-sim/src
 
-# -am 同时构建依赖模块（mavlink-core）；BuildKit 缓存挂载加速重复构建
-RUN --mount=type=cache,target=/root/.m2 \
-    mvn -q -pl cloud-backend -am package -DskipTests
+# -am 同时构建依赖模块（mavlink-core）；BuildKit 缓存挂载加速重复构建。
+# 429 兜底：wagon 重试 + 串行下载；sharing=locked 防并发 job 同写缓存层。
+RUN --mount=type=cache,target=/root/.m2,sharing=locked \
+    mvn -B -ntp -pl cloud-backend -am package -DskipTests \
+        -Dmaven.wagon.http.retryHandler.count=5 \
+        -Dmaven.wagon.http.retryHandler.class=standard \
+        -Dmaven.wagon.httpconnectionManager.ttlSeconds=60 \
+        -Dmaven.artifact.threads=1
 
 # ===== 阶段 2：JRE 运行时 =====
 # 基础镜像注册表前缀：CI 通过 --build-arg 覆盖为公共镜像代理（Docker Hub 匿名拉取
