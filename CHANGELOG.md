@@ -30,8 +30,9 @@
 - **监控**：alertmanager 增加 `CloudBackendDown` 对派生告警的抑制规则；
   monitoring compose 用 `extra_hosts: host-gateway` 解析 host 网络的后端目标。
 - **前端无障碍/布局**：新增 `common/Modal`（焦点陷阱、关闭还焦、Esc 栈、遮罩关闭）与
-  `ConfirmDialog`（危险操作默认焦点在「取消」）；Alarm/Geofence/Surveillance 改用二次确认；
-  布局 P0（`--pad-x` 共用内边距、设计 token、`.unified-cmd-grid` 900px 单列断点、
+  `ConfirmDialog`（危险操作默认焦点在「取消」）；GeofencePanel 接入 ConfirmDialog
+  二次确认，Alarm/Surveillance 改用通用 Modal（焦点/Esc/遮罩）；布局 P0
+  （`--pad-x` 共用内边距、设计 token、`.unified-cmd-grid` 900px 单列断点、
   表格 `table-layout:fixed`+省略号、示意地图标注 `SIMULATED TOPOLOGY`）。
 - **CI/镜像 429 韧性**：workflow 级 `MAVEN_OPTS`（wagon 重试 + 串行下载，覆盖包括
   CodeQL autobuild 在内的每个 mvn 调用）；两个 Dockerfile 改用仓库内 Maven 镜像
