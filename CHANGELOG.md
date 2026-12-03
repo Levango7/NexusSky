@@ -1,5 +1,47 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(salvage-pr356): 打捞 #356 的可移植修复（可观测性/备份链/弹窗无障碍/429 韧性）
+
+### 背景
+
+#356（`feat/external-vision-trust-boundary`）有真实价值，但也含两处必须剔除的内容：
+① `f9ee7999 revert(orch): 撤销 #315 abort 幂等改动`——master 的 abort 幂等守卫
+（重复 abort 不重发 `EmergencyEndEvent`，防止 TriggerManager 恢复逻辑触发两次）
+会被真删，且同时删掉对应测试；② 删除 `docs/field-bench-test-plan.md`（T1 证据分层/
+选型清单/实测剧本，是待办 T1 的准备材料，不是过期文档）。
+本批只打捞**无回退部分**，不含任何 revert、不删该文档。
+
+另：其「Prometheus 端点 404（Boot3 前缀）」诊断经本机实跑证伪——master 当前
+`/actuator/prometheus` 返回 200（旧键是 Boot 2 死配置，但 Boot 3 registry 默认启用）。
+本批仍把键改成 Boot 3 新名（让开关真正可关），但不宣称修复 404；真正的生产缺口是
+`dev-mode=false` 下指标端点匿名白名单缺失（Prometheus 抓取不带凭据 → 401）。
+
+### 改
+
+- **可观测性**：`application.properties` 改 Boot 3 键
+  `management.prometheus.metrics.export.enabled`；`SecurityConfig` 生产链匿名放行
+  `/actuator/prometheus|metrics`（Ingress 不同时暴露 `/actuator`，集群内由 ServiceMonitor
+  抓取）；`HttpAuthChainTest` +1 钉「指标匿名 200 / 业务端点仍 401」。
+- **备份与持久化**：compose（根 / deploy / tencent-trial）给 PG/Redis 加具名卷、
+  healthcheck、`depends_on: service_healthy`（此前 `up --force-recreate` 即清库）；
+  Helm 新增 backup CronJob+PVC（`database.backup.enabled=false` 默认关，内置 PG 才渲染）
+  与 ingress 移除 `/actuator` 公网暴露；`scripts/backup/pg-backup.sh`（临时文件清理、
+  按天轮转、失败非零）；deployment-guide §6.2 恢复/演练（RTO<1h、RPO≈24h）。
+- **监控**：alertmanager 增加 `CloudBackendDown` 对派生告警的抑制规则；
+  monitoring compose 用 `extra_hosts: host-gateway` 解析 host 网络的后端目标。
+- **前端无障碍/布局**：新增 `common/Modal`（焦点陷阱、关闭还焦、Esc 栈、遮罩关闭）与
+  `ConfirmDialog`（危险操作默认焦点在「取消」）；GeofencePanel 接入 ConfirmDialog
+  二次确认，Alarm/Surveillance 改用通用 Modal（焦点/Esc/遮罩）；布局 P0
+  （`--pad-x` 共用内边距、设计 token、`.unified-cmd-grid` 900px 单列断点、
+  表格 `table-layout:fixed`+省略号、示意地图标注 `SIMULATED TOPOLOGY`）。
+- **CI/镜像 429 韧性**：workflow 级 `MAVEN_OPTS`（wagon 重试 + 串行下载，覆盖包括
+  CodeQL autobuild 在内的每个 mvn 调用）；两个 Dockerfile 改用仓库内 Maven 镜像
+  settings（显式 `-s` + `-Dmaven.repo.local`，不依赖镜像 HOME/root——CI 实测放
+  `~/.m2` 会被静默忽略）+ BuildKit `sharing=locked`。
+- **测试 +4**（cloud `HttpAuthChainTest` +1；前端 `modal.test.jsx` +3）；
+  Java 6373→**6374**（cloud 4113→4114）、前端 vitest 651→**654**；
+  组件覆盖 63/63（新增 2 个组件均有直测）。
+
 ## [Unreleased] — ci(maven-cache): 焐入 clean 插件，根除 CodeQL/clean 429 复发（缓存代次 v5）
 
 ### 问题
@@ -3942,7 +3984,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-03 共有 336 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-03 共有 337 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -3969,7 +4011,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 336 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 337 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

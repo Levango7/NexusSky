@@ -38,6 +38,17 @@ permissions:
   contents: read
   security-events: write
 
+# Maven Central 对共享 runner 出口 IP 会返回 429（2026-11-23/26 与 2026-12-02 多次红，
+# 分别卡在 spring-boot-dependencies / maven-clean-plugin 的取件上）。缓存侧已由
+# maven-warm 的 `clean verify`（v5）焐入 clean 插件；这里再做一层取件韧性：
+# wagon 重试 + 串行下载，覆盖 maven-warm 之外的每个 mvn 调用（含 CodeQL autobuild）。
+env:
+  MAVEN_OPTS: >-
+    -Dmaven.wagon.http.retryHandler.count=5
+    -Dmaven.wagon.http.retryHandler.class=standard
+    -Dmaven.wagon.httpconnectionManager.ttlSeconds=60
+    -Dmaven.artifact.threads=1
+
 # 2026-10-16 把 runner 镜像钉死到 ubuntu-24.04。
 # GitHub 的 notice：ubuntu-latest 会在 2026-10-19 切到 Ubuntu 26（换 glibc/JDK/Node
 # 默认版本）。ci.yml 下面 21 个 job 原本全是 ubuntu-latest，届时会整批翻车。
