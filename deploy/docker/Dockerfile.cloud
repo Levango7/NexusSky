@@ -19,8 +19,9 @@ ARG BASE_REGISTRY=docker.io/library
 FROM ${BASE_REGISTRY}/maven:3.9-eclipse-temurin-17 AS builder
 WORKDIR /build
 # Maven Central 429 兜底：使用仓库内的镜像 settings（阿里云 public 为 central 完整镜像，
-# Maven 仍会强制校验 .sha1）。如需回到官方 central：删除下面一行 COPY 并预置自己的 settings。
-COPY deploy/docker/maven-settings.xml /root/.m2/settings.xml
+# Maven 仍会强制校验 .sha1）。官方 maven 镜像可能是非 root 用户/HOME 不在 /root，
+# 放 ~/.m2 会被静默忽略（CI 实测仍打 repo.maven.apache.org），故构建命令显式 -s。
+COPY deploy/docker/maven-settings.xml /build/maven-settings.xml
 
 # 先拷 pom 与子模块 pom，利用层缓存加速依赖解析
 COPY pom.xml ./
@@ -48,8 +49,10 @@ COPY regulator-sim/src ./regulator-sim/src
 
 # -am 同时构建依赖模块（mavlink-core）；BuildKit 缓存挂载加速重复构建。
 # 429 兜底：wagon 重试 + 串行下载；sharing=locked 防并发 job 同写缓存层。
-RUN --mount=type=cache,target=/root/.m2,sharing=locked \
-    mvn -B -ntp -pl cloud-backend -am package -DskipTests \
+# 仓库位置显式指定（maven.repo.local）：官方镜像可能非 root，HOME/.m2 不可假定。
+RUN --mount=type=cache,target=/build/.m2repo,sharing=locked \
+    mvn -B -ntp -s /build/maven-settings.xml -Dmaven.repo.local=/build/.m2repo \
+        -pl cloud-backend -am package -DskipTests \
         -Dmaven.wagon.http.retryHandler.count=5 \
         -Dmaven.wagon.http.retryHandler.class=standard \
         -Dmaven.wagon.httpconnectionManager.ttlSeconds=60 \

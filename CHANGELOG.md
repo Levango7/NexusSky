@@ -36,8 +36,8 @@
   表格 `table-layout:fixed`+省略号、示意地图标注 `SIMULATED TOPOLOGY`）。
 - **CI/镜像 429 韧性**：workflow 级 `MAVEN_OPTS`（wagon 重试 + 串行下载，覆盖包括
   CodeQL autobuild 在内的每个 mvn 调用）；两个 Dockerfile 改用仓库内 Maven 镜像
-  settings（阿里云 public=central 完整镜像，checksum 由 Maven 强制校验）+
-  BuildKit `sharing=locked`。
+  settings（显式 `-s` + `-Dmaven.repo.local`，不依赖镜像 HOME/root——CI 实测放
+  `~/.m2` 会被静默忽略）+ BuildKit `sharing=locked`。
 - **测试 +4**（cloud `HttpAuthChainTest` +1；前端 `modal.test.jsx` +3）；
   Java 6373→**6374**（cloud 4113→4114）、前端 vitest 651→**654**；
   组件覆盖 63/63（新增 2 个组件均有直测）。
