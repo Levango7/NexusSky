@@ -57,7 +57,8 @@ test.describe('panel render: real data must actually show', () => {
 
   test('旧 ?view= 深链：冻结视图给诚实提示，不静默跳转', async ({ page }) => {
     await page.goto('/?view=formation')
-    const notice = page.getByRole('status')
+    // 不用 role=status：ApiErrorBanner/BudgetBadge 也用这个 role，离线时可能并存。
+    const notice = page.locator('.view-notice')
     await expect(notice).toContainText('编队')
     await expect(notice).toContainText('未包含在当前试点版本')
     await expect(page.getByRole('button', { name: '操控', exact: true })).toHaveAttribute('aria-current', 'page')
