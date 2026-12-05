@@ -1,5 +1,12 @@
 import { useState, useEffect, useCallback } from 'react'
 import { isPanelAvailable } from '../api.js'
+import {
+  WORKBENCH_ROLES,
+  firstAvailableViewFor,
+  isAdminView,
+  isViewInRole,
+  roleOf,
+} from '../nav/workbenchGroups.js'
 
 // 视图标签 -> 预算面板名称映射（用于丐版模式下隐藏不可用面板）
 // 经验来源：2026-09-17-react-mount-existing-components-export-signature-dialog-wrap
@@ -45,6 +52,9 @@ export const VIEW_PANEL_MAP = {
   weather: 'mission',         // 气象图层归入任务范畴（千元级可用）
   linkquality: 'mesh',        // 链路质量归入通信范畴（千元级可用）
   trajectory3d: 'mission',    // 3D轨迹增强归入任务范畴（千元级可用）
+  fleetops: 'status',      // 机队协同是工作台入口，归状态层（各档位可用）
+  aidecision: 'emergency', // AI 决策冻结项，仅演示模式
+  scenarioreg: 'emergency', // 场景注册表归应急编排
   tenants: 'status',       // 租户管理归入状态管理（百元级可用）
   users: 'status',         // 用户管理归入状态管理（百元级可用）
 }
@@ -58,16 +68,36 @@ export const VIEW_PANEL_MAP = {
 // 视图持久化：刷新/断线重连后回到上次的作业面（操作员常驻某个视图，
 // 每次回落到"操控"是干扰）。脏值由下面的"不可用即回退" effect 兜住。
 const VIEW_STORE_KEY = 'nexus_last_view'
+/** 角色持久化：四个产品角色是任务预设，不是 RBAC；存的是上一次使用的工作台 */
+const ROLE_STORE_KEY = 'nexus_last_role'
+const ROLE_KEYS = new Set(WORKBENCH_ROLES.map((r) => r.key))
+
+function readView() {
+  try {
+    return localStorage.getItem(VIEW_STORE_KEY) || 'control'
+  } catch {
+    return 'control'
+  }
+}
+
+/**
+ * 初始角色：优先跟随已持久化的视图（视图是“用户最后在哪”，比角色更可信）；
+ * 共享视图（dashboard）没有角色归属，退回上次角色；都没有则用调度。
+ */
+function readRole(view) {
+  const fromView = roleOf(view)
+  if (ROLE_KEYS.has(fromView)) return fromView
+  try {
+    const stored = localStorage.getItem(ROLE_STORE_KEY)
+    if (ROLE_KEYS.has(stored)) return stored
+  } catch { /* localStorage 不可用时静默降级 */ }
+  return 'dispatch'
+}
 
 export default function useUI() {
   const [now, setNow] = useState(Date.now())
-  const [view, setViewState] = useState(() => {
-    try {
-      return localStorage.getItem(VIEW_STORE_KEY) || 'control'
-    } catch {
-      return 'control'
-    }
-  })
+  const [view, setViewState] = useState(readView)
+  const [role, setRoleState] = useState(() => readRole(readView()))
   const [mobileRail, setMobileRail] = useState(null) // null | 'left' | 'right'
   const [budgetMode, setBudgetMode] = useState(null) // null=完整版 | 'toy' | 'standard' | 'advanced' | 'emergency-toy' | 'emergency-standard'
 
@@ -78,22 +108,48 @@ export default function useUI() {
     } catch { /* localStorage 不可用时静默降级 */ }
   }, [])
 
+  /**
+   * 切角色：当前视图不属于新角色时，落到该角色默认页；共享仪表盘/管理视图保持。
+   * 角色只改导航预设，不做权限判断（后端 RBAC 是最终防线）。
+   */
+  const setRole = useCallback(
+    (next) => {
+      if (!ROLE_KEYS.has(next) || next === role) return
+      setRoleState(next)
+      try {
+        localStorage.setItem(ROLE_STORE_KEY, next)
+      } catch { /* localStorage 不可用时静默降级 */ }
+      if (!isViewInRole(view, next)) {
+        setView(
+          firstAvailableViewFor(next, (v) => isPanelAvailable(VIEW_PANEL_MAP[v], budgetMode)),
+        )
+      }
+    },
+    [role, view, budgetMode, setView],
+  )
+
   // 时钟
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(t)
   }, [])
 
-  // 丐版模式切换后，若当前视图在该档位下不可用，自动回退到主操控视图
+  // 丐版模式切换 / 角色与视图不匹配 / 冻结视图：回退到该角色默认视图。
+  // 管理视图只对 ADMIN 渲染，由 App 与后端守；这里不因角色不匹配把它踢走。
   useEffect(() => {
-    if (!isPanelAvailable(VIEW_PANEL_MAP[view], budgetMode)) {
-      setView('control')
+    if (isAdminView(view)) return
+    if (!isViewInRole(view, role) || !isPanelAvailable(VIEW_PANEL_MAP[view], budgetMode)) {
+      setView(
+        firstAvailableViewFor(role, (v) => isPanelAvailable(VIEW_PANEL_MAP[v], budgetMode)),
+      )
     }
-  }, [budgetMode, view, setView])
+  }, [budgetMode, role, view, setView])
 
   return {
     view,
     setView,
+    role,
+    setRole,
     now,
     mobileRail,
     setMobileRail,

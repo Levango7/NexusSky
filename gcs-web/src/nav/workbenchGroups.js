@@ -56,6 +56,7 @@ export const VIEW_HOME = {
   trajectory3d: { role: 'pilot', tier: VIEW_TIER.EXTENSION },
   formation: { role: 'pilot', tier: VIEW_TIER.FROZEN },
   show: { role: 'pilot', tier: VIEW_TIER.FROZEN },
+  hardware: { role: 'pilot', tier: VIEW_TIER.FROZEN },
 
   fleetops: { role: 'dispatch', tier: VIEW_TIER.CORE },
   routetpl: { role: 'dispatch', tier: VIEW_TIER.CORE },
@@ -159,6 +160,19 @@ export function isAdminView(view) {
 export function defaultViewFor(role) {
   const found = WORKBENCH_ROLES.find((r) => r.key === role)
   return found ? found.defaultView : 'fleetops'
+}
+
+/**
+ * 角色落点：优先角色默认页，其次按核心页顺序取第一个当前可用的页。
+ *
+ * 为什么需要：预算档位（丐版/千元级）会隐藏部分面板。若角色默认页恰好被隐藏，
+ * 只回落 `defaultViewFor` 会把 view 反复设成同一个不可用页（预算过滤 effect 与
+ * 视图不变，界面停在空面板）。`isAvailable` 由调用方注入，本文件不依赖 API 层。
+ */
+export function firstAvailableViewFor(role, isAvailable = () => true) {
+  const preferred = defaultViewFor(role)
+  if (isViewInRole(preferred, role) && isAvailable(preferred)) return preferred
+  return coreViewsFor(role).find(isAvailable) ?? preferred
 }
 
 /**

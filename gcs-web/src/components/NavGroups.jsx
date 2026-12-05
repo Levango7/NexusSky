@@ -1,19 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { isPanelAvailable } from '../api.js'
 import { VIEW_PANEL_MAP } from '../hooks/useUI.js'
-import { VIEW_GROUPS, VIEW_LABELS } from '../nav/viewGroups.js'
+import {
+  WORKBENCH_ROLES,
+  adminViews,
+  coreViewsFor,
+  extensionViewsFor,
+  labelOf,
+} from '../nav/workbenchGroups.js'
 
 /**
- * 顶栏分组导航。
+ * 顶栏角色工作台导航（2026-12-05，IA-2）。
  *
- * 45 个视图收进 8 个业务域：组按钮常驻一行（当前域高亮），组内视图进下拉菜单。
- * - 单视图组（总览）直接切换，不出菜单；
- * - 预算档位过滤沿用 VIEW_PANEL_MAP + isPanelAvailable：组内全被隐藏则整组隐藏；
- * - 交互可达性：组按钮带 aria-haspopup/aria-expanded，菜单项 role=menuitem，
- *   Esc 与点击外部关闭，Tab 可依次聚焦。
+ * 与旧 `VIEW_GROUPS` 的差别：不再把 46 个视图按技术域摊成 8 个下拉，而是按
+ * **当前角色**只显示核心页签（3–5 个）+ 一个「更多」抽屉；冻结项不渲染，
+ * ADMIN 另有一个「管理」抽屉。角色切换器只改导航预设，不是 RBAC。
+ *
+ * 预算档位过滤沿用 `VIEW_PANEL_MAP + isPanelAvailable`：核心/扩展/管理都先过滤，
+ * 全被隐藏的分组不出现。交互可达性保持：aria-haspopup/expanded、role=menu、
+ * Esc 与点击外部关闭。
  */
-export default function NavGroups({ view, onSelect, budgetMode, isAdmin }) {
-  const [open, setOpen] = useState(null) // 展开的组 key | null
+export default function NavGroups({ view, onSelect, role, onRoleChange, budgetMode, isAdmin }) {
+  const [open, setOpen] = useState(null) // 'more' | 'admin' | null
   const ref = useRef(null)
 
   useEffect(() => {
@@ -32,62 +40,88 @@ export default function NavGroups({ view, onSelect, budgetMode, isAdmin }) {
     }
   }, [open])
 
-  const groups = VIEW_GROUPS
-    .filter((g) => !g.adminOnly || isAdmin)
-    .map((g) => ({
-      ...g,
-      views: g.views.filter((v) => isPanelAvailable(VIEW_PANEL_MAP[v], budgetMode)),
-    }))
-    .filter((g) => g.views.length > 0)
+  const available = (v) => isPanelAvailable(VIEW_PANEL_MAP[v], budgetMode)
+  const core = coreViewsFor(role).filter(available)
+  const extensions = extensionViewsFor(role).filter(available)
+  const admin = isAdmin ? adminViews().filter(available) : []
 
-  const activeKey = groups.find((g) => g.views.includes(view))?.key
+  const menuFor = (key, label, views) => {
+    if (!views.length) return null
+    const isOpen = open === key
+    const active = views.includes(view)
+    return (
+      <div className="nav-group" key={key}>
+        <button
+          type="button"
+          className={`nav-group-btn ${active ? 'active' : ''}`}
+          aria-haspopup="menu"
+          aria-expanded={isOpen}
+          title={`${label}：${views.map(labelOf).join(' / ')}`}
+          onClick={() => setOpen(isOpen ? null : key)}
+        >
+          {label}
+          <span className="caret" aria-hidden="true" />
+        </button>
+        {isOpen && (
+          <div className="nav-menu" role="menu" aria-label={`${label}视图`}>
+            {views.map((v) => (
+              <button
+                type="button"
+                key={v}
+                role="menuitem"
+                className={`nav-item ${view === v ? 'current' : ''}`}
+                onClick={() => {
+                  onSelect(v)
+                  setOpen(null)
+                }}
+              >
+                {labelOf(v)}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
 
   return (
-    <nav className="nav-groups" ref={ref} aria-label="功能导航">
-      {groups.map((g) => {
-        const single = g.views.length === 1
-        const isOpen = open === g.key
-        return (
-          <div className="nav-group" key={g.key}>
-            <button
-              type="button"
-              className={`nav-group-btn ${activeKey === g.key ? 'active' : ''}`}
-              aria-haspopup={single ? undefined : 'menu'}
-              aria-expanded={single ? undefined : isOpen}
-              title={g.views.map((v) => VIEW_LABELS[v]).join(' / ')}
-              onClick={() => {
-                if (single) {
-                  onSelect(g.views[0])
-                  setOpen(null)
-                } else {
-                  setOpen(isOpen ? null : g.key)
-                }
-              }}
-            >
-              {g.label}
-              {!single && <span className="caret" aria-hidden="true" />}
-            </button>
-            {isOpen && (
-              <div className="nav-menu" role="menu" aria-label={`${g.label}视图`}>
-                {g.views.map((v) => (
-                  <button
-                    type="button"
-                    key={v}
-                    role="menuitem"
-                    className={`nav-item ${view === v ? 'current' : ''}`}
-                    onClick={() => {
-                      onSelect(v)
-                      setOpen(null)
-                    }}
-                  >
-                    {VIEW_LABELS[v]}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )
-      })}
+    <nav className="nav-groups" ref={ref} aria-label="角色工作台导航">
+      <label className="role-switch" title="切换角色工作台（只改导航预设，不是权限）">
+        <span className="role-switch-label">角色</span>
+        <select
+          value={role}
+          aria-label="切换角色工作台"
+          onChange={(e) => {
+            onRoleChange(e.target.value)
+            setOpen(null)
+          }}
+        >
+          {WORKBENCH_ROLES.map((r) => (
+            <option key={r.key} value={r.key}>
+              {r.label}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      {core.map((v) => (
+        <button
+          type="button"
+          key={v}
+          className={`nav-group-btn ${view === v ? 'active' : ''}`}
+          title={labelOf(v)}
+          aria-current={view === v ? 'page' : undefined}
+          onClick={() => {
+            onSelect(v)
+            setOpen(null)
+          }}
+        >
+          {labelOf(v)}
+        </button>
+      ))}
+
+      {menuFor('more', '更多', extensions)}
+      {menuFor('admin', '管理', admin)}
     </nav>
   )
 }

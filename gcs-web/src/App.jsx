@@ -152,8 +152,8 @@ export default function App() {
     surveillanceStatuses,
   } = useWebSocket(selectedSysidRef, setTelemetry, appendTrackPoint)
 
-  // UI 状态（视图、时钟、移动端侧栏、丐版模式）
-  const { view: storedView, setView, now, mobileRail, setMobileRail, budgetMode, setBudgetMode } = useUI()
+  // UI 状态（视图、角色工作台、时钟、移动端侧栏、丐版模式）
+  const { view: storedView, setView, role, setRole, now, mobileRail, setMobileRail, budgetMode, setBudgetMode } = useUI()
 
   // 任务规划
   const { missionDraft, setMissionDraft, orbitOverlay, setOrbitOverlay } = useMission()
@@ -205,7 +205,14 @@ export default function App() {
         </div>
 
         <div className="topbar-center">
-          <NavGroups view={view} onSelect={setView} budgetMode={budgetMode} isAdmin={isAdmin} />
+          <NavGroups
+            view={view}
+            onSelect={setView}
+            role={role}
+            onRoleChange={setRole}
+            budgetMode={budgetMode}
+            isAdmin={isAdmin}
+          />
           <span className="chip mono">{new Date(now).toLocaleTimeString('zh-CN', { hour12: false })}</span>
           <span className="chip">
             机队 <b className="mono">{onlineCount}</b>
