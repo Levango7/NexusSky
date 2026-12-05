@@ -1,10 +1,14 @@
 import { useState, useEffect, useCallback } from 'react'
 import { isPanelAvailable } from '../api.js'
 import {
+  ROLE_LABEL,
   WORKBENCH_ROLES,
   firstAvailableViewFor,
+  homeOf,
   isAdminView,
+  isFrozenView,
   isViewInRole,
+  labelOf,
   roleOf,
 } from '../nav/workbenchGroups.js'
 
@@ -94,15 +98,70 @@ function readRole(view) {
   return 'dispatch'
 }
 
+/** 旧深链 `?view=xxx`；空值与解析失败都按“没有深链”处理。 */
+function readDeepLink() {
+  try {
+    const raw = new URLSearchParams(window.location.search).get('view')
+    return raw && raw.trim() ? raw.trim().slice(0, 40) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 首屏状态：深链优先于本地持久化。
+ * - 合法视图：直接使用，角色跟随视图的主人（共享视图退回上次角色）。
+ * - 冻结视图：客户构建不渲染，落到该角色默认页并给诚实提示（不静默跳转）。
+ * - 未知视图：落到持久化视图并提示链接失效。
+ */
+function resolveInitialState() {
+  const requested = readDeepLink()
+  const roleName = (role) => ROLE_LABEL[role] ?? '默认'
+
+  if (requested && !homeOf(requested)) {
+    const view = readView()
+    const role = readRole(view)
+    return {
+      view,
+      role,
+      notice: {
+        kind: 'unknown',
+        view: requested,
+        message: `链接中的视图「${requested}」不存在或已下线；已返回${roleName(role)}工作台。`,
+      },
+    }
+  }
+  if (requested && isFrozenView(requested)) {
+    const role = ROLE_KEYS.has(roleOf(requested)) ? roleOf(requested) : 'dispatch'
+    return {
+      view: firstAvailableViewFor(role),
+      role,
+      notice: {
+        kind: 'frozen',
+        view: requested,
+        message: `「${labelOf(requested)}」是演示/研发能力，未包含在当前试点版本；已返回${roleName(role)}工作台。`,
+      },
+    }
+  }
+  if (requested) {
+    return { view: requested, role: readRole(requested), notice: null }
+  }
+  const view = readView()
+  return { view, role: readRole(view), notice: null }
+}
+
 export default function useUI() {
+  const [initial] = useState(resolveInitialState)
   const [now, setNow] = useState(Date.now())
-  const [view, setViewState] = useState(readView)
-  const [role, setRoleState] = useState(() => readRole(readView()))
+  const [view, setViewState] = useState(initial.view)
+  const [role, setRoleState] = useState(initial.role)
+  const [viewNotice, setViewNotice] = useState(initial.notice)
   const [mobileRail, setMobileRail] = useState(null) // null | 'left' | 'right'
   const [budgetMode, setBudgetMode] = useState(null) // null=完整版 | 'toy' | 'standard' | 'advanced' | 'emergency-toy' | 'emergency-standard'
 
   const setView = useCallback((v) => {
     setViewState(v)
+    setViewNotice(null)
     try {
       localStorage.setItem(VIEW_STORE_KEY, v)
     } catch { /* localStorage 不可用时静默降级 */ }
@@ -116,6 +175,7 @@ export default function useUI() {
     (next) => {
       if (!ROLE_KEYS.has(next) || next === role) return
       setRoleState(next)
+      setViewNotice(null)
       try {
         localStorage.setItem(ROLE_STORE_KEY, next)
       } catch { /* localStorage 不可用时静默降级 */ }
@@ -150,6 +210,8 @@ export default function useUI() {
     setView,
     role,
     setRole,
+    viewNotice,
+    dismissViewNotice: () => setViewNotice(null),
     now,
     mobileRail,
     setMobileRail,

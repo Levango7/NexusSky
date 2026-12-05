@@ -126,6 +126,17 @@ body {
 }
 .topbar select:focus { outline: none; border-color: rgba(0, 212, 255, .6); box-shadow: 0 0 0 2px var(--cyan-dim); }
 
+/* 深链/冻结视图提示：位于顶栏上方，说明「能力未包含」而不是静默跳页 */
+.view-notice {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 16px;
+  background: rgba(255, 178, 36, .12);
+  border-bottom: 1px solid rgba(255, 178, 36, .35);
+  color: var(--warn); font-size: 12px; line-height: 1.5;
+}
+.view-notice-text { flex: 1 1 auto; }
+.view-notice .btn { min-height: 28px; padding: 3px 10px; flex: none; }
+
 /* 顶栏角色工作台导航：核心页签 + 更多/管理抽屉（单行 56px） */
 .nav-groups { display: flex; gap: 2px; align-items: center; }
 /* 角色工作台切换：只改导航预设，不是权限下拉 */
@@ -141,8 +152,9 @@ body {
   letter-spacing: .5px; cursor: pointer; white-space: nowrap;
   transition: color .15s, background .15s, border-color .15s;
 }
-.nav-group-btn:hover { color: var(--text); background: var(--panel-2); }
+.nav-group-btn:hover:not(:disabled) { color: var(--text); background: var(--panel-2); }
 .nav-group-btn.active { color: var(--cyan); background: var(--cyan-dim); border-color: rgba(0, 212, 255, .35); }
+.nav-group-btn:disabled { opacity: .4; cursor: not-allowed; }
 .nav-group-btn .caret {
   width: 0; height: 0; flex: none;
   border-left: 4px solid transparent; border-right: 4px solid transparent;
