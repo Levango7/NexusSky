@@ -1,9 +1,13 @@
 package io.aerofleet.cloud.gate;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aerofleet.cloud.audit.AuditService;
 import io.aerofleet.cloud.security.TenantContext;
+import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -11,6 +15,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -96,8 +101,15 @@ public class ApprovalService {
     volatile long claimLeaseMs = 30_000;
     private volatile AuditService auditService;
     private volatile ApplicationEventPublisher eventPublisher;
+    /** 申请单持久化仓库（V45；纯单测构造时为 null，自动降级为纯内存）。 */
+    @Autowired(required = false)
+    private ApprovalTicketRepository ticketRepository;
+    /** 持久化总开关：false 时保持纯内存语义，不落库、不读穿。 */
+    @Value("${aerofleet.approval.persist:true}")
+    private boolean persist = true;
     private final AtomicLong idGenerator = new AtomicLong(1);
     private final ConcurrentHashMap<Long, ApprovalRequest> requests = new ConcurrentHashMap<>();
+    private static final ObjectMapper TICKET_MAPPER = new ObjectMapper();
 
     public ApprovalService(
             @Value("${aerofleet.approval.ttl-seconds:300}") int ttlSeconds,
@@ -108,6 +120,38 @@ public class ApprovalService {
         this.maxPending = Math.max(1, maxPending);
         this.retentionSeconds = Math.max(1, retentionSeconds);
         this.approvedTtlSeconds = Math.max(this.ttlSeconds, approvedTtlSeconds);
+    }
+
+    /**
+     * 启动读穿：把库中未终态、以及保留/冷却窗口内的终态申请单重建进内存。
+     * <p>
+     * 只解决<b>单实例重启存活</b>；多实例共享/分布式认领租约仍属后续
+     * （决策记录 2026-12-01「已知边界」）。idGenerator 跳到 max(id)+1，
+     * 避免跨重启复用申请单 ID。
+     */
+    @PostConstruct
+    void restoreTickets() {
+        if (!persist || ticketRepository == null) {
+            return;
+        }
+        try {
+            long cutoff = System.currentTimeMillis() - retentionSeconds * 1000L;
+            List<ApprovalTicketEntity> candidates = ticketRepository.findRestoreCandidates(cutoff);
+            long maxId = 0;
+            for (ApprovalTicketEntity entity : candidates) {
+                ApprovalRequest restored = entity.toRequest();
+                requests.put(restored.getId(), restored);
+                maxId = Math.max(maxId, restored.getId());
+            }
+            idGenerator.set(maxId + 1);
+            if (!candidates.isEmpty()) {
+                log.info("审批申请单已从数据库恢复：count={}", candidates.size());
+            }
+        } catch (Exception e) {
+            // 启动读穿失败不阻断审批门：内存态仍可继续工作，但本次重启
+            // 会丢失历史申请单——用 ERROR 让可观测面看见，不用静默降级冒充正常。
+            log.error("审批申请单恢复失败，审批服务降级为纯内存：{}", e.getMessage());
+        }
     }
 
     /** 审计服务（可空：纯单测不注入；缺失时审批照常工作、仅少审计记录）。 */
@@ -175,6 +219,7 @@ public class ApprovalService {
         ApprovalRequest request = new ApprovalRequest(id, sysid, action, source, params,
                 tenantId, now, now + ttlSeconds * 1000L);
         requests.put(id, request);
+        persistTicket(request);
         audit("system", "APPROVAL_REQUESTED", id,
                 "sysid=" + sysid + " action=" + action + " source=" + source
                         + " tenant=" + tenantId + " params=" + params + " ttl=" + ttlSeconds + "s",
@@ -252,6 +297,7 @@ public class ApprovalService {
             request.setDecisionReason("superseded: target changed >"
                     + (int) TARGET_TOLERANCE_M + "m; new params=" + newParams);
         }
+        persistTicket(request);
         audit("system", "APPROVAL_SUPERSEDED", request.getId(),
                 "sysid=" + request.getSysid() + " action=" + request.getAction()
                         + " reason=target moved; new params=" + newParams, null);
@@ -295,6 +341,7 @@ public class ApprovalService {
             }
             r.setClaimedBy("approved-command-dispatcher");
             r.setClaimedAt(now);
+            persistTicket(r);
             return r;
         }
     }
@@ -344,6 +391,7 @@ public class ApprovalService {
                 r.setSettledAt(now);
                 r.setDecisionReason(reason);
             }
+            persistTicket(r);
             cancelled++;
             audit("system", "APPROVAL_EXPIRED", r.getId(),
                     "sysid=" + r.getSysid() + " action=" + r.getAction()
@@ -378,6 +426,7 @@ public class ApprovalService {
                 r.setExecutionError(detail);
             }
         }
+        persistTicket(r);
         audit("system", success ? "APPROVAL_EXECUTED" : "APPROVAL_EXECUTION_FAILED", id,
                 "sysid=" + r.getSysid() + " action=" + r.getAction() + " detail=" + detail, null);
     }
@@ -442,6 +491,7 @@ public class ApprovalService {
             // 只给短窗口（默认 120s）；调度周期动作沿用长窗口（cron 间隔可能很长）。
             r.setExpiresAt(now + approvedWindowSeconds(r.getAction()) * 1000L);
         }
+        persistTicket(r);
         audit(approver, "APPROVAL_APPROVED", id,
                 "sysid=" + r.getSysid() + " action=" + r.getAction()
                         + " reason=" + reason, ip);
@@ -468,6 +518,7 @@ public class ApprovalService {
             r.setDecisionReason(reason);
             r.setSettledAt(System.currentTimeMillis());
         }
+        persistTicket(r);
         audit(approver, "APPROVAL_REJECTED", id,
                 "sysid=" + r.getSysid() + " action=" + r.getAction()
                         + " reason=" + reason, ip);
@@ -508,12 +559,14 @@ public class ApprovalService {
                     continue;
                 }
             }
+            persistTicket(r);
             audit("system", "APPROVAL_EXPIRED", r.getId(),
                     "sysid=" + r.getSysid() + " action=" + r.getAction()
                             + " status=" + r.getStatus() + " ttl=" + ttlSeconds
                             + "s approvedTtl=" + approvedTtlSeconds + "s", null);
         }
         long cutoff = now - retentionSeconds * 1000L;
+        List<ApprovalRequest> removed = new ArrayList<>();
         requests.entrySet().removeIf(e -> {
             ApprovalRequest r = e.getValue();
             if (r.getStatus() == ApprovalRequest.Status.PENDING) {
@@ -525,8 +578,13 @@ public class ApprovalService {
                 return false;
             }
             long touched = r.getDecidedAt() > 0 ? r.getDecidedAt() : r.getCreatedAt();
-            return touched < cutoff;
+            if (touched < cutoff) {
+                removed.add(r);
+                return true;
+            }
+            return false;
         });
+        deleteTickets(removed);
     }
 
     /** 可见范围内 PENDING 数量（Controller 的 pending 计数用；null=全局管理员）。 */
@@ -555,7 +613,7 @@ public class ApprovalService {
                 && r.getAction().equals(action)
                 && Objects.equals(r.getSource(), source)
                 && Objects.equals(r.getTenantId(), tenantId)
-                && Objects.equals(r.getParams(), params == null ? Map.of() : params);
+                && paramsEqual(r.getParams(), params == null ? Map.of() : params);
     }
 
     /** 分发动作的基础键（不含参数快照：目标坐标按容差比较）。 */
@@ -599,7 +657,7 @@ public class ApprovalService {
         Double latB = asDouble(b.get("lat"));
         Double lonB = asDouble(b.get("lon"));
         if (latA == null || lonA == null || latB == null || lonB == null) {
-            return Objects.equals(a, b);
+            return paramsEqual(a, b);
         }
         return distanceMeters(latA, lonA, latB, lonB) <= TARGET_TOLERANCE_M;
     }
@@ -613,6 +671,65 @@ public class ApprovalService {
         double dLat = Math.toRadians(lat2 - lat1);
         double dLon = Math.toRadians(lon2 - lon1) * Math.cos(Math.toRadians((lat1 + lat2) / 2));
         return 6371000.0 * Math.sqrt(dLat * dLat + dLon * dLon);
+    }
+
+    /**
+     * 参数快照相等（数值类型等价）：JSON 往返会把 Long/Integer 归一化，
+     * 去重语义不应因存储格式改变。
+     */
+    private static boolean paramsEqual(Map<String, Object> a, Map<String, Object> b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null || a.size() != b.size()) {
+            return false;
+        }
+        for (Map.Entry<String, Object> entry : a.entrySet()) {
+            String key = entry.getKey();
+            if (!b.containsKey(key)) {
+                return false;
+            }
+            Object av = entry.getValue();
+            Object bv = b.get(key);
+            if (av instanceof Number an && bv instanceof Number bn) {
+                if (av instanceof Float || av instanceof Double
+                        || bv instanceof Float || bv instanceof Double) {
+                    if (Double.compare(an.doubleValue(), bn.doubleValue()) != 0) {
+                        return false;
+                    }
+                } else if (an.longValue() != bn.longValue()) {
+                    return false;
+                }
+            } else if (!Objects.equals(av, bv)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 写穿：每次状态迁移后同步落库；失败只告警，不阻断审批主链。 */
+    private void persistTicket(ApprovalRequest request) {
+        if (!persist || ticketRepository == null) {
+            return;
+        }
+        try {
+            ticketRepository.save(ApprovalTicketEntity.fromRequest(request));
+        } catch (Exception e) {
+            log.warn("审批申请单写穿失败 approval={}：{}", request.getId(), e.getMessage());
+        }
+    }
+
+    /** 终态清理同步删库；内存与库保持同一留存口径。 */
+    private void deleteTickets(List<ApprovalRequest> removed) {
+        if (!persist || ticketRepository == null || removed.isEmpty()) {
+            return;
+        }
+        try {
+            ticketRepository.deleteByIds(removed.stream()
+                    .map(ApprovalRequest::getId).toList());
+        } catch (Exception e) {
+            log.warn("审批申请单留存清理失败 count={}：{}", removed.size(), e.getMessage());
+        }
     }
 
     /** 广播批准事件（分发器异步执行；发布失败不影响状态，扫描会兜底）。 */
