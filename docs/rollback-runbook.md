@@ -322,6 +322,11 @@ COMMIT;
 `DROP TABLE flight_log_legacy`（属破坏性操作，需在本手册登记并走审批）。
 **观察期内不要删 legacy 表**——它是唯一一条瞬时回滚路径。
 
+> **可重复演练**：`scripts/flight-log-cutover-drill.sh` 把本节 procedure 变成一条命令
+> （建演练库 → 造数 → 建分区表 → 回填 → 硬断言一致 → 切换 → 应用式写入 → 回滚 → 清理）。
+> `--dry-run` 无需 PG 即可打印 SQL；`DOCKER_PG=<容器> bash …` 走 docker exec。
+> 2026-12-05 在 PG 15.19 真跑通过（见 §10.4 与 CHANGELOG）。维护窗口前先跑一遍它。
+
 ### 10.4 演练实测（2026-11-24，专用 PG 15.19 容器，1M 行跨 4 个月）
 
 | 步骤 | 实测 |
@@ -334,6 +339,11 @@ COMMIT;
 | 切换 | 0.20 s；应用式 INSERT 返回 `id=1000001`，IDENTITY 正常 |
 | 回滚 | 0.17 s；原表行数/时间范围不变 |
 | 体积 | 源表 244 MB；分区子表合计 323 MB（父表本身 0 字节，尺寸要按子表求和） |
+
+第二次演练（`scripts/flight-log-cutover-drill.sh` 自动跑，2026-12-05，PG 15.19 容器
+`opsmesh-a33-pg`，20 万行跨 4 月）：回填后两表 `count=200000 / sum(id)=20000100000`
+一致；切换后应用式 INSERT 返回 `id=200001`（IDENTITY 正常）；回滚后源表 200000 行无损、
+`flight_log_p` 保留切换期写入（200001）。本脚本把上表 procedure 变成可重复、带硬断言的命令。
 
 踩坑并修正：① 父表 UNIQUE 不含分区键 → PG 报错 `unique constraint on partitioned table must include all partitioning columns`；
 ② 切换时改序列名撞旧序列。两处都已修进蓝图 SQL 与本节。**生产体量未执行**，数字只是机制演练。
