@@ -19,7 +19,16 @@
 // 认证：向 sessionStorage 注入格式合法的假 JWT 绕过登录门（只验形状，不验签名）——
 //       审计的是渲染层，不是 RBAC（RBAC 由后端集成测试钉住）。
 import { chromium } from 'playwright'
-import { VIEW_GROUPS, VIEW_LABELS } from '../src/nav/viewGroups.js'
+import { VIEW_LABELS } from '../src/nav/viewGroups.js'
+import {
+  ALL_VIEW_KEYS,
+  SHARED_ROLE,
+  VIEW_TIER,
+  isAdminView,
+  isFrozenView,
+  roleOf,
+  tierOf,
+} from '../src/nav/workbenchGroups.js'
 
 const BASE = process.env.UI_BASE || 'http://127.0.0.1:5300'
 // 无后端模式（CI 的 ui-audit job 用）：跳过“云端已连接”等待——请求落在
@@ -34,10 +43,12 @@ const b64url = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
 const FAKE_TOKEN = `${b64url({ alg: 'HS256' })}.${b64url({ sub: 'admin', role: 'ADMIN' })}.uishot`
 const FAKE_USER = { username: 'admin', role: 'ADMIN' }
 
-const allViews = process.env.UI_AUDIT_VIEWS
-  ? process.env.UI_AUDIT_VIEWS.split(',').map((s) => s.trim()).filter(Boolean)
-  : VIEW_GROUPS.flatMap((g) => g.views)
-const groupOf = (v) => VIEW_GROUPS.find((g) => g.views.includes(v))
+// 客户构建导航不渲染冻结项；审计同样不把它们算作覆盖（演示模式是后一切片）。
+const allViews = (
+  process.env.UI_AUDIT_VIEWS
+    ? process.env.UI_AUDIT_VIEWS.split(',').map((s) => s.trim()).filter(Boolean)
+    : [...ALL_VIEW_KEYS]
+).filter((v) => !isFrozenView(v))
 
 // 窄屏回归抽样：覆盖四类布局（三栏操控 / 整页仪表盘 / 分栏 / 表格）
 const MOBILE_VIEWS = ['control', 'dashboard', 'dock', 'sensing']
@@ -62,6 +73,32 @@ const page = await ctx.newPage()
 const pageErrors = []
 page.on('pageerror', (e) => pageErrors.push(String(e).slice(0, 160)))
 
+/**
+ * 按四角色 IA 进入目标视图：管理走「管理」抽屉；核心页签直点；扩展走「更多」。
+ * 共享仪表盘在所有角色都可见，不需要切角色。返回 false 表示该视图不在客户构建。
+ */
+async function gotoView(view) {
+  const label = VIEW_LABELS[view]
+  if (isFrozenView(view)) return false
+  if (isAdminView(view)) {
+    await page.getByRole('button', { name: /管理/ }).click({ timeout: 4000 })
+    await page.getByRole('menuitem', { name: label, exact: true }).click({ timeout: 4000 })
+    return true
+  }
+  const role = roleOf(view)
+  if (role !== SHARED_ROLE) {
+    await page.getByLabel('切换角色工作台').selectOption(role, { timeout: 4000 })
+    await page.waitForTimeout(150)
+  }
+  if (tierOf(view) === VIEW_TIER.CORE) {
+    await page.getByRole('button', { name: label, exact: true }).click({ timeout: 4000 })
+  } else {
+    await page.getByRole('button', { name: /更多/ }).click({ timeout: 4000 })
+    await page.getByRole('menuitem', { name: label, exact: true }).click({ timeout: 4000 })
+  }
+  return true
+}
+
 /** 在指定视口下遍历视图，返回每视图的审计行。 */
 async function auditViews(views, viewport, tag) {
   await page.setViewportSize(viewport)
@@ -72,19 +109,10 @@ async function auditViews(views, viewport, tag) {
     await page.waitForFunction(() => document.querySelectorAll('.chip').length > 0, { timeout: 15000 }).catch(() => {})
     // 无后端不等后端轮询；有后端则在 600ms 后由 async 逻辑继续
     await page.waitForTimeout(OFFLINE ? OFFLINE_WAIT_MS : 600)
-    if (view !== 'control') {
-      const g = groupOf(view)
-      try {
-        if (g && g.views.length > 1) {
-          await page.getByRole('button', { name: new RegExp(`^${g.label}`) }).first().click({ timeout: 4000 })
-          await page.waitForTimeout(200)
-          await page.getByRole('menuitem', { name: VIEW_LABELS[view], exact: true }).click({ timeout: 4000 })
-        } else if (g) {
-          await page.getByRole('button', { name: new RegExp(`^${g.label}`) }).first().click({ timeout: 4000 })
-        }
-      } catch { /* 导航失败会在下面按"仍在 control"记录，不额外报错 */ }
-      await page.waitForTimeout(1100)
-    }
+    try {
+      await gotoView(view)
+    } catch { /* 导航失败会在下面按"仍在原视图"记录，不额外报错 */ }
+    await page.waitForTimeout(1100)
 
     const r = await page.evaluate(() => {
       // 亮度阈值：深色主题下 >165 视为"浅底控件"（白/浅灰按钮、默认输入框）

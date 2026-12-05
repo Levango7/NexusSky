@@ -2,20 +2,26 @@
 // 用法：cd gcs-web && UI_BASE=http://127.0.0.1:5300 node scripts/ui-shot.mjs [view1,view2,...]
 // 与 scripts/ui-audit.mjs 成对：审计脚本给数值判据，这个留图供人工复核。
 // 依赖：gcs-web/node_modules 的 playwright + 系统 Chrome（channel: 'chrome'）
-// 顶栏导航改成分组后：先点所属域按钮，再点下拉里的视图项。
+// 顶栏已改四角色工作台：先切角色，核心页签直点；扩展点「更多」；管理点「管理」。
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { VIEW_GROUPS, VIEW_LABELS } from '../src/nav/viewGroups.js'
+import { VIEW_LABELS } from '../src/nav/viewGroups.js'
+import {
+  SHARED_ROLE,
+  VIEW_TIER,
+  isAdminView,
+  isFrozenView,
+  roleOf,
+  tierOf,
+} from '../src/nav/workbenchGroups.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const BASE = process.env.UI_BASE || 'http://127.0.0.1:5300'
 const OUT = process.env.UI_OUT || join(here, '..', 'shots')
 const WIDTH = Number(process.env.UI_W || 1920)
 const HEIGHT = Number(process.env.UI_H || 1080)
-
-const groupOf = (view) => VIEW_GROUPS.find((g) => g.views.includes(view))
 
 const views = (process.argv[2] || 'control').split(',').map((s) => s.trim()).filter(Boolean)
 mkdirSync(OUT, { recursive: true })
@@ -60,23 +66,32 @@ for (const view of views) {
     .catch(() => console.warn('[shot] 等设备上线超时（继续截图）'))
   await page.waitForTimeout(1000) // 等遥测/图表渲染稳定
 
-  if (view !== 'control') {
-    const g = groupOf(view)
-    if (!g) {
-      console.error(`[shot] 视图 ${view} 不在任何导航分组中`)
-    } else if (g.views.length > 1) {
-      try {
-        await page.getByRole('button', { name: new RegExp(`^${g.label}`) }).first().click({ timeout: 5000 })
-        await page.waitForTimeout(250)
-        await page.getByRole('menuitem', { name: VIEW_LABELS[view], exact: true }).click({ timeout: 5000 })
-      } catch (e) {
-        console.error(`[shot] 导航到「${VIEW_LABELS[view]}」失败：${e.message}`)
-      }
-    } else {
-      await page.getByRole('button', { name: new RegExp(`^${g.label}`) }).first().click({ timeout: 5000 }).catch(() => {})
+  try {
+    const label = VIEW_LABELS[view]
+    if (isFrozenView(view)) {
+      console.warn(`[shot] ${view} 是冻结视图，客户构建不渲染，跳过`)
+      continue
     }
-    await page.waitForTimeout(1400)
+    if (isAdminView(view)) {
+      await page.getByRole('button', { name: /管理/ }).click({ timeout: 5000 })
+      await page.getByRole('menuitem', { name: label, exact: true }).click({ timeout: 5000 })
+    } else {
+      const role = roleOf(view)
+      if (role !== SHARED_ROLE) {
+        await page.getByLabel('切换角色工作台').selectOption(role, { timeout: 5000 })
+        await page.waitForTimeout(200)
+      }
+      if (tierOf(view) === VIEW_TIER.CORE) {
+        await page.getByRole('button', { name: label, exact: true }).click({ timeout: 5000 })
+      } else {
+        await page.getByRole('button', { name: /更多/ }).click({ timeout: 5000 })
+        await page.getByRole('menuitem', { name: label, exact: true }).click({ timeout: 5000 })
+      }
+    }
+  } catch (e) {
+    console.error(`[shot] 导航到「${VIEW_LABELS[view]}」失败：${e.message}`)
   }
+  await page.waitForTimeout(1400)
   const file = join(OUT, `${view}.png`)
   await page.screenshot({ path: file })
   console.log(`[shot] ${view} -> ${file}`)
