@@ -69,6 +69,11 @@
 > 构造水合 + 五个迁移点写穿（`InspectionPersistenceTest` 钉重启还原）。机械证据：
 > `python scripts/check-statefulness.py` → 域 10 / 证据齐全 10 / 豁免 0 / **违规 0**。
 > 下表保留原文，作为"当时为什么是债"的记录。
+>
+> **2026-12-05 更新：第十三域（自动命令审批 `ApprovalService`）随 V45 登记入 DOMAINS**——
+> M9 审批工作流的 PENDING/APPROVED 申请单此前纯内存，重启丢未消费批准；本批补
+> `approval_tickets` 表 + 写穿 + 启动读穿（`aerofleet.approval.persist=true`），
+> 审计哈希链仍保留历史。机械证据由 `scripts/check-statefulness.py` 当场复算。
 
 | `file:line` | 存的是什么 | 落库现状 | 重启丢什么 | 证据（另一处锚点） | 主会话复核 |
 |---|---|---|---|---|---|
