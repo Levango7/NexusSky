@@ -41,7 +41,9 @@ export default function NavGroups({ view, onSelect, role, onRoleChange, budgetMo
   }, [open])
 
   const available = (v) => isPanelAvailable(VIEW_PANEL_MAP[v], budgetMode)
-  const core = coreViewsFor(role).filter(available)
+  // 核心页签不因预算档位隐藏：置灰并说明原因（用户能看到能力存在但当前版本不含）。
+  // 扩展/管理仍按档位过滤，避免「更多」里堆一串不可用项。
+  const core = coreViewsFor(role)
   const extensions = extensionViewsFor(role).filter(available)
   const admin = isAdmin ? adminViews().filter(available) : []
 
@@ -104,21 +106,25 @@ export default function NavGroups({ view, onSelect, role, onRoleChange, budgetMo
         </select>
       </label>
 
-      {core.map((v) => (
-        <button
-          type="button"
-          key={v}
-          className={`nav-group-btn ${view === v ? 'active' : ''}`}
-          title={labelOf(v)}
-          aria-current={view === v ? 'page' : undefined}
-          onClick={() => {
-            onSelect(v)
-            setOpen(null)
-          }}
-        >
-          {labelOf(v)}
-        </button>
-      ))}
+      {core.map((v) => {
+        const ok = available(v)
+        return (
+          <button
+            type="button"
+            key={v}
+            className={`nav-group-btn ${view === v ? 'active' : ''}`}
+            title={ok ? labelOf(v) : `${labelOf(v)}：当前预算档位未包含此能力`}
+            disabled={!ok}
+            aria-current={view === v ? 'page' : undefined}
+            onClick={() => {
+              onSelect(v)
+              setOpen(null)
+            }}
+          >
+            {labelOf(v)}
+          </button>
+        )
+      })}
 
       {menuFor('more', '更多', extensions)}
       {menuFor('admin', '管理', admin)}

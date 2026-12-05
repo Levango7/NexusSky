@@ -153,7 +153,19 @@ export default function App() {
   } = useWebSocket(selectedSysidRef, setTelemetry, appendTrackPoint)
 
   // UI 状态（视图、角色工作台、时钟、移动端侧栏、丐版模式）
-  const { view: storedView, setView, role, setRole, now, mobileRail, setMobileRail, budgetMode, setBudgetMode } = useUI()
+  const {
+    view: storedView,
+    setView,
+    role,
+    setRole,
+    viewNotice,
+    dismissViewNotice,
+    now,
+    mobileRail,
+    setMobileRail,
+    budgetMode,
+    setBudgetMode,
+  } = useUI()
 
   // 任务规划
   const { missionDraft, setMissionDraft, orbitOverlay, setOrbitOverlay } = useMission()
@@ -189,6 +201,19 @@ export default function App() {
   return (
     <div className="gcs-root">
       <ApiErrorBanner />
+      {viewNotice && (
+        <div className={`view-notice ${viewNotice.kind}`} role="status">
+          <span className="view-notice-text">{viewNotice.message}</span>
+          <button
+            type="button"
+            className="btn"
+            onClick={dismissViewNotice}
+            aria-label="关闭视图提示"
+          >
+            知道了
+          </button>
+        </div>
+      )}
       <header className="topbar">
         <div className="brand">
           <svg className="brand-mark" width="26" height="26" viewBox="0 0 26 26" role="img" aria-label="NexusSky 标志">

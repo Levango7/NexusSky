@@ -6,8 +6,9 @@
 //   ① 浅色底原生控件残留（亮度阈值）= 未接入 .page 设计系统
 //   ② 页面 JS 错误（pageerror）
 //   ③ 顶栏高度（桌面分组导航后应 ≤ 60px）
-//   ④ 窄屏（414px）回归：顶栏不失控、chip 不被压成逐字竖排（顶栏高度 < 320px、
-//      无高度 > 40px 的 chip）——移动端无自动化防线时这三样是最易回归的
+//   ④ 窄屏（390px，IA 验收口径）回归：顶栏不失控、chip 不被压成逐字竖排
+//      （顶栏高度 < 320px、无高度 > 40px 的 chip）——移动端无自动化防线时
+//      这三样是最易回归的
 //
 // 用法：
 //   cd gcs-web && npm run dev   # 或 preview（需能访问后端，dev 白名单放行）
@@ -52,7 +53,7 @@ const allViews = (
 
 // 窄屏回归抽样：覆盖四类布局（三栏操控 / 整页仪表盘 / 分栏 / 表格）
 const MOBILE_VIEWS = ['control', 'dashboard', 'dock', 'sensing']
-const MOBILE_VIEWPORT = { width: 414, height: 896 }
+const MOBILE_VIEWPORT = { width: 390, height: 844 }
 
 // 浏览器：默认系统 Chrome（快，不下载）。UI_AUDIT_BROWSER=chromium 时改用
 // Playwright 自带的 chromium（CI 上若 runner 镜像没预装 Chrome 时兜底，

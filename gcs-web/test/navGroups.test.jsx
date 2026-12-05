@@ -69,11 +69,14 @@ describe('NavGroups：角色工作台导航', () => {
     expect(within(menu).getByRole('menuitem', { name: '用户管理' })).toBeTruthy()
   })
 
-  it('预算档位过滤：百元级只留 status 核心（仪表盘/机队协同）', () => {
+  it('预算档位隐藏的核心页签置灰并给出原因', () => {
     setup({ budgetMode: 'toy' })
-    expect(screen.getByRole('button', { name: '仪表盘' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '机队协同' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '航线模板' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '智能巡检' })).toBeNull()
+    expect(screen.getByRole('button', { name: '仪表盘' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '机队协同' })).toBeEnabled()
+    const route = screen.getByRole('button', { name: '航线模板' })
+    const inspect = screen.getByRole('button', { name: '智能巡检' })
+    expect(route).toBeDisabled()
+    expect(inspect).toBeDisabled()
+    expect(route).toHaveAttribute('title', '航线模板：当前预算档位未包含此能力')
   })
 })
