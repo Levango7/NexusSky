@@ -6,10 +6,10 @@
 
 const API = '/api/v1'
 
-async function gotoView(page, groupLabel, itemLabel) {
+async function gotoCoreView(page, role, label) {
   await page.goto('/')
-  await page.getByRole('button', { name: groupLabel }).click()
-  await page.getByRole('menuitem', { name: itemLabel }).click()
+  await page.getByLabel('切换角色工作台').selectOption(role)
+  await page.getByRole('button', { name: label, exact: true }).click()
 }
 
 test.beforeEach(async ({ page }) => {
@@ -45,7 +45,7 @@ test.describe('panel render: real data must actually show', () => {
     })
     expect(res.status(), 'dock register should be 201').toBe(201)
 
-    await gotoView(page, '运营', '机巢')
+    await gotoCoreView(page, 'dispatch', '机巢')
     await expect(page.getByText(new RegExp('SN ' + sn))).toBeVisible({ timeout: 20000 })
   })
 })

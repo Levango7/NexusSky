@@ -126,8 +126,12 @@ body {
 }
 .topbar select:focus { outline: none; border-color: rgba(0, 212, 255, .6); box-shadow: 0 0 0 2px var(--cyan-dim); }
 
-/* 顶栏导航分组：45 个视图收进 8 个业务域，组内视图进下拉菜单（单行 56px） */
+/* 顶栏角色工作台导航：核心页签 + 更多/管理抽屉（单行 56px） */
 .nav-groups { display: flex; gap: 2px; align-items: center; }
+/* 角色工作台切换：只改导航预设，不是权限下拉 */
+.role-switch { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; }
+.role-switch-label { color: var(--dim); font-size: 11px; font-family: var(--sans); }
+.role-switch select { padding: 4px 6px; font-size: 11px; }
 .nav-group { position: relative; }
 .nav-group-btn {
   display: inline-flex; align-items: center; gap: 5px;
