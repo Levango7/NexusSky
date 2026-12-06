@@ -1,5 +1,22 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(security): Spring Framework 6.2.19→6.2.20（真修 CVE-2026-47884/47890/59281）
+
+复核 `docs/todo.md` 相关安全债时**推翻了此前登记的前提**：三条 Spring CVE 并非「6.2.x 无 OSS 补丁、
+需 Boot 4 大版本迁移」。spring.io 企业页与 CERT-Bund 均列 **Spring Framework 6.2.20 同时修复**三条
+（另含 5.2.26/5.3.50/6.0.31/6.1.29/7.0.8.1/7.0.9）。原 `.trivyignore.yaml` 里「6.2.20 仅 Enterprise
+Support」的说法是 2026-10-08 的旧口径，已作废。
+
+- `pom.xml`：在 `dependencyManagement` **最前** import `org.springframework:spring-framework-bom:6.2.20`
+  （import BOM 场景下先声明者胜，盖过 `spring-boot-dependencies` 3.5.16 托管的 6.2.19）；新增
+  `<spring-framework.version>` 属性。属同 6.2.x **补丁级**，对 Boot 3.5.x 向后兼容，**无需迁 Boot 4**。
+- `.trivyignore.yaml`：三条登记随之删除（转为已修复），`vulnerabilities: []`。
+
+**验证边界（如实）**：本机 `~/.m2` 无 spring 缓存、Central 被 429 节流，无法离线验证 6.2.20 解析；
+解析/编译/真 trivy 由 CI 当验收门。覆盖是否生效（import 顺序）若 CI 不认，回退为直接条目。
+
+---
+
 ## [Unreleased] — feat(deploy): flight_log 分区切换「维护窗口」可重复演练脚本
 
 `docs/rollback-runbook.md §10` 与 `deploy/postgres/flight_log_partitioning.sql` 把切换
@@ -4046,7 +4063,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-05 共有 339 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-07 共有 340 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4073,7 +4090,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 339 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 340 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
