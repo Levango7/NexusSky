@@ -12,14 +12,16 @@ async function gotoCoreView(page, role, label) {
   await page.getByRole('button', { name: label, exact: true }).click()
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, testInfo) => {
   // dev profile: backend permitAll, but frontend `authed` only checks
   // sessionStorage for a 3-segment token. Seed it before app scripts run.
-  await page.addInitScript(() => {
+  // 冻结深链的客户视角用例显式标「非 ADMIN」，其余默认 ADMIN（演示白名单入口）。
+  const role = testInfo.title.includes('非 ADMIN') ? 'OPERATOR' : 'ADMIN'
+  await page.addInitScript((r) => {
     window.sessionStorage.setItem('nexus_auth_token', 'e2e.a.b')
     window.sessionStorage.setItem('nexus_current_user', JSON.stringify(
-      { username: 'e2e', role: 'ADMIN', tenantId: 1 }))
-  })
+      { username: 'e2e', role: r, tenantId: 1 }))
+  }, role)
 })
 
 test.describe('panel render: real data must actually show', () => {
@@ -55,12 +57,39 @@ test.describe('panel render: real data must actually show', () => {
     await expect(page.getByRole('button', { name: '机巢', exact: true })).toHaveAttribute('aria-current', 'page')
   })
 
-  test('旧 ?view= 深链：冻结视图给诚实提示，不静默跳转', async ({ page }) => {
-    await page.goto('/?view=formation')
+  test('旧 ?view= 深链：非 ADMIN 冻结视图给诚实提示，不静默跳转', async ({ page }) => {
+    await page.goto('/?view=formation&demo=1')
     // 不用 role=status：ApiErrorBanner/BudgetBadge 也用这个 role，离线时可能并存。
     const notice = page.locator('.view-notice')
     await expect(notice).toContainText('编队')
     await expect(notice).toContainText('未包含在当前试点版本')
+    await expect(page.getByRole('button', { name: '操控', exact: true })).toHaveAttribute('aria-current', 'page')
+  })
+
+  test('旧 ?view= 深链：ADMIN 演示模式可打开冻结视图', async ({ page }) => {
+    await page.goto('/?view=formation')
+    await expect(page.locator('.view-notice.demo')).toContainText('演示能力，不用于生产')
+    await expect(page.getByLabel('切换角色工作台')).toHaveValue('pilot')
+    await expect(page.getByRole('button', { name: /演示/ })).toHaveClass(/active/)
+    await expect(page.getByRole('heading', { name: '编队列表' })).toBeVisible()
+  })
+
+  test('非 ADMIN 持久化冻结视图：首帧也不挂载演示面板', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem('nexus_last_view', 'formation')
+      // 记录「编队列表」是否曾出现在 DOM，区分「从未挂载」与「先挂载后卸载」。
+      window.__formationSeen = false
+      const mark = () => {
+        if (document.body && document.body.innerText.includes('编队列表')) {
+          window.__formationSeen = true
+        }
+      }
+      new MutationObserver(mark).observe(document, { subtree: true, childList: true, characterData: true })
+    })
+    await page.goto('/')
+    await expect(page.locator('.view-notice.frozen')).toContainText('未包含在当前试点版本')
+    await expect(page.getByRole('heading', { name: '编队列表' })).toHaveCount(0)
+    expect(await page.evaluate(() => window.__formationSeen), '演示面板不应在首帧出现后又被卸载').toBe(false)
     await expect(page.getByRole('button', { name: '操控', exact: true })).toHaveAttribute('aria-current', 'page')
   })
 })

@@ -171,6 +171,11 @@ body {
   animation: navMenuIn .14s ease-out;
 }
 @keyframes navMenuIn { from { opacity: 0; transform: translateY(-4px); } }
+.nav-menu-note {
+  padding: 5px 10px 7px; margin-bottom: 3px;
+  border-bottom: 1px solid var(--line);
+  color: var(--warn); font-size: 11px; line-height: 1.4;
+}
 .nav-item {
   text-align: left; padding: 7px 11px; border-radius: 6px;
   border: none; background: none; color: var(--text);

@@ -69,6 +69,20 @@ describe('NavGroups：角色工作台导航', () => {
     expect(within(menu).getByRole('menuitem', { name: '用户管理' })).toBeTruthy()
   })
 
+  it('演示抽屉只对 ADMIN 开放，冻结项标注不用于生产', async () => {
+    const user = userEvent.setup()
+    const first = setup({ role: 'pilot', view: 'control' })
+    expect(screen.queryByRole('button', { name: /演示/ })).toBeNull()
+    first.unmount()
+
+    const { props } = setup({ role: 'pilot', view: 'control', isAdmin: true })
+    await user.click(screen.getByRole('button', { name: /演示/ }))
+    const menu = screen.getByRole('menu', { name: '演示视图' })
+    expect(within(menu).getByText('演示能力，不用于生产')).toBeTruthy()
+    await user.click(within(menu).getByRole('menuitem', { name: '编队' }))
+    expect(props.onSelect).toHaveBeenCalledWith('formation')
+  })
+
   it('预算档位隐藏的核心页签置灰并给出原因', () => {
     setup({ budgetMode: 'toy' })
     expect(screen.getByRole('button', { name: '仪表盘' })).toBeEnabled()

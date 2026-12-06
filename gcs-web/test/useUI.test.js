@@ -51,8 +51,8 @@ describe('useUI：角色工作台状态', () => {
     expect(result.current.viewNotice).toBeNull()
   })
 
-  it('冻结视图深链不静默跳转：返回角色工作台并提示能力未包含', () => {
-    window.history.replaceState({}, '', '/?view=formation')
+  it('冻结视图深链不静默跳转；公共 demo=1 也不放行', () => {
+    window.history.replaceState({}, '', '/?view=formation&demo=1')
     const { result } = renderHook(() => useUI())
     expect(result.current.view).toBe('control')
     expect(result.current.role).toBe('pilot')
@@ -67,6 +67,55 @@ describe('useUI：角色工作台状态', () => {
     expect(result.current.viewNotice.kind).toBe('unknown')
     expect(result.current.viewNotice.message).toContain('no-such-view')
     act(() => result.current.dismissViewNotice())
+    expect(result.current.viewNotice).toBeNull()
+  })
+
+  it('ADMIN 演示模式允许冻结深链并停留；切角色仍回默认页', () => {
+    window.history.replaceState({}, '', '/?view=formation')
+    const { result } = renderHook(() => useUI(true))
+    expect(result.current.view).toBe('formation')
+    expect(result.current.role).toBe('pilot')
+    expect(result.current.viewNotice.kind).toBe('demo')
+    expect(result.current.viewNotice.message).toContain('不用于生产')
+
+    act(() => result.current.setRole('dispatch'))
+    expect(result.current.view).toBe('fleetops')
+    expect(result.current.viewNotice).toBeNull()
+  })
+
+  it('未登录冻结深链在 ADMIN 身份建立后补消费一次，不重放用户后续导航', () => {
+    window.history.replaceState({}, '', '/?view=formation')
+    const { result, rerender } = renderHook(
+      ({ demo }) => useUI(demo),
+      { initialProps: { demo: false } },
+    )
+    expect(result.current.view).toBe('control')
+    expect(result.current.viewNotice.kind).toBe('frozen')
+
+    act(() => rerender({ demo: true }))
+    expect(result.current.view).toBe('formation')
+    expect(result.current.viewNotice.kind).toBe('demo')
+
+    act(() => result.current.setView('geofence'))
+    act(() => rerender({ demo: false }))
+    act(() => rerender({ demo: true }))
+    expect(result.current.view).toBe('geofence')
+  })
+
+  it('非 ADMIN 的持久化冻结视图同步回退，不进入首帧', () => {
+    localStorage.setItem('nexus_last_view', 'formation')
+    const { result } = renderHook(() => useUI(false))
+    expect(result.current.view).toBe('control')
+    expect(result.current.role).toBe('pilot')
+    expect(result.current.viewNotice.kind).toBe('frozen')
+  })
+
+  it('ADMIN 演示视图仍受预算过滤，不因豁免绕过档位', () => {
+    window.history.replaceState({}, '', '/?view=formation')
+    const { result } = renderHook(() => useUI(true))
+    expect(result.current.view).toBe('formation')
+    act(() => result.current.setBudgetMode('toy'))
+    expect(result.current.view).toBe('control')
     expect(result.current.viewNotice).toBeNull()
   })
 
