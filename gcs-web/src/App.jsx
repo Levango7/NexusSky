@@ -64,6 +64,7 @@ import useAuth from './hooks/useAuth.js'
 import useDrones from './hooks/useDrones.js'
 import useWebSocket from './hooks/useWebSocket.js'
 import useUI from './hooks/useUI.js'
+import { isFrozenView } from './nav/workbenchGroups.js'
 import useMission from './hooks/useMission.js'
 import useReplay from './hooks/useReplay.js'
 
@@ -152,6 +153,10 @@ export default function App() {
     surveillanceStatuses,
   } = useWebSocket(selectedSysidRef, setTelemetry, appendTrackPoint)
 
+  // 演示白名单仅 ADMIN；getCurrentUser 只读 sessionStorage，不参与 hooks 顺序。
+  const currentUser = getCurrentUser()
+  const isAdmin = currentUser && currentUser.role === 'ADMIN'
+
   // UI 状态（视图、角色工作台、时钟、移动端侧栏、丐版模式）
   const {
     view: storedView,
@@ -165,7 +170,7 @@ export default function App() {
     setMobileRail,
     budgetMode,
     setBudgetMode,
-  } = useUI()
+  } = useUI(!!isAdmin)
 
   // 任务规划
   const { missionDraft, setMissionDraft, orbitOverlay, setOrbitOverlay } = useMission()
@@ -191,12 +196,12 @@ export default function App() {
     return <LoginPanel onLoginSuccess={handleLoginSuccess} authError={authError} />
   }
 
-  const currentUser = getCurrentUser()
-  const isAdmin = currentUser && currentUser.role === 'ADMIN'
   // 越权视图防御：视图会持久化到 localStorage（也可被手工改值），非管理员
-  // 落进管理视图时不给渲染入口。后端 RBAC 是最终防线（无注解即 403），
+  // 落进管理/冻结视图时不给渲染入口（连首帧也不挂载）。后端 RBAC 是最终防线（无注解即 403），
   // 这里只保证 UI 不出现越权面板。
-  const view = (!isAdmin && (storedView === 'tenants' || storedView === 'users')) ? 'dashboard' : storedView
+  const view = (!isAdmin && (storedView === 'tenants' || storedView === 'users' || isFrozenView(storedView)))
+    ? 'dashboard'
+    : storedView
 
   return (
     <div className="gcs-root">

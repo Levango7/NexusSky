@@ -6,6 +6,7 @@ import {
   adminViews,
   coreViewsFor,
   extensionViewsFor,
+  frozenViews,
   labelOf,
 } from '../nav/workbenchGroups.js'
 
@@ -13,8 +14,9 @@ import {
  * 顶栏角色工作台导航（2026-12-05，IA-2）。
  *
  * 与旧 `VIEW_GROUPS` 的差别：不再把 46 个视图按技术域摊成 8 个下拉，而是按
- * **当前角色**只显示核心页签（3–5 个）+ 一个「更多」抽屉；冻结项不渲染，
- * ADMIN 另有一个「管理」抽屉。角色切换器只改导航预设，不是 RBAC。
+ * **当前角色**只显示核心页签（3–5 个）+ 一个「更多」抽屉；冻结项不进客户导航，
+ * ADMIN 另有「演示」（冻结项，标注不用于生产）与「管理」抽屉。
+ * 角色切换器只改导航预设，不是 RBAC。
  *
  * 预算档位过滤沿用 `VIEW_PANEL_MAP + isPanelAvailable`：核心/扩展/管理都先过滤，
  * 全被隐藏的分组不出现。交互可达性保持：aria-haspopup/expanded、role=menu、
@@ -46,8 +48,10 @@ export default function NavGroups({ view, onSelect, role, onRoleChange, budgetMo
   const core = coreViewsFor(role)
   const extensions = extensionViewsFor(role).filter(available)
   const admin = isAdmin ? adminViews().filter(available) : []
+  // 演示白名单的默认入口：仅 ADMIN；不开放公共 ?demo=1 开关。
+  const demo = isAdmin ? frozenViews().filter(available) : []
 
-  const menuFor = (key, label, views) => {
+  const menuFor = (key, label, views, note) => {
     if (!views.length) return null
     const isOpen = open === key
     const active = views.includes(view)
@@ -66,6 +70,7 @@ export default function NavGroups({ view, onSelect, role, onRoleChange, budgetMo
         </button>
         {isOpen && (
           <div className="nav-menu" role="menu" aria-label={`${label}视图`}>
+            {note && <div className="nav-menu-note">{note}</div>}
             {views.map((v) => (
               <button
                 type="button"
@@ -127,6 +132,7 @@ export default function NavGroups({ view, onSelect, role, onRoleChange, budgetMo
       })}
 
       {menuFor('more', '更多', extensions)}
+      {menuFor('demo', '演示', demo, '演示能力，不用于生产')}
       {menuFor('admin', '管理', admin)}
     </nav>
   )

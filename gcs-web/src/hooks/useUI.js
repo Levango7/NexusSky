@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { isPanelAvailable } from '../api.js'
 import {
   ROLE_LABEL,
@@ -108,58 +108,84 @@ function readDeepLink() {
   }
 }
 
+/** 冻结视图的首屏/持久化解析。pendingDemoView 只来自显式深链，供登录后补消费。 */
+function frozenViewState(view, demoAllowed, fromDeepLink) {
+  const role = ROLE_KEYS.has(roleOf(view)) ? roleOf(view) : 'dispatch'
+  if (demoAllowed) {
+    return {
+      view,
+      role,
+      notice: {
+        kind: 'demo',
+        view,
+        message: `「${labelOf(view)}」是演示能力，不用于生产。`,
+      },
+      pendingDemoView: null,
+    }
+  }
+  return {
+    view: firstAvailableViewFor(role),
+    role,
+    notice: {
+      kind: 'frozen',
+      view,
+      message: `「${labelOf(view)}」是演示/研发能力，未包含在当前试点版本；已返回${ROLE_LABEL[role] ?? '默认'}工作台。`,
+    },
+    pendingDemoView: fromDeepLink ? view : null,
+  }
+}
+
 /**
  * 首屏状态：深链优先于本地持久化。
  * - 合法视图：直接使用，角色跟随视图的主人（共享视图退回上次角色）。
- * - 冻结视图：客户构建不渲染，落到该角色默认页并给诚实提示（不静默跳转）。
- * - 未知视图：落到持久化视图并提示链接失效。
+ * - 冻结视图：非 ADMIN 同步回退，不能先挂载面板再靠 effect 补救；ADMIN 可停留。
+ * - 未知视图：落到持久化视图并提示链接失效（持久化冻结视图同样先兜住）。
  */
-function resolveInitialState() {
+function resolveInitialState(demoAllowed) {
   const requested = readDeepLink()
-  const roleName = (role) => ROLE_LABEL[role] ?? '默认'
 
   if (requested && !homeOf(requested)) {
-    const view = readView()
-    const role = readRole(view)
+    let view = readView()
+    let role = readRole(view)
+    if (isFrozenView(view) && !demoAllowed) {
+      role = ROLE_KEYS.has(roleOf(view)) ? roleOf(view) : 'dispatch'
+      view = firstAvailableViewFor(role)
+    }
     return {
       view,
       role,
       notice: {
         kind: 'unknown',
         view: requested,
-        message: `链接中的视图「${requested}」不存在或已下线；已返回${roleName(role)}工作台。`,
+        message: `链接中的视图「${requested}」不存在或已下线；已返回${ROLE_LABEL[role] ?? '默认'}工作台。`,
       },
+      pendingDemoView: null,
     }
   }
   if (requested && isFrozenView(requested)) {
-    const role = ROLE_KEYS.has(roleOf(requested)) ? roleOf(requested) : 'dispatch'
-    return {
-      view: firstAvailableViewFor(role),
-      role,
-      notice: {
-        kind: 'frozen',
-        view: requested,
-        message: `「${labelOf(requested)}」是演示/研发能力，未包含在当前试点版本；已返回${roleName(role)}工作台。`,
-      },
-    }
+    return frozenViewState(requested, demoAllowed, true)
   }
   if (requested) {
-    return { view: requested, role: readRole(requested), notice: null }
+    return { view: requested, role: readRole(requested), notice: null, pendingDemoView: null }
   }
   const view = readView()
-  return { view, role: readRole(view), notice: null }
+  if (isFrozenView(view)) return frozenViewState(view, demoAllowed, false)
+  return { view, role: readRole(view), notice: null, pendingDemoView: null }
 }
 
-export default function useUI() {
-  const [initial] = useState(resolveInitialState)
+export default function useUI(demoAllowed = false) {
+  const [initial] = useState(() => resolveInitialState(demoAllowed))
   const [now, setNow] = useState(Date.now())
   const [view, setViewState] = useState(initial.view)
   const [role, setRoleState] = useState(initial.role)
   const [viewNotice, setViewNotice] = useState(initial.notice)
   const [mobileRail, setMobileRail] = useState(null) // null | 'left' | 'right'
   const [budgetMode, setBudgetMode] = useState(null) // null=完整版 | 'toy' | 'standard' | 'advanced' | 'emergency-toy' | 'emergency-standard'
+  // 未登录时先按非 ADMIN 回退；若随后登录的是 ADMIN，只补消费一次显式冻结深链。
+  const pendingDemoView = useRef(initial.pendingDemoView)
 
   const setView = useCallback((v) => {
+    pendingDemoView.current = null
     setViewState(v)
     setViewNotice(null)
     try {
@@ -194,16 +220,34 @@ export default function useUI() {
     return () => clearInterval(t)
   }, [])
 
+  // 登录后身份才确定：仅当 demoAllowed 从非 ADMIN 变为 ADMIN 时补消费一次深链。
+  // 不在每次渲染重放深链，避免覆盖用户后续手动导航。
+  useEffect(() => {
+    if (!demoAllowed || !pendingDemoView.current) return
+    const requested = pendingDemoView.current
+    pendingDemoView.current = null
+    const nextRole = ROLE_KEYS.has(roleOf(requested)) ? roleOf(requested) : 'dispatch'
+    setRoleState(nextRole)
+    setView(requested)
+    setViewNotice({
+      kind: 'demo',
+      view: requested,
+      message: `「${labelOf(requested)}」是演示能力，不用于生产。`,
+    })
+  }, [demoAllowed, setView])
+
   // 丐版模式切换 / 角色与视图不匹配 / 冻结视图：回退到该角色默认视图。
   // 管理视图只对 ADMIN 渲染，由 App 与后端守；这里不因角色不匹配把它踢走。
+  // 演示豁免只跳过冻结/角色归属限制，预算/License 可用性仍必须检查。
   useEffect(() => {
     if (isAdminView(view)) return
-    if (!isViewInRole(view, role) || !isPanelAvailable(VIEW_PANEL_MAP[view], budgetMode)) {
+    const roleAllowed = isViewInRole(view, role) || (demoAllowed && isFrozenView(view))
+    if (!roleAllowed || !isPanelAvailable(VIEW_PANEL_MAP[view], budgetMode)) {
       setView(
         firstAvailableViewFor(role, (v) => isPanelAvailable(VIEW_PANEL_MAP[v], budgetMode)),
       )
     }
-  }, [budgetMode, role, view, setView])
+  }, [budgetMode, role, view, demoAllowed, setView])
 
   return {
     view,
