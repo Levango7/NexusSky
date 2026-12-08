@@ -2,8 +2,9 @@
 #
 # 依据：DJI Cloud API 官方文档 dji-sdk/Cloud-API-Doc v1.18
 #       60.api-reference/20.dock-to-cloud/00.mqtt/00.topic-definition.md
-# 场景：cloud-backend（transport=mqtt）+ 本地 MQTT broker（docker mosquitto）
-#       + drone-sim 的 MQTT 设备侧对端（--mqtt-url）
+# 场景：cloud-backend（transport=mqtt）+ 本地 MQTT broker（docker mosquitto，
+#       **开启用户名/口令认证**）+ drone-sim 的 MQTT 设备侧对端（--mqtt-url）
+# 凭据：用户名固定、口令每次运行随机生成；只经环境变量注入后端，不进仓库/日志。
 #
 # 断言目标：
 #   M1  broker 起得来（docker 可用）
@@ -84,13 +85,24 @@ try {
     if (-not $dockerCmd) {
         throw 'docker 不可用：本脚本的 broker 依赖 docker（无替代方案，不做假 broker）'
     }
-    # mosquitto 2 默认只允许本机匿名连接；显式给一份配置，避免镜像默认配置差异导致连不上
+    # 认证 broker：用户名固定、口令每次运行随机生成，绝不把可用凭据写进仓库。
+    # 目的：① 验证 broker 真的拒绝匿名；② 验证后端凭据只从环境变量注入
+    # （不给 jar 命令行加 password 参数，避免密码出现在进程列表）。
+    $MqttUser = 'nexussky-e2e'
+    $MqttPassword = [System.Guid]::NewGuid().ToString('N')
     $confPath = Join-Path $TempDir 'mosquitto.conf'
+    $brokerEnvPath = Join-Path $TempDir 'af-dock-mqtt-broker.env'
+    Set-Content -Path $brokerEnvPath -Value @(
+        "AF_MQTT_USER=$MqttUser",
+        "AF_MQTT_PASSWORD=$MqttPassword"
+    ) -Encoding ASCII
     Set-Content -Path $confPath -Value @(
         'listener 1883',
-        'allow_anonymous true',
+        'allow_anonymous false',
+        'password_file /mosquitto/config/passwd',
         'persistence false'
     ) -Encoding ASCII
+    Write-Host "  MQTT 认证：user=$MqttUser，password=运行时随机生成（不进日志/源码）"
     $existing = docker ps -a --filter "name=^/$DockerName$" --format '{{.Names}}' 2>$null
     if ($existing) {
         docker rm -f $DockerName 2>&1 | Out-Null
@@ -111,8 +123,22 @@ try {
     if (-not $brokerImage) {
         throw "broker 镜像拉不到（试过：$($brokerImages -join ', ')）"
     }
-    $cid = docker run -d --rm --name $DockerName -p "${BrokerPort}:1883" `
-        -v "${confPath}:/mosquitto/config/mosquitto.conf:ro" $brokerImage 2>&1 | Out-String
+    # 密码文件在容器内生成：Windows 绑定挂载会丢掉容器内属主/权限位，
+    # 把 root:600 的 passwd 挂进去 mosquitto 用户读不到（实测 exit 13）。
+    # 用 --entrypoint sh 先生成 passwd + chmod，再 exec mosquitto；
+    # 口令经 env 传入，只存在于本次运行容器，不进仓库/日志。
+    # 口令经 --env-file 交给容器，不进 docker 客户端命令行；文件读到后立刻删除。
+    $cid = $null
+    try {
+        $cid = docker run -d --rm --name $DockerName -p "${BrokerPort}:1883" `
+            --env-file $brokerEnvPath `
+            -v "${confPath}:/mosquitto/config/mosquitto.conf:ro" `
+            --entrypoint sh $brokerImage `
+            -c 'mosquitto_passwd -b -c /mosquitto/config/passwd "$AF_MQTT_USER" "$AF_MQTT_PASSWORD" && chown mosquitto:mosquitto /mosquitto/config/passwd && chmod 640 /mosquitto/config/passwd && exec mosquitto -c /mosquitto/config/mosquitto.conf' `
+            2>&1 | Out-String
+    } finally {
+        Remove-Item $brokerEnvPath -Force -ErrorAction SilentlyContinue
+    }
     if ($LASTEXITCODE -ne 0 -or -not $cid.Trim()) {
         throw "broker 起不来：$cid"
     }
@@ -122,20 +148,46 @@ try {
     $brokerAlive = docker ps --filter "name=^/$DockerName$" --format '{{.Names}}' 2>$null
     Assert-True ([bool]$brokerAlive) "broker 容器在跑（$DockerName，宿主端口 $BrokerPort）"
 
-    # ---- 2. 起后端（transport=mqtt）----
+    # 认证门本身也要有证据：匿名连接必须被拒，带本次随机凭据必须能连。
+    # 匿名探针预期失败：Windows PowerShell 5.1 会把 native stderr 当 NativeCommandError。
+    # 临时把 ErrorActionPreference 降到 SilentlyContinue，再按退出码断言；期望失败
+    # 不应成为脚本的 terminating error。
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'SilentlyContinue'
+    docker exec $DockerName mosquitto_pub -h 127.0.0.1 -p 1883 `
+        -t 'af/e2e/auth-probe' -m 'anonymous' -q 1 2>&1 | Out-Null
+    $anonRc = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    Assert-True ($anonRc -ne 0) 'broker 拒绝匿名连接'
+    docker exec $DockerName mosquitto_pub -h 127.0.0.1 -p 1883 `
+        -u $MqttUser -P $MqttPassword `
+        -t 'af/e2e/auth-probe' -m 'authenticated' -q 1 2>&1 | Out-Null
+    Assert-True ($LASTEXITCODE -eq 0) 'broker 接受用户名/口令连接'
+
+    # ---- 2. 起后端（transport=mqtt，凭据只走环境变量）----
     Write-Host '[3/6] 启动 cloud-backend（transport=mqtt）...'
     $backendLog = Join-Path $TempDir 'af-dock-mqtt-backend.log'
-    $backend = Start-Process -FilePath $java -ArgumentList @(
-        '-jar', $backendJar, "--server.port=$BackendPort",
-        '--spring.profiles.active=dev',
-        '--spring.datasource.url=jdbc:h2:mem:dock-mqtt-e2e;DB_CLOSE_DELAY=-1',
-        '--aerofleet.security.jwt-secret=e2e-test-secret-0123456789abcdef0123456789abcdef',
-        '--aerofleet.dock.transport=mqtt',
-        "--aerofleet.dock.mqtt-broker-url=tcp://127.0.0.1:$BrokerPort",
-        '--aerofleet.dock.command-timeout-ms=8000',
-        '--aerofleet.dock.schedule-poll-ms=5000'
-    ) -PassThru -RedirectStandardOutput $backendLog `
-        -RedirectStandardError (Join-Path $TempDir 'af-dock-mqtt-backend.err')
+    $oldMqttUser = $env:AEROFLEET_DOCK_MQTT_USERNAME
+    $oldMqttPass = $env:AEROFLEET_DOCK_MQTT_PASSWORD
+    $env:AEROFLEET_DOCK_MQTT_USERNAME = $MqttUser
+    $env:AEROFLEET_DOCK_MQTT_PASSWORD = $MqttPassword
+    try {
+        $backend = Start-Process -FilePath $java -ArgumentList @(
+            '-jar', $backendJar, "--server.port=$BackendPort",
+            '--spring.profiles.active=dev',
+            '--spring.datasource.url=jdbc:h2:mem:dock-mqtt-e2e;DB_CLOSE_DELAY=-1',
+            '--aerofleet.security.jwt-secret=e2e-test-secret-0123456789abcdef0123456789abcdef',
+            '--aerofleet.dock.transport=mqtt',
+            "--aerofleet.dock.mqtt-broker-url=tcp://127.0.0.1:$BrokerPort",
+            '--aerofleet.dock.command-timeout-ms=8000',
+            '--aerofleet.dock.schedule-poll-ms=5000'
+        ) -PassThru -RedirectStandardOutput $backendLog `
+            -RedirectStandardError (Join-Path $TempDir 'af-dock-mqtt-backend.err')
+    } finally {
+        # 只把凭据交给子进程，父 shell 立刻恢复，避免后续命令继承。
+        $env:AEROFLEET_DOCK_MQTT_USERNAME = $oldMqttUser
+        $env:AEROFLEET_DOCK_MQTT_PASSWORD = $oldMqttPass
+    }
     Stop-Proc $backend
 
     $up = $false
@@ -164,6 +216,8 @@ try {
         '--sn', $DockSn, '--name', 'MQTT机巢',
         '--http-port', "$PeerHttpPort",
         '--mqtt-url', "tcp://127.0.0.1:$BrokerPort",
+        '--mqtt-username', $MqttUser,
+        '--mqtt-password', $MqttPassword,
         '--osd-period-ms', '2000'
     ) -PassThru -RedirectStandardOutput $peerLog `
         -RedirectStandardError (Join-Path $TempDir 'af-dock-mqtt-peer.err')

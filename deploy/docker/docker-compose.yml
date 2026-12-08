@@ -14,8 +14,7 @@ services:
   # ===== Redis 缓存：cloud-backend 依赖 =====
   redis:
     image: redis:7-alpine
-    ports:
-      - "26379:6379"
+    # 不发布到宿主机：后端经 compose 网络访问即可；避免未认证 Redis 暴露。
     # 具名卷：容器重建/升级不丢缓存数据
     volumes:
       - redisdata:/data
@@ -42,12 +41,13 @@ services:
   # ===== PostgreSQL 数据库：cloud-backend prod profile 依赖 =====
   postgres:
     image: postgres:15-alpine
-    ports:
-      - "25432:5432"
+    # 不发布到宿主机：避免把库暴露到所有网卡；需要备份时用
+    # `docker compose exec postgres pg_dump ...`，不要为省事再把 5432 打开。
     environment:
       - POSTGRES_DB=aerofleet_prod
       - POSTGRES_USER=aerofleet
-      - POSTGRES_PASSWORD=aerofleet_dev_password
+      # 与后端共用同一必填变量：单一口径，且不再有仓库内硬编码口令。
+      - POSTGRES_PASSWORD=${SPRING_DATASOURCE_PASSWORD:?SPRING_DATASOURCE_PASSWORD is required}
     # 具名卷：Flyway 建出的 schema 与业务数据必须活过容器重建
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -130,7 +130,18 @@ services:
       - MAVLINK_SIGNING_REJECT_UNSIGNED=${MAVLINK_SIGNING_REJECT_UNSIGNED:-true}
       - MAVLINK_SIGNING_SECRET_KEY=${MAVLINK_SIGNING_SECRET_KEY:-}
       # 监管上报通道：prod 未显式选择时启动失败（fail-closed），须显式 sink-type=sim（模拟监管平台）。
-      - AEROFLEET_REGULATOR_SINK_TYPE=sim
+      - AEROFLEET_REGULATOR_SINK_TYPE=${AEROFLEET_REGULATOR_SINK_TYPE:-sim}
+      # UOM 真对端（sinkType=uom 时生效）：地址可留空用代码默认，凭据只走环境变量。
+      - AEROFLEET_REGULATOR_UOM_BASE_URL=${AEROFLEET_REGULATOR_UOM_BASE_URL:-}
+      - AEROFLEET_REGULATOR_API_KEY=${AEROFLEET_REGULATOR_API_KEY:-}
+      - AEROFLEET_REGULATOR_SIGNING_KEY=${AEROFLEET_REGULATOR_SIGNING_KEY:-}
+      # ===== 机巢下行通道（F2）=====
+      # sim=本地回环；mqtt=DJI Cloud API 物模型（真机巢/EMQX）。mqtt 时 broker-url 必填，
+      # 后端缺地址会启动 fail-fast；凭据只从环境变量注入，不写进 compose/仓库。
+      - AEROFLEET_DOCK_TRANSPORT=${AEROFLEET_DOCK_TRANSPORT:-sim}
+      - AEROFLEET_DOCK_MQTT_BROKER_URL=${AEROFLEET_DOCK_MQTT_BROKER_URL:-}
+      - AEROFLEET_DOCK_MQTT_USERNAME=${AEROFLEET_DOCK_MQTT_USERNAME:-}
+      - AEROFLEET_DOCK_MQTT_PASSWORD=${AEROFLEET_DOCK_MQTT_PASSWORD:-}
       # ===== MAVLink 发现 + vision truth（非 host 部署接线）=====
       # 后端主动把 GCS 心跳发到 drone-sim:14540（默认 127.0.0.1 在 bridge 下到不了独立 sim），
       # sim 收到后学会回程，遥测/命令链路在 bridge 网络内自动双向打通。

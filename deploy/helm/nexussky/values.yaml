@@ -30,6 +30,11 @@ fullnameOverride: ""
 # 命名空间
 namespace: nexussky
 
+# 外部预建 Secret 名称（external-secrets / SealedSecret / Vault 注入）。
+# 非空时本 chart **不渲染自己的 Secret**，Deployment 直接 envFrom 该 Secret；
+# 推荐生产使用：避免 --set 的敏感值被 Helm release 元数据保存、并减少 argv 暴露。
+existingSecret: ""
+
 # ---- cloud-backend ----
 cloudBackend:
   replicaCount: 1
@@ -41,6 +46,12 @@ cloudBackend:
   # sim 仅用于评估/试用/演练；uom 用于真实 CAAC UOM（需另配 API Key）。
   # 切勿设 none——它只在 dev/test/default profile 下由 NoopReportSink 消费。
   regulatorSinkType: ""
+  # UOM 真对端配置：仅 sinkType=uom 时生效。uomBaseUrl 空则用代码默认
+  # https://uom.caac.gov.cn；apiKey/signingKey 只从 Secret 注入，不要写进 values 文件。
+  regulator:
+    uomBaseUrl: ""
+    apiKey: ""
+    signingKey: ""
   resources:
     requests:
       cpu: 250m
@@ -85,6 +96,18 @@ droneSim:
     limits:
       cpu: 500m
       memory: 512Mi
+
+# ---- 机巢下行通道（F2）----
+# sim：SimLoopbackGateway（PoC/本地默认）；mqtt：DJI Cloud API 物模型 MQTT（真机巢/EMQX）。
+# 凭据只允许来自密钥注入（--set / 外部 Secret / Vault），values 文件不要提交真实值。
+dock:
+  transport: sim
+  mqtt:
+    # tcp://broker:1883 或 ssl://broker:8883；transport=mqtt 时必填，否则 helm 直接失败。
+    brokerUrl: ""
+    username: ""
+    # 口令非空时注入 Secret；空值不渲染该键。生产请用 --set 或密钥管理器，不要写进 values 文件。
+    password: ""
 
 # ---- gcs-web ----
 gcsWeb:

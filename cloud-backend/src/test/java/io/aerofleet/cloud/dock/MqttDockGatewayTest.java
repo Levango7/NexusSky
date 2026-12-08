@@ -201,8 +201,8 @@ class MqttDockGatewayTest {
     }
 
     @Test
-    @DisplayName("transport=mqtt 且 broker-url 空缺 → 启动 fail-fast")
-    void blankBrokerUrlFailsFast() {
+    @DisplayName("transport=mqtt 配置不一致 → 启动 fail-fast")
+    void invalidMqttConfigFailsFast() {
         DockProperties props = new DockProperties();
         props.setTransport("mqtt");
         props.setMqttBrokerUrl("");
@@ -211,6 +211,13 @@ class MqttDockGatewayTest {
         assertThatThrownBy(() -> gw.start())
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("mqtt-broker-url is required");
+
+        // 只给口令、不给用户名：Paho 会静默忽略口令，必须拒启（Compose/裸 jar 兜底）。
+        props.setMqttPassword("some-password");
+        props.setMqttUsername("");
+        assertThatThrownBy(props::validateMqttCredentials)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("mqtt-username");
     }
 
     @Test

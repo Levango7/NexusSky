@@ -7,14 +7,36 @@ metadata:
   labels:
     app.kubernetes.io/name: nexussky
     app.kubernetes.io/instance: {{ .Release.Name }}
+{{- $dock := .Values.dock | default dict }}
+{{- $dockTransport := $dock.transport | default "sim" }}
+{{- $dockMqtt := $dock.mqtt | default dict }}
+{{- $reg := .Values.cloudBackend.regulator | default dict }}
+{{- if not (has $dockTransport (list "sim" "mqtt")) }}
+{{- fail (printf "dock.transport=%s 非法：只允许 sim 或 mqtt" $dockTransport) }}
+{{- end }}
+{{- if and (eq $dockTransport "mqtt") (not $dockMqtt.brokerUrl) }}
+{{- fail "dock.transport=mqtt 但 dock.mqtt.brokerUrl 为空；请 --set dock.mqtt.brokerUrl=tcp://broker:1883（或 ssl://...）" }}
+{{- end }}
 data:
   SPRING_PROFILES_ACTIVE: {{ .Values.cloudBackend.springProfile | quote }}
   {{- if .Values.cloudBackend.regulatorSinkType }}
   # prod/staging 必须显式选择；留空时不注入，让后端 fail-closed。
   AEROFLEET_REGULATOR_SINK_TYPE: {{ .Values.cloudBackend.regulatorSinkType | quote }}
   {{- end }}
+  {{- if and (eq .Values.cloudBackend.regulatorSinkType "uom") $reg.uomBaseUrl }}
+  # 真实 UOM 对端地址；留空时后端用代码默认 https://uom.caac.gov.cn。
+  AEROFLEET_REGULATOR_UOM_BASE_URL: {{ $reg.uomBaseUrl | quote }}
+  {{- end }}
   AEROFLEET_SECURITY_DEV_MODE: {{ .Values.security.devMode | quote }}
   AEROFLEET_SECURITY_ALLOWED_ORIGINS: {{ .Values.security.allowedOrigins | quote }}
+  {{- if eq $dockTransport "mqtt" }}
+  # 机巢下行 MQTT：broker-url 与用户名可放 ConfigMap；口令只在 Secret 模板渲染。
+  AEROFLEET_DOCK_TRANSPORT: "mqtt"
+  AEROFLEET_DOCK_MQTT_BROKER_URL: {{ $dockMqtt.brokerUrl | quote }}
+  {{- if $dockMqtt.username }}
+  AEROFLEET_DOCK_MQTT_USERNAME: {{ $dockMqtt.username | quote }}
+  {{- end }}
+  {{- end }}
   AEROFLEET_SECURITY_JWT_EXPIRY: {{ .Values.security.jwtExpiry | quote }}
   SPRING_DATASOURCE_URL: {{ include "nexussky.datasourceUrl" . }}
   SPRING_DATASOURCE_DRIVER_CLASS_NAME: {{ .Values.database.driver | quote }}
