@@ -236,6 +236,13 @@ class MqttDockGatewayTest {
         assertThatThrownBy(props::validateMqttCredentials)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("mqtt-client-key-path");
+
+        // 即使没配私有 CA（走 JVM 默认 truststore），ssl:// 也必须校验证书 hostname/IP。
+        DockProperties sslOnly = new DockProperties();
+        sslOnly.setTransport("mqtt");
+        sslOnly.setMqttBrokerUrl("ssl://broker:8883");
+        MqttDockGateway sslGateway = new MqttDockGateway(MAPPER, sslOnly, null);
+        assertThat(sslGateway.connectOptions().isHttpsHostnameVerificationEnabled()).isTrue();
     }
 
     @Test

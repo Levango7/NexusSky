@@ -108,7 +108,7 @@ public class MqttDockGateway implements DockGateway, MqttCallbackExtended {
                 props.getMqttBrokerUrl(), clientId);
     }
 
-    private MqttConnectOptions connectOptions() {
+    MqttConnectOptions connectOptions() {
         MqttConnectOptions opts = new MqttConnectOptions();
         opts.setAutomaticReconnect(true);
         opts.setCleanSession(true);
