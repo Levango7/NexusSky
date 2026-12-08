@@ -124,6 +124,7 @@ SPRING_DATASOURCE_PASSWORD=<from-secret-manager>
 
 ```bash
 # 只在密钥管理器已生成文件时执行；文件不要进仓库/工单/聊天
+kubectl create namespace nexussky --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n nexussky create secret generic nexussky-pilot-secrets \
   --from-env-file=/run/secrets/nexussky-pilot.env
 
