@@ -150,6 +150,12 @@ try {
     foreach ($required in @($caCrt, $serverCrt, $serverKey, $clientCrt, $clientKey)) {
         if (-not (Test-Path $required)) { throw "TLS 证书生成失败，缺少 $required" }
     }
+    # Linux runner 上 openssl 默认把私钥写成 600；容器里的 mosquitto 用户读不到
+    # server.key 会直接退出（Windows 绑定挂载不暴露该权限，故本机此前是假绿）。
+    if ($IsLinux -or $IsMacOS) {
+        & chmod 644 $caCrt $serverCrt $serverKey $clientCrt $clientKey 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'chmod TLS 证书失败（broker 将读不到 key）' }
+    }
     Set-Content -Path $confPath -Value @(
         'listener 8883',
         'allow_anonymous false',
@@ -189,7 +195,8 @@ try {
     # 口令经 --env-file 交给容器，不进 docker 客户端命令行；文件读到后立刻删除。
     $cid = $null
     try {
-        $cid = docker run -d --rm --name $DockerName -p "${BrokerPort}:8883" `
+        # 不用 --rm：失败时保留容器以便 docker logs 取证；退出路径统一 docker rm -f。
+        $cid = docker run -d --name $DockerName -p "${BrokerPort}:8883" `
             --env-file $brokerEnvPath `
             -v "${confPath}:/mosquitto/config/mosquitto.conf:ro" `
             -v "${tlsDir}:/mosquitto/config/tls:ro" `
@@ -206,6 +213,11 @@ try {
         "try { docker rm -f $DockerName 2>&1 | Out-Null } catch {}")
     Start-Sleep -Seconds 2
     $brokerAlive = docker ps --filter "name=^/$DockerName$" --format '{{.Names}}' 2>$null
+    if (-not $brokerAlive) {
+        $brokerLogs = docker logs $DockerName 2>&1 | Out-String
+        Write-Host "  broker 已退出，日志尾部：" -ForegroundColor Yellow
+        Write-Host (($brokerLogs -split "`n" | Select-Object -Last 12) -join "`n")
+    }
     Assert-True ([bool]$brokerAlive) "broker 容器在跑（$DockerName，宿主端口 $BrokerPort）"
 
     # 认证门证据：① 无客户端证书 ⇒ TLS 握手被拒；② 有证书无口令 ⇒ 认证被拒；
