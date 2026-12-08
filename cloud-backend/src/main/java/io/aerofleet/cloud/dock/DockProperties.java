@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.dock;
 
+import jakarta.annotation.PostConstruct;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -50,6 +51,24 @@ public class DockProperties {
 
     /** 日结度量重算回溯天数（幂等重算窗口）。 */
     private int metricsRollupDays = 7;
+
+    /**
+     * MQTT 凭据一致性：Paho 只在 username 非空时才设置 password。
+     * 只给 password 不给 username 会静默降级为匿名连接——若 broker 允许匿名，
+     * 运维会误以为凭据已生效。transport=mqtt 时直接拒启。
+     *
+     * <p>Helm 在模板阶段也有同名门禁；这里是 Compose / 裸 jar 部署的兜底。
+     */
+    @PostConstruct
+    void validateMqttCredentials() {
+        if (!"mqtt".equalsIgnoreCase(transport)) return;
+        if (mqttPassword != null && !mqttPassword.isBlank()
+                && (mqttUsername == null || mqttUsername.isBlank())) {
+            throw new IllegalStateException(
+                    "aerofleet.dock.mqtt-password requires a non-blank aerofleet.dock.mqtt-username"
+                            + "（Paho 会静默忽略没有 username 的 password）");
+        }
+    }
 
     public String getTransport() { return transport; }
     public void setTransport(String transport) { this.transport = transport; }

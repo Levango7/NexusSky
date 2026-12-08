@@ -17,6 +17,9 @@
 #   D 开启签名 + 口令仍是占位串 ⇒ 必须拒（否则仓库里公开的字面量当 HMAC 密钥上岗）；
 #   E 开启签名 + 真口令       ⇒ 必须渲染出完整的开关与凭据，且无占位串残留；
 #   F 关闭签名                 ⇒ 必须一个 MAVLINK_SIGNING_* 都不渲染。
+# 机巢 MQTT（F2）另有两个方向：
+#   G transport=mqtt 但 broker-url 空 ⇒ helm 必须拒（后端会在启动时 fail-fast）；
+#   H password 非空但 username 空     ⇒ helm 必须拒（Paho 会静默忽略口令）。
 # F 不是洁癖：env 的优先级高于 profile 专属的 application-<profile>.properties
 # （实测属性源顺序 systemProperties > systemEnvironment > Config resource），
 # 所以若 chart 在关闭时还无条件渲染 MAVLINK_SIGNING_ENABLED=false，
@@ -135,6 +138,46 @@ else
     fi
 fi
 rm -f "$RENDERED_SIGN"
+
+# ---- G：mqtt 但缺 broker-url ⇒ 必须被拒 ----
+G_ERR="$(helm template dock-mqtt-no-url "$CHART" "${BASE_SETS[@]}" \
+        --set "dock.transport=mqtt" 2>&1 >/dev/null)"
+G_EXIT=$?
+if [ "$G_EXIT" -eq 0 ]; then
+    bad "G transport=mqtt 但 broker-url 为空竟然渲染成功——后端会在启动时才 fail-fast"
+elif printf '%s' "$G_ERR" | grep -q "dock.mqtt.brokerUrl"; then
+    ok "G mqtt 缺 broker-url 被拒，且错误点名 dock.mqtt.brokerUrl"
+else
+    bad "G 渲染失败但原因不含 dock.mqtt.brokerUrl（可能改坏了别的）：$(printf '%s' "$G_ERR" | head -2 | tr '\n' ' ')"
+fi
+
+# ---- H：有口令没用户名 ⇒ 必须被拒 ----
+H_ERR="$(helm template dock-mqtt-pw-no-user "$CHART" "${BASE_SETS[@]}" \
+        --set "dock.transport=mqtt" \
+        --set "dock.mqtt.brokerUrl=tcp://broker:1883" \
+        --set "dock.mqtt.password=temp-check-password" 2>&1 >/dev/null)"
+H_EXIT=$?
+if [ "$H_EXIT" -eq 0 ]; then
+    bad "H dock 口令非空但 username 为空竟然渲染成功——Paho 会静默忽略口令"
+elif printf '%s' "$H_ERR" | grep -q "dock.mqtt.username"; then
+    ok "H 口令无用户名被拒，且错误点名 dock.mqtt.username"
+else
+    bad "H 渲染失败但原因不含 dock.mqtt.username（可能改坏了别的）：$(printf '%s' "$H_ERR" | head -2 | tr '\n' ' ')"
+fi
+
+# ---- I：外部 existingSecret ⇒ 不应再渲染 chart 自己的 Secret ----
+EXTERNAL_RENDER="$(helm template external-secret-probe "$CHART" \
+        --set "existingSecret=pilot-external-secrets" 2>/tmp/nx-external.err)"
+I_EXIT=$?
+if [ "$I_EXIT" -ne 0 ]; then
+    bad "I existingSecret 设置后渲染失败：$(head -2 /tmp/nx-external.err | tr '\n' ' ')"
+elif printf '%s' "$EXTERNAL_RENDER" | grep -q '^kind: Secret'; then
+    bad "I existingSecret 已设置，chart 仍渲染了自己的 Secret（会与外部 Secret 双源）"
+elif ! printf '%s' "$EXTERNAL_RENDER" | grep -q 'name: pilot-external-secrets'; then
+    bad "I Deployment 没有引用 existingSecret=pilot-external-secrets"
+else
+    ok "I existingSecret 生效：不渲染 chart Secret，Deployment 引用外部名称"
+fi
 
 # ---- 附：原始 k8s 清单里的占位串必须都带前缀（防止有人把真密钥提交进示例清单）----
 RAW="$ROOT/deploy/k8s/secret.yaml"

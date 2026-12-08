@@ -1,3 +1,5 @@
+# ⚠️ 仅本机开发/演示：内含已知 dev 口令、host 网络和挂载 jar；
+#    禁止在共享主机/公网运行。生产/试点用 deploy/docker 或 deploy/helm。
 # Linux 专用编排（D4 修正版）：
 # - MAVLink UDP 发现/路由依赖同网段广播语义 -> 全员 host 网络（Windows/Mac
 #   Docker Desktop 的 host 支持不完整，直接跑 start-all.cmd / .sh 更简单）
@@ -76,7 +78,16 @@ services:
       # 与上面 postgres 服务的 POSTGRES_PASSWORD 对齐（prod profile 打 localhost:5432）
       - SPRING_DATASOURCE_PASSWORD=aerofleet_dev_password
       # 本编排是本地演示栈，显式选择模拟监管平台；生产部署必须改为真实 uom。
-      - AEROFLEET_REGULATOR_SINK_TYPE=sim
+      - AEROFLEET_REGULATOR_SINK_TYPE=${AEROFLEET_REGULATOR_SINK_TYPE:-sim}
+      # UOM 真对端（sinkType=uom 时生效）：地址可留空，凭据只走环境变量。
+      - AEROFLEET_REGULATOR_UOM_BASE_URL=${AEROFLEET_REGULATOR_UOM_BASE_URL:-}
+      - AEROFLEET_REGULATOR_API_KEY=${AEROFLEET_REGULATOR_API_KEY:-}
+      - AEROFLEET_REGULATOR_SIGNING_KEY=${AEROFLEET_REGULATOR_SIGNING_KEY:-}
+      # 机巢下行通道：默认 sim；mqtt 时 broker-url 必填，凭据只走环境变量。
+      - AEROFLEET_DOCK_TRANSPORT=${AEROFLEET_DOCK_TRANSPORT:-sim}
+      - AEROFLEET_DOCK_MQTT_BROKER_URL=${AEROFLEET_DOCK_MQTT_BROKER_URL:-}
+      - AEROFLEET_DOCK_MQTT_USERNAME=${AEROFLEET_DOCK_MQTT_USERNAME:-}
+      - AEROFLEET_DOCK_MQTT_PASSWORD=${AEROFLEET_DOCK_MQTT_PASSWORD:-}
     depends_on:
       # PG/Redis 未就绪就起后端 = Flyway 连不上库 / health 503，故按健康门等
       postgres:

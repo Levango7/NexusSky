@@ -1,6 +1,9 @@
 # NexusSky 部署运维手册
 
 > **版本**：v1.0 | **适用对象**：运维人员/DevOps 工程师
+>
+> 试点首单（签名/UOM/机巢凭据注入、30 天验收）见
+> `docs/pilot-deployment-runbook.md`；本文是通用部署运维手册。
 
 ---
 
