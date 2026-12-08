@@ -386,7 +386,7 @@ bc1081bc (feat(mavlink): 参数服务族落地——PARAM_REQUEST_READ/REQUEST_L
 | F3 | **行业航线库** ✅ | 四类模板生成器（杆塔环绕/光伏弓字形/管线采样/岸线环）+ GCS 模板面板 + e2e 真飞（2026-10-08 交付） | Baseline（航线规划）✅ |
 | F4 | **缺陷报告与工单闭环** ✅ | 缺陷领域模型（自动晋升 + 10m 去重）+ 报告导出（json/csv/md）+ 工单状态机 + 复检闭环（真拍照比对，2026-10-08 交付） | F1（CV 接入）✅ |
 | F5 | **多品牌双栈网关** ✅ | DeviceGateway SPI + 协议标记 + CommandRouter 三态路由（mavlink 栈适配完整；dji-cloud 标记就位、真实对端属生产阶段，命令明确拒绝不假接线）（2026-10-08 交付） | C1（协议抽象）✅ |
-| F6 | **RTK 高精度链路** ✅ | GPS_FIX_TYPE 精度等级全链（sim --rtk → 快照派生 → REST/WS → GCS 徽标），fix_type 5/6 口径对齐 PX4（2026-10-08 交付）；**2026-10-26 起为上界语义**——5/6 仅在新鲜度窗口内真的收到 GPS_RTCM_DATA 改正数时上报（GAPS §十.10-1 裁决 B 案，e2e 注入/断链双向断言）；NTRIP 服务层拉流转发属下一步 | Baseline（遥测）✅ |
+| F6 | **RTK 高精度链路** ✅ | GPS_FIX_TYPE 精度等级全链（sim --rtk → 快照派生 → REST/WS → GCS 徽标），fix_type 5/6 口径对齐 PX4（2026-10-08 交付）；**2026-10-26 起为上界语义**——5/6 仅在新鲜度窗口内真的收到 GPS_RTCM_DATA 改正数时上报（GAPS §十.10-1 裁决 B 案，e2e 注入/断链双向断言）；NTRIP 服务层拉流→转发已交付（`aerofleet.ntrip.enabled` 缺省关、config-gated），真实 caster 对端属生产阶段 | Baseline（遥测）✅ |
 
 - F1/F3/F5/F6 互相独立；F2 依赖 C4（机巢状态需持久化）；F4 依赖 F1（缺陷识别先于工单）。
 
