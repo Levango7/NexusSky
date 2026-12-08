@@ -953,7 +953,7 @@ bc1081bc (feat(mavlink): 参数服务族落地——PARAM_REQUEST_READ/REQUEST_L
   2026-10-26 空地协同面板「三列恒为暂无」的键名契约与响应形状 3 例 +
   2026-11-22 WS batch 拆包 7 例（`wsBatchFrames`，周期遥测主链批帧消费）；
   `npm run test:ci` 实测
-  651/651，50 个测试文件，分布在 `gcs-web/test/`（48）与 `gcs-web/src/`（2）两处）：
+  680/680，54 个测试文件，分布在 `gcs-web/test/`（52）与 `gcs-web/src/`（2）两处）：
   `npm run test` 已在 CI 的 GCS Web job 门禁。
   **该数字已纳入 `scripts/check-test-count-docs.py` 的门禁**（2026-10-06 补，见下文
   「前端计数门禁」）——此前只有 Java surefire 受门禁约束，所以本行长期停留在 168
