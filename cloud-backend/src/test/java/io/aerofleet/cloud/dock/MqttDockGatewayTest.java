@@ -218,6 +218,24 @@ class MqttDockGatewayTest {
         assertThatThrownBy(props::validateMqttCredentials)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("mqtt-username");
+
+        // TLS 路径配在 tcp:// 下不会被 Paho 使用：必须拒绝，不能静默忽略。
+        props.setMqttPassword("");
+        props.setMqttUsername("");
+        props.setMqttBrokerUrl("tcp://broker:1883");
+        props.setMqttCaCertPath("/tmp/ca.pem");
+        assertThatThrownBy(props::validateMqttCredentials)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ssl://");
+
+        // 客户端证书与私钥必须成对；只给一半不能启。
+        props.setMqttBrokerUrl("ssl://broker:8883");
+        props.setMqttCaCertPath("");
+        props.setMqttClientCertPath("/tmp/client.pem");
+        props.setMqttClientKeyPath("");
+        assertThatThrownBy(props::validateMqttCredentials)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("mqtt-client-key-path");
     }
 
     @Test

@@ -10,12 +10,21 @@ metadata:
 {{- $dock := .Values.dock | default dict }}
 {{- $dockTransport := $dock.transport | default "sim" }}
 {{- $dockMqtt := $dock.mqtt | default dict }}
+{{- $dockTls := $dockMqtt.tls | default dict }}
 {{- $reg := .Values.cloudBackend.regulator | default dict }}
 {{- if not (has $dockTransport (list "sim" "mqtt")) }}
 {{- fail (printf "dock.transport=%s 非法：只允许 sim 或 mqtt" $dockTransport) }}
 {{- end }}
 {{- if and (eq $dockTransport "mqtt") (not $dockMqtt.brokerUrl) }}
 {{- fail "dock.transport=mqtt 但 dock.mqtt.brokerUrl 为空；请 --set dock.mqtt.brokerUrl=tcp://broker:1883（或 ssl://...）" }}
+{{- end }}
+{{- if and (eq $dockTransport "mqtt") $dockTls.secretName }}
+  {{- if and (not $dockTls.caFile) (not $dockTls.clientCertFile) }}
+  {{- fail "dock.mqtt.tls.secretName 已设置但 caFile/clientCertFile 都为空；至少给 caFile（私有 CA）或 client 证书" }}
+  {{- end }}
+  {{- if ne (empty $dockTls.clientCertFile) (empty $dockTls.clientKeyFile) }}
+  {{- fail "dock.mqtt.tls.clientCertFile 与 clientKeyFile 必须同时设置或同时留空" }}
+  {{- end }}
 {{- end }}
 data:
   SPRING_PROFILES_ACTIVE: {{ .Values.cloudBackend.springProfile | quote }}
@@ -35,6 +44,15 @@ data:
   AEROFLEET_DOCK_MQTT_BROKER_URL: {{ $dockMqtt.brokerUrl | quote }}
   {{- if $dockMqtt.username }}
   AEROFLEET_DOCK_MQTT_USERNAME: {{ $dockMqtt.username | quote }}
+  {{- end }}
+  {{- if $dockTls.secretName }}
+  {{- if $dockTls.caFile }}
+  AEROFLEET_DOCK_MQTT_CA_CERT_PATH: {{ printf "/etc/nexussky/mqtt-tls/%s" $dockTls.caFile | quote }}
+  {{- end }}
+  {{- if $dockTls.clientCertFile }}
+  AEROFLEET_DOCK_MQTT_CLIENT_CERT_PATH: {{ printf "/etc/nexussky/mqtt-tls/%s" $dockTls.clientCertFile | quote }}
+  AEROFLEET_DOCK_MQTT_CLIENT_KEY_PATH: {{ printf "/etc/nexussky/mqtt-tls/%s" $dockTls.clientKeyFile | quote }}
+  {{- end }}
   {{- end }}
   {{- end }}
   AEROFLEET_SECURITY_JWT_EXPIRY: {{ .Values.security.jwtExpiry | quote }}

@@ -142,6 +142,10 @@ services:
       - AEROFLEET_DOCK_MQTT_BROKER_URL=${AEROFLEET_DOCK_MQTT_BROKER_URL:-}
       - AEROFLEET_DOCK_MQTT_USERNAME=${AEROFLEET_DOCK_MQTT_USERNAME:-}
       - AEROFLEET_DOCK_MQTT_PASSWORD=${AEROFLEET_DOCK_MQTT_PASSWORD:-}
+      # mTLS/私有 CA：证书路径指到只读挂载目录（用 compose override 挂载，见试点手册）
+      - AEROFLEET_DOCK_MQTT_CA_CERT_PATH=${AEROFLEET_DOCK_MQTT_CA_CERT_PATH:-}
+      - AEROFLEET_DOCK_MQTT_CLIENT_CERT_PATH=${AEROFLEET_DOCK_MQTT_CLIENT_CERT_PATH:-}
+      - AEROFLEET_DOCK_MQTT_CLIENT_KEY_PATH=${AEROFLEET_DOCK_MQTT_CLIENT_KEY_PATH:-}
       # ===== MAVLink 发现 + vision truth（非 host 部署接线）=====
       # 后端主动把 GCS 心跳发到 drone-sim:14540（默认 127.0.0.1 在 bridge 下到不了独立 sim），
       # sim 收到后学会回程，遥测/命令链路在 bridge 网络内自动双向打通。
