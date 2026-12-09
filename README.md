@@ -728,7 +728,7 @@ NexusSky/
 ├── sdk-python/          Python 客户端 SDK
 ├── scripts/             start-all.cmd / e2e-smoke.sh / 122 个脚本（其中 49 个 e2e-*）
 ├── docker-compose.yml   Linux 下一键编排
-├── docs/                58 篇文档
+├── docs/                59 篇文档
 └── .github/workflows/   CI（单测矩阵 + 前端 + E2E + 集成 + 安全扫描 + 镜像 + 文档口径门禁）
 ```
 
@@ -869,7 +869,9 @@ bc1081bc (feat(mavlink): 参数服务族落地——PARAM_REQUEST_READ/REQUEST_L
   联系地址抛 `Gb28181DeviceContactUnknownException`（REST 502）；**不解码 H.264**、
   不做 TCP/RFC 4571 传输、**不假扮可播 RTSP**；真实厂商互操作（海康/大华私有
   behaviors、NAT 穿透、真实码流 quirks）与真机设备联调仍需真机。**SurveillanceController
-  的 PTZ 端点仍硬编码 ONVIF 路径**（按 vendor 路由的改造登记为后续项）。
+  的 PTZ 端点已按 vendor 路由**（`VendorAdapterRegistry` → `adapter.ptzControl`，命令词表
+  为 ONVIF camelCase、GB28181 经 `CMD_ALIASES` 翻译）；ONVIF 真下发，GB28181 适配器
+  `supportsPtzDelivery()=false` → REST 501（不假成功）。
 - **运营报表（E6）的成本是参数化模型**：`aerofleet.report.cost-per-hour`（默认 0）由
   部署方按其单位经济填——本仓不编造电价/折旧；能耗按电量百分比差，不换算 mAh；
   tenant 维度依赖帧上租户标记（未归属计入 unassigned）。
@@ -890,7 +892,7 @@ bc1081bc (feat(mavlink): 参数服务族落地——PARAM_REQUEST_READ/REQUEST_L
   上界，GPS_FIX_TYPE 5/6 仅在新鲜度窗口（默认 5s，`aerofleet.sim.rtcm-fresh-window-ms` 可调）
   内真的收到过 `GPS_RTCM_DATA` 差分改正数时上报——NTRIP 断链会立刻掉回 3D_FIX，
   「配置成 fixed」不再等于「界面显示厘米级」（e2e-rtk.ps1 注入/断链双向断言）。
-  坐标噪声模型仍未区分 RTK/单点——真实差分数据源（NTRIP 服务层拉流→转发）属下一步（GAPS §十.10-3）。
+  坐标噪声模型仍未区分 RTK/单点——NTRIP 服务层（拉流→切帧→分片→下发）已交付（`aerofleet.ntrip.enabled` 缺省关、config-gated，见 `cloud-backend/.../ntrip/`）；真实 NTRIP caster 对端属生产阶段。
 - **缺陷闭环（F4）的复检与去重口径**：复检=真拍一张（复用 F1 captureAndLocate）+ 逐缺陷
   10m 同 kind 比对——**要求托管机已飞临缺陷点**（派飞属运维职责，工单不驱动飞控）；
   去重与复检是同一空间近似口径。报告导出 json/csv/md，PDF 属渲染层不在本轮。
