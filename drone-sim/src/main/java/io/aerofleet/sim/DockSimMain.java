@@ -34,6 +34,9 @@ public final class DockSimMain {
         String mqttUrl = null;
         String mqttUser = null;
         String mqttPassword = null;
+        String mqttCaCert = null;
+        String mqttClientCert = null;
+        String mqttClientKey = null;
 
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
@@ -47,13 +50,17 @@ public final class DockSimMain {
                 case "--mqtt-url" -> mqttUrl = next(args, ++i);
                 case "--mqtt-username" -> mqttUser = next(args, ++i);
                 case "--mqtt-password" -> mqttPassword = next(args, ++i);
+                case "--mqtt-ca-cert" -> mqttCaCert = next(args, ++i);
+                case "--mqtt-client-cert" -> mqttClientCert = next(args, ++i);
+                case "--mqtt-client-key" -> mqttClientKey = next(args, ++i);
                 default -> { /* 未知参数忽略：与 DroneSimMain 的宽松口径一致 */ }
             }
         }
         if (sn == null) {
             System.err.println("usage: dock --sn <SN> [--name N] [--http-port P] [--drone-sysid S]"
                     + " [--osd-url URL] [--osd-period-ms MS] [--temp-fixed C]"
-                    + " [--mqtt-url tcp://host:1883] [--mqtt-username U] [--mqtt-password P]");
+                    + " [--mqtt-url tcp://host:1883] [--mqtt-username U] [--mqtt-password P]"
+                    + " [--mqtt-ca-cert CA.pem] [--mqtt-client-cert C.pem] [--mqtt-client-key K.pkcs8.pem]");
             System.exit(2);
         }
 
@@ -67,7 +74,8 @@ public final class DockSimMain {
             // MQTT 模式：设备侧对端（官方 topic + 官方属性名），HTTP 仅留 /health、/osd
             DockSimCore core = new DockSimCore(droneSysid, tempFixed);
             try (DockSimMqttPeer peer = new DockSimMqttPeer(sn, core, mqttUrl,
-                    mqttUser, mqttPassword, osdPeriodMs);
+                    mqttUser, mqttPassword, osdPeriodMs,
+                    mqttCaCert, mqttClientCert, mqttClientKey);
                  DockSim http = new DockSim(sn, name, httpPort, osdUrl, osdPeriodMs,
                          droneSysid, tempFixed, false)) {
                 peer.start();

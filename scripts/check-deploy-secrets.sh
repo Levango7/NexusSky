@@ -165,6 +165,21 @@ else
     bad "H 渲染失败但原因不含 dock.mqtt.username（可能改坏了别的）：$(printf '%s' "$H_ERR" | head -2 | tr '\n' ' ')"
 fi
 
+# ---- J：mTLS 只给 client cert、不给 key ⇒ 必须被拒 ----
+J_ERR="$(helm template dock-mqtt-tls-half "$CHART" "${BASE_SETS[@]}" \
+        --set "dock.transport=mqtt" \
+        --set "dock.mqtt.brokerUrl=ssl://broker:8883" \
+        --set "dock.mqtt.tls.secretName=dock-tls" \
+        --set "dock.mqtt.tls.clientCertFile=client.crt" 2>&1 >/dev/null)"
+J_EXIT=$?
+if [ "$J_EXIT" -eq 0 ]; then
+    bad "J dock.mqtt.tls 只给 clientCertFile 竟然渲染成功——后端会在连接时才失败"
+elif printf '%s' "$J_ERR" | grep -q "clientKeyFile"; then
+    ok "J mTLS 只给证书不给私钥被拒，且错误点名 clientKeyFile"
+else
+    bad "J 渲染失败但原因不含 clientKeyFile（可能改坏了别的）：$(printf '%s' "$J_ERR" | head -2 | tr '\n' ' ')"
+fi
+
 # ---- I：外部 existingSecret ⇒ 不应再渲染 chart 自己的 Secret ----
 EXTERNAL_RENDER="$(helm template external-secret-probe "$CHART" \
         --set "existingSecret=pilot-external-secrets" 2>/tmp/nx-external.err)"

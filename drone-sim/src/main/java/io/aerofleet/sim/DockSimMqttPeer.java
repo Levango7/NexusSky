@@ -1,5 +1,6 @@
 package io.aerofleet.sim;
 
+import io.aerofleet.mavlink.security.PemSslContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -52,6 +53,9 @@ public final class DockSimMqttPeer implements AutoCloseable {
     private final String username;
     private final String password;
     private final long osdPeriodMs;
+    private final String caCertPath;
+    private final String clientCertPath;
+    private final String clientKeyPath;
 
     private MqttClient client;
     private final ScheduledExecutorService timer = Executors.newScheduledThreadPool(1, r -> {
@@ -62,12 +66,21 @@ public final class DockSimMqttPeer implements AutoCloseable {
 
     public DockSimMqttPeer(String sn, DockSimCore core, String brokerUrl,
                            String username, String password, long osdPeriodMs) {
+        this(sn, core, brokerUrl, username, password, osdPeriodMs, null, null, null);
+    }
+
+    public DockSimMqttPeer(String sn, DockSimCore core, String brokerUrl,
+                           String username, String password, long osdPeriodMs,
+                           String caCertPath, String clientCertPath, String clientKeyPath) {
         this.sn = sn;
         this.core = core;
         this.brokerUrl = brokerUrl;
         this.username = username;
         this.password = password;
         this.osdPeriodMs = Math.max(200, osdPeriodMs);
+        this.caCertPath = caCertPath;
+        this.clientCertPath = clientCertPath;
+        this.clientKeyPath = clientKeyPath;
         core.bindSn(sn);
     }
 
@@ -121,6 +134,15 @@ public final class DockSimMqttPeer implements AutoCloseable {
             if (password != null) {
                 opts.setPassword(password.toCharArray());
             }
+        }
+        boolean tls = hasText(caCertPath) || hasText(clientCertPath) || hasText(clientKeyPath);
+        if (tls && !brokerUrl.toLowerCase().startsWith("ssl://")) {
+            throw new IllegalStateException("MQTT TLS certificate paths require an ssl:// broker URL");
+        }
+        var socketFactory = PemSslContext.socketFactory(caCertPath, clientCertPath, clientKeyPath);
+        if (socketFactory != null) opts.setSocketFactory(socketFactory);
+        if (brokerUrl.toLowerCase().startsWith("ssl://")) {
+            opts.setHttpsHostnameVerificationEnabled(true);
         }
         client.connect(opts);
         SimLog.info("dock-sim-mqtt connected broker=" + brokerUrl + " sn=" + sn);
@@ -236,6 +258,10 @@ public final class DockSimMqttPeer implements AutoCloseable {
     /** 设备侧当前状态（e2e 断言用）。 */
     public String state() {
         return core.state();
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     @Override

@@ -3,8 +3,9 @@
 # 依据：DJI Cloud API 官方文档 dji-sdk/Cloud-API-Doc v1.18
 #       60.api-reference/20.dock-to-cloud/00.mqtt/00.topic-definition.md
 # 场景：cloud-backend（transport=mqtt）+ 本地 MQTT broker（docker mosquitto，
-#       **开启用户名/口令认证**）+ drone-sim 的 MQTT 设备侧对端（--mqtt-url）
-# 凭据：用户名固定、口令每次运行随机生成；只经环境变量注入后端，不进仓库/日志。
+#       **mTLS + 用户名/口令认证**）+ drone-sim 的 MQTT 设备侧对端（--mqtt-url）
+# 凭据：用户名固定、口令每次运行随机生成；CA/server/client 证书本次自签。
+# 后端口令只经环境变量注入；证书/私钥均不落仓库，只存在于本次运行临时目录。
 #
 # 断言目标：
 #   M1  broker 起得来（docker 可用）
@@ -30,6 +31,18 @@ $Root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $TempDir = Get-E2eTempDir
 $Fail = 0
 $script:CleanupActions = @()
+
+function Invoke-OpenSsl {
+    param([string[]]$Arguments)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'SilentlyContinue'
+    $output = & openssl @Arguments 2>&1 | Out-String
+    $rc = $LASTEXITCODE
+    $ErrorActionPreference = $prev
+    if ($rc -ne 0) {
+        throw "openssl 失败（exit=$rc）：$($Arguments -join ' ')`n$output"
+    }
+}
 
 # ---- 端口配置（避开 e2e-dock.ps1 用的 18099/18081/1883）----
 $BackendPort = if ($env:AF_BACKEND_PORT) { [int]$env:AF_BACKEND_PORT } else { 18199 }
@@ -96,13 +109,65 @@ try {
         "AF_MQTT_USER=$MqttUser",
         "AF_MQTT_PASSWORD=$MqttPassword"
     ) -Encoding ASCII
+    # 自签 CA + server/client 证书：只用于本次运行，测试 mTLS 全链；不落仓库。
+    if (-not (Get-Command openssl -ErrorAction SilentlyContinue)) {
+        throw 'openssl 不可用：TLS 腿需要 openssl 生成自签 CA/证书'
+    }
+    $tlsDir = Join-Path $TempDir 'af-dock-mqtt-tls'
+    if (Test-Path $tlsDir) { Remove-Item -Recurse -Force $tlsDir }
+    New-Item -ItemType Directory -Path $tlsDir | Out-Null
+    $script:CleanupActions += [scriptblock]::Create(
+        "try { Remove-Item -Recurse -Force '$tlsDir' 2>&1 | Out-Null } catch {}")
+    $caKey = Join-Path $tlsDir 'ca.key'
+    $caCrt = Join-Path $tlsDir 'ca.crt'
+    $serverKey = Join-Path $tlsDir 'server.key'
+    $serverCsr = Join-Path $tlsDir 'server.csr'
+    $serverCrt = Join-Path $tlsDir 'server.crt'
+    $clientKey = Join-Path $tlsDir 'client.key'
+    $clientCsr = Join-Path $tlsDir 'client.csr'
+    $clientCrt = Join-Path $tlsDir 'client.crt'
+    $caSrl = Join-Path $tlsDir 'ca.srl'
+    $serverExt = Join-Path $tlsDir 'server.ext'
+    $clientExt = Join-Path $tlsDir 'client.ext'
+    Set-Content -Path $serverExt -Value @(
+        'subjectAltName=IP:127.0.0.1,DNS:localhost',
+        'extendedKeyUsage=serverAuth'
+    ) -Encoding ASCII
+    Set-Content -Path $clientExt -Value 'extendedKeyUsage=clientAuth' -Encoding ASCII
+    Invoke-OpenSsl @('req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-nodes', '-days', '2',
+        '-keyout', $caKey, '-out', $caCrt, '-subj', '/CN=NexusSky-E2E-CA',
+        '-addext', 'basicConstraints=critical,CA:TRUE')
+    Invoke-OpenSsl @('req', '-newkey', 'rsa:2048', '-sha256', '-nodes',
+        '-keyout', $serverKey, '-out', $serverCsr, '-subj', '/CN=localhost')
+    Invoke-OpenSsl @('x509', '-req', '-in', $serverCsr, '-CA', $caCrt, '-CAkey', $caKey,
+        '-CAserial', $caSrl, '-CAcreateserial', '-out', $serverCrt, '-days', '2',
+        '-sha256', '-extfile', $serverExt)
+    Invoke-OpenSsl @('req', '-newkey', 'rsa:2048', '-sha256', '-nodes',
+        '-keyout', $clientKey, '-out', $clientCsr, '-subj', '/CN=nexussky-e2e')
+    Invoke-OpenSsl @('x509', '-req', '-in', $clientCsr, '-CA', $caCrt, '-CAkey', $caKey,
+        '-CAserial', $caSrl, '-out', $clientCrt, '-days', '2',
+        '-sha256', '-extfile', $clientExt)
+    foreach ($required in @($caCrt, $serverCrt, $serverKey, $clientCrt, $clientKey)) {
+        if (-not (Test-Path $required)) { throw "TLS 证书生成失败，缺少 $required" }
+    }
+    # Linux runner 上 openssl 默认把私钥写成 600；容器里的 mosquitto 用户读不到
+    # server.key 会直接退出（Windows 绑定挂载不暴露该权限，故本机此前是假绿）。
+    if ($IsLinux -or $IsMacOS) {
+        & chmod 644 $caCrt $serverCrt $serverKey $clientCrt $clientKey 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'chmod TLS 证书失败（broker 将读不到 key）' }
+    }
     Set-Content -Path $confPath -Value @(
-        'listener 1883',
+        'listener 8883',
         'allow_anonymous false',
         'password_file /mosquitto/config/passwd',
+        'cafile /mosquitto/config/tls/ca.crt',
+        'certfile /mosquitto/config/tls/server.crt',
+        'keyfile /mosquitto/config/tls/server.key',
+        'require_certificate true',
+        'use_identity_as_username false',
         'persistence false'
     ) -Encoding ASCII
-    Write-Host "  MQTT 认证：user=$MqttUser，password=运行时随机生成（不进日志/源码）"
+    Write-Host "  MQTT mTLS：user=$MqttUser，password=运行时随机生成；CA/客户端证书均为本次自签（不落仓库）"
     $existing = docker ps -a --filter "name=^/$DockerName$" --format '{{.Names}}' 2>$null
     if ($existing) {
         docker rm -f $DockerName 2>&1 | Out-Null
@@ -130,9 +195,11 @@ try {
     # 口令经 --env-file 交给容器，不进 docker 客户端命令行；文件读到后立刻删除。
     $cid = $null
     try {
-        $cid = docker run -d --rm --name $DockerName -p "${BrokerPort}:1883" `
+        # 不用 --rm：失败时保留容器以便 docker logs 取证；退出路径统一 docker rm -f。
+        $cid = docker run -d --name $DockerName -p "${BrokerPort}:8883" `
             --env-file $brokerEnvPath `
             -v "${confPath}:/mosquitto/config/mosquitto.conf:ro" `
+            -v "${tlsDir}:/mosquitto/config/tls:ro" `
             --entrypoint sh $brokerImage `
             -c 'mosquitto_passwd -b -c /mosquitto/config/passwd "$AF_MQTT_USER" "$AF_MQTT_PASSWORD" && chown mosquitto:mosquitto /mosquitto/config/passwd && chmod 640 /mosquitto/config/passwd && exec mosquitto -c /mosquitto/config/mosquitto.conf' `
             2>&1 | Out-String
@@ -146,23 +213,39 @@ try {
         "try { docker rm -f $DockerName 2>&1 | Out-Null } catch {}")
     Start-Sleep -Seconds 2
     $brokerAlive = docker ps --filter "name=^/$DockerName$" --format '{{.Names}}' 2>$null
+    if (-not $brokerAlive) {
+        $brokerLogs = docker logs $DockerName 2>&1 | Out-String
+        Write-Host "  broker 已退出，日志尾部：" -ForegroundColor Yellow
+        Write-Host (($brokerLogs -split "`n" | Select-Object -Last 12) -join "`n")
+    }
     Assert-True ([bool]$brokerAlive) "broker 容器在跑（$DockerName，宿主端口 $BrokerPort）"
 
-    # 认证门本身也要有证据：匿名连接必须被拒，带本次随机凭据必须能连。
-    # 匿名探针预期失败：Windows PowerShell 5.1 会把 native stderr 当 NativeCommandError。
-    # 临时把 ErrorActionPreference 降到 SilentlyContinue，再按退出码断言；期望失败
-    # 不应成为脚本的 terminating error。
+    # 认证门证据：① 无客户端证书 ⇒ TLS 握手被拒；② 有证书无口令 ⇒ 认证被拒；
+    # ③ 证书 + 本次随机口令 ⇒ 能连。期望失败会把 native stderr 当 NativeCommandError，
+    # 临时把 ErrorActionPreference 降到 SilentlyContinue，再按退出码断言。
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'SilentlyContinue'
-    docker exec $DockerName mosquitto_pub -h 127.0.0.1 -p 1883 `
-        -t 'af/e2e/auth-probe' -m 'anonymous' -q 1 2>&1 | Out-Null
-    $anonRc = $LASTEXITCODE
-    $ErrorActionPreference = $prevEap
-    Assert-True ($anonRc -ne 0) 'broker 拒绝匿名连接'
-    docker exec $DockerName mosquitto_pub -h 127.0.0.1 -p 1883 `
+    docker exec $DockerName mosquitto_pub -h 127.0.0.1 -p 8883 `
+        --cafile /mosquitto/config/tls/ca.crt `
+        -t 'af/e2e/auth-probe' -m 'no-client-cert' -q 1 2>&1 | Out-Null
+    $noCertRc = $LASTEXITCODE
+    docker exec $DockerName mosquitto_pub -h 127.0.0.1 -p 8883 `
+        --cafile /mosquitto/config/tls/ca.crt `
+        --cert /mosquitto/config/tls/client.crt `
+        --key /mosquitto/config/tls/client.key `
+        -t 'af/e2e/auth-probe' -m 'no-password' -q 1 2>&1 | Out-Null
+    $noPassRc = $LASTEXITCODE
+    docker exec $DockerName mosquitto_pub -h 127.0.0.1 -p 8883 `
+        --cafile /mosquitto/config/tls/ca.crt `
+        --cert /mosquitto/config/tls/client.crt `
+        --key /mosquitto/config/tls/client.key `
         -u $MqttUser -P $MqttPassword `
         -t 'af/e2e/auth-probe' -m 'authenticated' -q 1 2>&1 | Out-Null
-    Assert-True ($LASTEXITCODE -eq 0) 'broker 接受用户名/口令连接'
+    $authRc = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    Assert-True ($noCertRc -ne 0) 'broker 拒绝无客户端证书的 TLS 连接'
+    Assert-True ($noPassRc -ne 0) 'broker 拒绝有证书但无口令的连接'
+    Assert-True ($authRc -eq 0) 'broker 接受 mTLS + 用户名/口令连接'
 
     # ---- 2. 起后端（transport=mqtt，凭据只走环境变量）----
     Write-Host '[3/6] 启动 cloud-backend（transport=mqtt）...'
@@ -178,7 +261,10 @@ try {
             '--spring.datasource.url=jdbc:h2:mem:dock-mqtt-e2e;DB_CLOSE_DELAY=-1',
             '--aerofleet.security.jwt-secret=e2e-test-secret-0123456789abcdef0123456789abcdef',
             '--aerofleet.dock.transport=mqtt',
-            "--aerofleet.dock.mqtt-broker-url=tcp://127.0.0.1:$BrokerPort",
+            "--aerofleet.dock.mqtt-broker-url=ssl://127.0.0.1:$BrokerPort",
+            "--aerofleet.dock.mqtt-ca-cert-path=$caCrt",
+            "--aerofleet.dock.mqtt-client-cert-path=$clientCrt",
+            "--aerofleet.dock.mqtt-client-key-path=$clientKey",
             '--aerofleet.dock.command-timeout-ms=8000',
             '--aerofleet.dock.schedule-poll-ms=5000'
         ) -PassThru -RedirectStandardOutput $backendLog `
@@ -215,9 +301,12 @@ try {
         '-jar', $simJar, 'dock',
         '--sn', $DockSn, '--name', 'MQTT机巢',
         '--http-port', "$PeerHttpPort",
-        '--mqtt-url', "tcp://127.0.0.1:$BrokerPort",
+        '--mqtt-url', "ssl://127.0.0.1:$BrokerPort",
         '--mqtt-username', $MqttUser,
         '--mqtt-password', $MqttPassword,
+        '--mqtt-ca-cert', $caCrt,
+        '--mqtt-client-cert', $clientCrt,
+        '--mqtt-client-key', $clientKey,
         '--osd-period-ms', '2000'
     ) -PassThru -RedirectStandardOutput $peerLog `
         -RedirectStandardError (Join-Path $TempDir 'af-dock-mqtt-peer.err')

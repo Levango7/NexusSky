@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.dock;
 
+import io.aerofleet.mavlink.security.PemSslContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
@@ -107,7 +108,7 @@ public class MqttDockGateway implements DockGateway, MqttCallbackExtended {
                 props.getMqttBrokerUrl(), clientId);
     }
 
-    private MqttConnectOptions connectOptions() {
+    MqttConnectOptions connectOptions() {
         MqttConnectOptions opts = new MqttConnectOptions();
         opts.setAutomaticReconnect(true);
         opts.setCleanSession(true);
@@ -118,6 +119,14 @@ public class MqttDockGateway implements DockGateway, MqttCallbackExtended {
             if (props.getMqttPassword() != null) {
                 opts.setPassword(props.getMqttPassword().toCharArray());
             }
+        }
+        var tls = PemSslContext.socketFactory(
+                props.getMqttCaCertPath(), props.getMqttClientCertPath(), props.getMqttClientKeyPath());
+        if (tls != null) opts.setSocketFactory(tls);
+        if (props.getMqttBrokerUrl() != null
+                && props.getMqttBrokerUrl().toLowerCase().startsWith("ssl://")) {
+            // 即使没配私有 CA（用 JVM 默认 truststore），也要校验证书主机名/IP。
+            opts.setHttpsHostnameVerificationEnabled(true);
         }
         return opts;
     }

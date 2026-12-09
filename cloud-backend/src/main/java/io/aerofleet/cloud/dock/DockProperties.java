@@ -34,6 +34,11 @@ public class DockProperties {
     /** mqtt 凭据（可空；EMQX 等 Broker 常要求）。 */
     private String mqttUsername = "";
     private String mqttPassword = "";
+    /** 私有 CA（PEM，可多证书）；空=用 JVM 默认 truststore。 */
+    private String mqttCaCertPath = "";
+    /** 双向 TLS 客户端证书（PEM）与未加密 PKCS#8 私钥；两者必须同时给。 */
+    private String mqttClientCertPath = "";
+    private String mqttClientKeyPath = "";
 
     /** 命令超时（ms）：超时记 WARN 并返回 504，不自动置 FAULT。 */
     private int commandTimeoutMs = 5000;
@@ -68,6 +73,20 @@ public class DockProperties {
                     "aerofleet.dock.mqtt-password requires a non-blank aerofleet.dock.mqtt-username"
                             + "（Paho 会静默忽略没有 username 的 password）");
         }
+        boolean tls = hasText(mqttCaCertPath) || hasText(mqttClientCertPath) || hasText(mqttClientKeyPath);
+        if (tls && (mqttBrokerUrl == null || !mqttBrokerUrl.toLowerCase().startsWith("ssl://"))) {
+            throw new IllegalStateException(
+                    "MQTT TLS certificate paths require aerofleet.dock.mqtt-broker-url=ssl://..."
+                            + "（tcp:// 下证书不会生效，不能静默忽略）");
+        }
+        if (hasText(mqttClientCertPath) != hasText(mqttClientKeyPath)) {
+            throw new IllegalStateException(
+                    "aerofleet.dock.mqtt-client-cert-path 与 mqtt-client-key-path 必须同时配置");
+        }
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     public String getTransport() { return transport; }
@@ -82,6 +101,12 @@ public class DockProperties {
     public void setMqttUsername(String mqttUsername) { this.mqttUsername = mqttUsername; }
     public String getMqttPassword() { return mqttPassword; }
     public void setMqttPassword(String mqttPassword) { this.mqttPassword = mqttPassword; }
+    public String getMqttCaCertPath() { return mqttCaCertPath; }
+    public void setMqttCaCertPath(String v) { this.mqttCaCertPath = v; }
+    public String getMqttClientCertPath() { return mqttClientCertPath; }
+    public void setMqttClientCertPath(String v) { this.mqttClientCertPath = v; }
+    public String getMqttClientKeyPath() { return mqttClientKeyPath; }
+    public void setMqttClientKeyPath(String v) { this.mqttClientKeyPath = v; }
     public int getCommandTimeoutMs() { return commandTimeoutMs; }
     public void setCommandTimeoutMs(int commandTimeoutMs) { this.commandTimeoutMs = commandTimeoutMs; }
     public long getHeartbeatPeriodMs() { return heartbeatPeriodMs; }

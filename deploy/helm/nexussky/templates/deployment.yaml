@@ -1,6 +1,10 @@
 # NexusSky Deployments：cloud-backend + drone-sim + gcs-web
 # cloud-backend 探针走 /actuator/health/{readiness,liveness} 分组端点
 # （chart 不部署 redis，聚合端点会因 redis 分量 DOWN 恒 503，见 configmap 模板）
+{{- $dock := .Values.dock | default dict }}
+{{- $dockTransport := $dock.transport | default "sim" }}
+{{- $dockMqtt := $dock.mqtt | default dict }}
+{{- $dockTls := $dockMqtt.tls | default dict }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -90,12 +94,23 @@ spec:
             # readOnlyRootFilesystem 下 /tmp 必须可写（Spring/Tomcat 需要）
             - name: tmp
               mountPath: /tmp
+            {{- if and (eq $dockTransport "mqtt") $dockTls.secretName }}
+            # MQTT mTLS/私有 CA：Secret 里放 caFile/clientCertFile/clientKeyFile
+            - name: mqtt-tls
+              mountPath: /etc/nexussky/mqtt-tls
+              readOnly: true
+            {{- end }}
       volumes:
         - name: flight-logs
           persistentVolumeClaim:
             claimName: {{ include "nexussky.flightLogsFullname" . }}
         - name: tmp
           emptyDir: {}
+        {{- if and (eq $dockTransport "mqtt") $dockTls.secretName }}
+        - name: mqtt-tls
+          secret:
+            secretName: {{ $dockTls.secretName | quote }}
+        {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment

@@ -218,6 +218,31 @@ class MqttDockGatewayTest {
         assertThatThrownBy(props::validateMqttCredentials)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("mqtt-username");
+
+        // TLS 路径配在 tcp:// 下不会被 Paho 使用：必须拒绝，不能静默忽略。
+        props.setMqttPassword("");
+        props.setMqttUsername("");
+        props.setMqttBrokerUrl("tcp://broker:1883");
+        props.setMqttCaCertPath("/tmp/ca.pem");
+        assertThatThrownBy(props::validateMqttCredentials)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ssl://");
+
+        // 客户端证书与私钥必须成对；只给一半不能启。
+        props.setMqttBrokerUrl("ssl://broker:8883");
+        props.setMqttCaCertPath("");
+        props.setMqttClientCertPath("/tmp/client.pem");
+        props.setMqttClientKeyPath("");
+        assertThatThrownBy(props::validateMqttCredentials)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("mqtt-client-key-path");
+
+        // 即使没配私有 CA（走 JVM 默认 truststore），ssl:// 也必须校验证书 hostname/IP。
+        DockProperties sslOnly = new DockProperties();
+        sslOnly.setTransport("mqtt");
+        sslOnly.setMqttBrokerUrl("ssl://broker:8883");
+        MqttDockGateway sslGateway = new MqttDockGateway(MAPPER, sslOnly, null);
+        assertThat(sslGateway.connectOptions().isHttpsHostnameVerificationEnabled()).isTrue();
     }
 
     @Test

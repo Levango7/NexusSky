@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.dock;
 
+import io.aerofleet.mavlink.security.PemSslContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.eclipse.paho.client.mqttv3.IMqttAsyncClient;
@@ -92,6 +93,13 @@ public class MqttDockOsdListener implements MqttCallbackExtended {
             if (props.getMqttPassword() != null) {
                 opts.setPassword(props.getMqttPassword().toCharArray());
             }
+        }
+        var tls = PemSslContext.socketFactory(
+                props.getMqttCaCertPath(), props.getMqttClientCertPath(), props.getMqttClientKeyPath());
+        if (tls != null) opts.setSocketFactory(tls);
+        if (props.getMqttBrokerUrl() != null
+                && props.getMqttBrokerUrl().toLowerCase().startsWith("ssl://")) {
+            opts.setHttpsHostnameVerificationEnabled(true);
         }
         return opts;
     }

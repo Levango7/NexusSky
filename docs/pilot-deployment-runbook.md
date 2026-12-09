@@ -73,14 +73,23 @@
 | `AEROFLEET_DOCK_MQTT_BROKER_URL` | `tcp://broker:1883` 或 `ssl://broker:8883`；`mqtt` 时必填 |
 | `AEROFLEET_DOCK_MQTT_USERNAME` | broker 用户名；空=匿名 |
 | `AEROFLEET_DOCK_MQTT_PASSWORD` | broker 口令；只走 Secret，不写命令行 |
+| `AEROFLEET_DOCK_MQTT_CA_CERT_PATH` | 私有 CA PEM；空=JVM 默认 truststore |
+| `AEROFLEET_DOCK_MQTT_CLIENT_CERT_PATH` | mTLS 客户端证书 PEM（可选） |
+| `AEROFLEET_DOCK_MQTT_CLIENT_KEY_PATH` | mTLS 客户端私钥：**未加密 PKCS#8 PEM**（可选，须与证书成对） |
 
 当前边界：
-- 已用 **带用户名/口令认证的 mosquitto** 跑通真后端 `transport=mqtt` + 设备侧对端
-  （`scripts/e2e-dock-mqtt.ps1`，每次运行随机生成口令，不落仓库）。
-- `ssl://` 的 CA/客户端证书目前依赖 JVM 默认 truststore；真实机巢若要求私有 CA，
-  需要把 CA 导入运行镜像的 truststore 或在内网侧做 TLS 终止（当前 chart 未暴露
-  `mqtt-ca-cert` 参数，属已知部署边界）。
-- 机巢厂商固件字段差异、真实 OSD 时序/TLS/错误码仍需真机巢联调。
+- 已用 **自签 CA + 双向 TLS + 用户名/口令** 的 mosquitto 跑通真后端
+  `transport=mqtt` + 设备侧对端（`scripts/e2e-dock-mqtt.ps1`，16 条断言；证书与
+  口令每次运行随机生成，不落仓库）。
+- 证书路径配在 `tcp://` 下会启动失败（避免“以为开了 TLS 实际没有”）；只给
+  client cert/key 其中一半也会拒启。
+- `ssl://` 强制校验对端证书的 hostname/IP SAN（Paho
+  `setHttpsHostnameVerificationEnabled(true)`）；broker 证书 SAN 必须覆盖部署时
+  使用的主机名/IP，私有 CA 签发的“别的主机证书”也会被拒。
+- 加密私钥（PKCS#12/带口令 PKCS#8）不支持；先用
+  `openssl pkcs8 -topk8 -nocrypt` 转换。`client.crt` 若含中间证书，按
+  “叶证书在前、CA 在后”排列。机巢厂商固件字段差异、真实 OSD 时序/TLS
+  实现仍需真机巢联调。
 
 ## 4. Helm 部署
 
@@ -141,6 +150,32 @@ helm upgrade --install pilot deploy/helm/nexussky -n nexussky --create-namespace
 `existingSecret` 非空时 chart **不再渲染自己的 Secret**，Deployment 直接
 `envFrom` 该外部 Secret；Helm values 里只有名称和非敏感配置。
 
+mTLS / 私有 CA 另用一个 Secret（证书不是“口令”，但仍按密钥材料挂载）：
+
+```bash
+kubectl -n nexussky create secret generic nexussky-dock-mqtt-tls \
+  --from-file=ca.crt=/run/secrets/dock-ca.crt \
+  --from-file=client.crt=/run/secrets/dock-client.crt \
+  --from-file=client.key=/run/secrets/dock-client.pkcs8.key
+
+helm upgrade --install pilot deploy/helm/nexussky -n nexussky \
+  --set existingSecret=nexussky-pilot-secrets \
+  --set cloudBackend.springProfile=prod \
+  --set cloudBackend.regulatorSinkType=sim \
+  --set dock.transport=mqtt \
+  --set dock.mqtt.brokerUrl="ssl://mqtt.example.internal:8883" \
+  --set dock.mqtt.tls.secretName=nexussky-dock-mqtt-tls \
+  --set dock.mqtt.tls.caFile=ca.crt \
+  --set dock.mqtt.tls.clientCertFile=client.crt \
+  --set dock.mqtt.tls.clientKeyFile=client.key
+```
+
+（真实 UOM 时把 `regulatorSinkType` 改为 `uom` 并加 `regulator.uomBaseUrl`，
+与上一节一致；这里只演示机巢 TLS 追加项。）
+
+chart 把该 Secret 只读挂到 `/etc/nexussky/mqtt-tls`，并注入三个
+`AEROFLEET_DOCK_MQTT_*_PATH`。只做服务端认证时省略两个 client 参数即可。
+
 核对（只列键名，不打印值）：
 
 ```bash
@@ -156,14 +191,25 @@ kubectl -n nexussky get secret nexussky-pilot-secrets -o json | jq '.data | keys
 ```bash
 cd deploy/docker
 export AEROFLEET_DOCK_TRANSPORT=mqtt
-export AEROFLEET_DOCK_MQTT_BROKER_URL=tcp://mqtt.internal:1883
+export AEROFLEET_DOCK_MQTT_BROKER_URL=ssl://mqtt.internal:8883
 export AEROFLEET_DOCK_MQTT_USERNAME=nexussky-pilot
 export AEROFLEET_DOCK_MQTT_PASSWORD="$(secret-tool lookup service nexussky-dock-mqtt)"
+export AEROFLEET_DOCK_MQTT_CA_CERT_PATH=/etc/nexussky/mqtt-tls/ca.crt
+export AEROFLEET_DOCK_MQTT_CLIENT_CERT_PATH=/etc/nexussky/mqtt-tls/client.crt
+export AEROFLEET_DOCK_MQTT_CLIENT_KEY_PATH=/etc/nexussky/mqtt-tls/client.key
 export AEROFLEET_REGULATOR_SINK_TYPE=uom
 export AEROFLEET_REGULATOR_UOM_BASE_URL=https://uom-test.example
 export AEROFLEET_REGULATOR_API_KEY="$(secret-tool lookup service nexussky-uom-api)"
 docker compose config -q          # 先校验插值，不启动
-docker compose up -d
+
+# 证书目录用 override 只读挂载（主 compose 不默认把宿主机目录挂进后端）
+cat > compose.tls.yml <<'YAML'
+services:
+  cloud-backend:
+    volumes:
+      - ./mqtt-tls:/etc/nexussky/mqtt-tls:ro
+YAML
+docker compose -f docker-compose.yml -f compose.tls.yml up -d
 ```
 
 ## 5. 部署后验证（无真机部分）

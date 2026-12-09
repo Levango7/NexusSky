@@ -108,6 +108,13 @@ dock:
     username: ""
     # 口令非空时注入 Secret；空值不渲染该键。生产请用 --set 或密钥管理器，不要写进 values 文件。
     password: ""
+    # mTLS / 私有 CA：把 ca.crt（可选 client.crt/client.key）放进一个 Secret，
+    # chart 挂到 /etc/nexussky/mqtt-tls 并注入路径。只做服务端认证时留空客户文件名。
+    tls:
+      secretName: ""
+      caFile: "ca.crt"
+      clientCertFile: ""
+      clientKeyFile: ""
 
 # ---- gcs-web ----
 gcsWeb:
