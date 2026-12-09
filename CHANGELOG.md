@@ -1,5 +1,20 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(report): 运营报表按租户精确归属（计费计量前置）
+
+E6 运营报表（`OperationsReportService`）此前 `groupBy=tenant` 是 PoC 桩——
+`Sortie` 不携带 tenantId，全部计入 `unassigned`（注释自述「tenantId 精确归属属
+设备归属功能范畴」）。本笔关闭该桩：`Sortie` 携带 flight_log 帧上的 tenantId，
+`groupByTenant` 改为按租户精确分组（null 归 `unassigned`），报表可按租户输出
+架次/时长/里程/能耗——计费按租户计量的前置。
+
+测试 +2（`OperationsReportServiceTest`：Sortie 携带 tenantId、groupBy=tenant
+三租户分组）；cloud-backend 4165→4167、全仓 6430→6432。
+
+未纳入本笔（后续刀）：缺陷数计量（defect 域 tenantId 为 String，与 flight_log
+的 Integer 租户 ID 类型尚未统一，需先对齐口径）；持久化计量台账（覆盖 31 天
+内存窗口之外的历史）。
+
 ## [Unreleased] — feat(deploy): flight_log 分区切换「维护窗口」可重复演练脚本
 
 `docs/rollback-runbook.md §10` 与 `deploy/postgres/flight_log_partitioning.sql` 把切换
@@ -4046,7 +4061,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-05 共有 347 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-09 共有 348 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4538,7 +4553,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 347 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 348 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

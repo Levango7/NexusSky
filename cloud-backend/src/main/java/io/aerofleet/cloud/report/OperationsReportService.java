@@ -43,9 +43,10 @@ public class OperationsReportService {
         this.costPerHour = costPerHour;
     }
 
-    /** 一个架次（armed 连续帧段）的聚合结果。 */
-    record Sortie(int sysid, long startMs, long endMs, double minutes, double distanceKm,
-                  Integer batteryStart, Integer batteryEnd, int batteryUsed, String mainMode) {
+    /** 一个架次（armed 连续帧段）的聚合结果。tenantId 取自帧上租户标记。 */
+    record Sortie(int sysid, Integer tenantId, long startMs, long endMs, double minutes,
+                  double distanceKm, Integer batteryStart, Integer batteryEnd,
+                  int batteryUsed, String mainMode) {
     }
 
     // ------------------------------------------------------------------
@@ -117,7 +118,8 @@ public class OperationsReportService {
         int used = (bStart != null && bEnd != null) ? Math.max(0, bStart - bEnd) : 0;
         String mainMode = modeCount.entrySet().stream()
                 .max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse("UNKNOWN");
-        return new Sortie(sysid, startMs, endMs, Math.round(minutes * 1000) / 1000.0,
+        return new Sortie(sysid, first.getTenantId(), startMs, endMs,
+                Math.round(minutes * 1000) / 1000.0,
                 Math.round(km * 100) / 100.0, bStart, bEnd, used, mainMode);
     }
 
@@ -192,10 +194,12 @@ public class OperationsReportService {
     }
 
     private static Map<String, List<Sortie>> groupByTenant(List<Sortie> sorties) {
-        // tenant 维度需要帧上的 tenantId——Sortie 现未携带（PoC 诚实边界：
-        // 未归属/无租户标记的架次计入 unassigned；tenantId 精确归属属设备归属功能范畴）
+        // tenant 维度按帧上的 tenantId 精确归属；null（未归属/无租户标记）计入 unassigned。
         Map<String, List<Sortie>> out = new LinkedHashMap<>();
-        out.put("unassigned", new ArrayList<>(sorties));
+        for (Sortie s : sorties) {
+            String key = s.tenantId() == null ? "unassigned" : String.valueOf(s.tenantId());
+            out.computeIfAbsent(key, k -> new ArrayList<>()).add(s);
+        }
         return out;
     }
 
