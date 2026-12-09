@@ -10,14 +10,27 @@ import java.util.function.LongSupplier;
  * <ul>
  *   <li><b>流标识是三元组</b> {@code (linkId, systemId, componentId)}——同一 linkId 下不同
  *       源设备各自独立计时，只按 linkId 分桶会把两台机的时间戳混在一起误判；</li>
- *   <li>已见过的流：{@code timestamp} 必须<b>严格大于</b>上次值，相等即拒
- *       （旧实现用 {@code >=} 放行相等值，等于允许原帧重放一次）；</li>
+ *   <li>已见过的流：{@code timestamp} 必须<b>严格大于</b>上次值，<b>相等即拒</b>。
+ *       pymavlink 2.4.50 的判据是字面的
+ *       {@code if timestamp <= self.signing.stream_timestamps[stream_key]: return False}
+ *       （{@code pymavlink/dialects/v20/common.py} 的 {@code check_signature}），
+ *       即"相等"与"更旧"同样按重放拒绝——否则把同一帧原样重发一次即可通过，
+ *       重放防护形同虚设；</li>
  *   <li>新出现的流：允许落后本地时间<b>最多 60 秒</b>（48 位时间戳以 10 微秒为单位，
  *       即 {@link MavlinkSigner#REPLAY_WINDOW_TICKS} = 6,000,000 tick）。旧实现的阈值是
  *       500 tick，且单位口径都不对；</li>
  *   <li>48 位范围外的时间戳直接拒。</li>
  * </ul>
  * 时钟通过 {@link LongSupplier} 注入，便于把 60 秒窗口写成确定性测试。
+ *
+ * <p><b>历史包袱（如实记录）</b>：本类此前写的是"相等放行、仅回退拒绝"，与上面的
+ * 官方口径相反——类注释与实现自相矛盾，且相等放行等于允许原帧重放一次。
+ * 之所以一度放宽：当时发送端直接取墙钟时间戳（{@code UdpGateway} 的签名路径），
+ * 同一毫秒（=100 tick）内多帧会拿到相同值，被判重放导致遥测被大面积丢弃
+ * （实测 verified=613 / rejected=635）。**发送端已改为逐帧 +1**
+ * （{@link MavlinkSigner#nextTimestamp}），前提消失，接收端随之恢复官方口径。
+ * 跨实现证据见 {@code MavlinkSigningInteropTest}（向量由
+ * {@code scripts/mavlink-signing-interop-vectors.py} 用 pymavlink 生成）。
  */
 public class TimestampTracker {
 
@@ -61,13 +74,12 @@ public class TimestampTracker {
         Long last = lastTimestamps.get(key);
 
         if (last != null) {
-            if (timestamp < last) {
-                // 官方口径：只拒绝**更旧**的（"rejected if it is smaller"）。
-                // 相等的 timestamp 不是官方要求拒绝的形态；发送端历史实现直接取
-                // 墙钟时，同 tick 内多帧会拿到相同值，把它们全判重放曾导致大规模
-                // 遥测被拒。发送端现已按规范改为「每帧 +1」（MavlinkSigner#
-                // nextTimestamp），相等本不该再出现，但接收端不为此买单。
-                // 回退仍然拒绝——重放防护不因此减弱。
+            if (timestamp <= last) {
+                // 官方口径：**相等也拒**。pymavlink 2.4.50 的判据是
+                // `if timestamp <= stream_timestamps[stream_key]: return False`
+                // （pymavlink/dialects/v20/common.py::check_signature）——
+                // "相等"与"更旧"同样按重放拒绝，否则同一帧原样重发一次即可通过。
+                // 本实现此前写的是 `<`（相等放行），与自己的类注释也矛盾，已按官方口径改正。
                 return false;
             }
         } else if (timestamp + MavlinkSigner.REPLAY_WINDOW_TICKS < now) {

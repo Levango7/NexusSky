@@ -180,4 +180,72 @@
             </plugin>
         </plugins>
     </build>
+
+    <!--
+      发布 profile（2026-12-02 补齐，阶段 0 的 0-7）。
+
+      为什么放在 profile 里而不是直接写在 build 下：
+      gpg 插件与 distributionManagement 只在**发布时**才需要。写进默认构建的话，
+      ① 每次 mvn package 都要能解析 gpg 插件（离线构建直接失败）；
+      ② 普通开发者本地构建会被"找不到发布仓库"之类的无关配置干扰。
+      profile 激活与否由命令行决定，默认不激活 ⇒ 常规构建行为逐字节不变。
+
+      此前本仓库**没有**任何可用的发布配置：scripts/publish-maven.sh:141 调的是
+      `mvn deploy -P release`，而这里根本没有 release profile、也没有
+      maven-gpg-plugin / distributionManagement ⇒ 那条命令必然失败
+      （"profile not found"）。docs/RELEASE.md 还在让人"取消 pom.xml 里被注释的
+      maven-gpg-plugin / distributionManagement 的注释"——那些注释根本不存在。
+
+      真正的发布入口现在是 .github/workflows/release.yml（tag 触发）；
+      本 profile 是它调用的那一层。
+    -->
+    <profiles>
+        <profile>
+            <id>release</id>
+            <properties>
+                <!-- 发布仓库坐标：CI 用 -D 覆盖（见 release.yml 的 altDeploymentRepository），
+                     默认值指向 Maven Central 的 staging 形态；改仓库只改这一个属性。 -->
+                <release.repository.id>ossrh</release.repository.id>
+                <release.repository.url>https://s01.oss.sonatype.org/service/local/staging/deploy/maven2/</release.repository.url>
+                <!-- GPG 密钥与口令：CI 从 secrets 注入（-Dgpg.keyname / -Dgpg.passphrase）；
+                     缺省走环境变量，方便本地发布脚本复用同一套配置。 -->
+                <gpg.keyname>${env.GPG_KEY_ID}</gpg.keyname>
+                <gpg.passphrase>${env.GPG_PASSPHRASE}</gpg.passphrase>
+            </properties>
+
+            <distributionManagement>
+                <repository>
+                    <id>${release.repository.id}</id>
+                    <name>NexusSky Release Repository</name>
+                    <url>${release.repository.url}</url>
+                </repository>
+            </distributionManagement>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-gpg-plugin</artifactId>
+                        <version>${gpg-plugin.version}</version>
+                        <executions>
+                            <execution>
+                                <id>sign-artifacts</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>sign</goal>
+                                </goals>
+                                <configuration>
+                                    <!-- gpg 2.1+ 在无 TTY 的 CI 里必须走 loopback，
+                                         否则会卡在 pinentry 上等交互输入直到超时。 -->
+                                    <gpgArguments>
+                                        <arg>--pinentry-mode</arg>
+                                        <arg>loopback</arg>
+                                    </gpgArguments>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

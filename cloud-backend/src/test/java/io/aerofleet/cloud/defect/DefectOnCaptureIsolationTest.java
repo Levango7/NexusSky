@@ -66,6 +66,9 @@ class DefectOnCaptureIsolationTest {
             return d;
         });
         when(defects.findByStatusInOrderByCreatedAtDesc(any())).thenReturn(List.of());
+        // 去重按租户进行（不跨租户折叠）：本类观测归属 "tenant-1"
+        when(defects.findByTenantIdAndStatusInOrderByCreatedAtDesc(any(), any())).thenReturn(List.of());
+        when(defects.findByTenantIdIsNullAndStatusInOrderByCreatedAtDesc(any())).thenReturn(List.of());
     }
 
     private Map<String, Object> detection(String kind, double conf, double lat, double lon) {

@@ -60,16 +60,22 @@ if [ "$DRY_RUN" = false ]; then
     fi
     ok "gpg: $(gpg --version 2>&1 | head -1)"
 
-    if [ -z "$SONATYPE_USERNAME" ]; then
-        err "非 dry-run 模式需要 --sonatype-username 或 SONATYPE_USERNAME 环境变量"
+    # 仓库凭据不再从命令行/环境变量收：口令进命令行会留在进程列表与 shell history 里。
+    # 改为检查 ~/.m2/settings.xml 里有没有与 distributionManagement 同 id 的 server。
+    if [ ! -f "${HOME}/.m2/settings.xml" ]; then
+        err "找不到 ~/.m2/settings.xml —— 发布仓库凭据请写在那里（<server> 的 <id> 与 pom 的 distributionManagement 一致）"
         exit 1
     fi
-    if [ -z "$SONATYPE_PASSWORD" ]; then
-        err "非 dry-run 模式需要 --sonatype-password 或 SONATYPE_PASSWORD 环境变量"
+    if ! grep -q "<server>" "${HOME}/.m2/settings.xml"; then
+        err "~/.m2/settings.xml 里没有 <server> 条目 —— 无从取发布仓库凭据"
         exit 1
     fi
     if [ -z "$GPG_KEY_ID" ]; then
         err "非 dry-run 模式需要 --gpg-key-id 或 GPG_KEY_ID 环境变量"
+        exit 1
+    fi
+    if ! gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1; then
+        err "gpg keyring 里找不到密钥 $GPG_KEY_ID —— 请先 import（CI 的 release.yml 会自动 import）"
         exit 1
     fi
 fi
@@ -122,12 +128,16 @@ fi
 # ====== 3. GPG 签名 ======
 if [ "$DRY_RUN" = false ]; then
     step "GPG 签名"
-    echo "执行: mvn gpg:sign -Dgpg.keyId=$GPG_KEY_ID -DskipTests"
-    mvn gpg:sign -Dgpg.keyId="$GPG_KEY_ID" -DskipTests
+    # 走 release profile：gpg 插件在 sdk-java/pom.xml 的 release profile 里
+    # （sign-artifacts 绑在 verify 阶段）。此前这里直接调 `mvn gpg:sign`，
+    # 而插件只在 profile 内、默认构建根本不解析它 ⇒ 那条命令会因"插件未配置"而失败。
+    echo "执行: mvn -P release gpg:sign -Dgpg.keyname=$GPG_KEY_ID -DskipTests"
+    mvn -P release gpg:sign -Dgpg.keyname="$GPG_KEY_ID" -DskipTests
     if [ $? -ne 0 ]; then
         err "GPG 签名失败。请确认密钥 ID 正确且 GPG agent 可用。"
         echo "提示: 如果 GPG 提示输入密码，设置 GPG_TTY 环境变量:"
         echo "  export GPG_TTY=\$(tty)"
+        echo "或用 passphrase 方式：-Dgpg.passphrase=...（CI 的 release.yml 走这条）"
         exit 1
     fi
     ok "GPG 签名完成"
@@ -135,28 +145,29 @@ else
     step "GPG 签名（跳过 - dry-run 模式）"
 fi
 
-# ====== 4. 上传到 Sonatype OSSRH ======
+# ====== 4. 上传到 Maven 仓库 ======
 if [ "$DRY_RUN" = false ]; then
-    step "上传到 Sonatype OSSRH"
-    echo "执行: mvn deploy -DskipTests -Dsonatype.username=*** -Dsonatype.password=*** -P release"
+    step "上传到 Maven 仓库"
+    # 凭据走 ~/.m2/settings.xml 的 <server>（id 与 distributionManagement 的 <id> 一致），
+    # 不再用 -Dsonatype.username/password 传口令——命令行参数会进进程列表。
+    echo "执行: mvn deploy -P release（仓库凭据取自 ~/.m2/settings.xml）"
     mvn deploy -DskipTests \
-        -Dsonatype.username="$SONATYPE_USERNAME" \
-        -Dsonatype.password="$SONATYPE_PASSWORD" \
-        -P release
+        -P release \
+        -Dgpg.keyname="$GPG_KEY_ID"
     if [ $? -ne 0 ]; then
-        err "上传到 Sonatype OSSRH 失败"
+        err "上传到 Maven 仓库失败"
         echo "常见原因:"
-        echo "  1. 凭证错误 - 检查 sonatype-username/password"
-        echo "  2. GPG 签名未通过 - 检查密钥是否已上传到 keyserver"
-        echo "  3. POM 配置问题 - 确认 distributionManagement 已启用"
+        echo "  1. 凭证错误 - 检查 ~/.m2/settings.xml 里与 distributionManagement 同 id 的 server"
+        echo "  2. 仓库 URL 未配置 - 加 -Drelease.repository.url=<仓库地址>"
+        echo "  3. GPG 签名未通过 - 检查密钥是否已导入本机 keyring（gpg --list-secret-keys）"
+        echo "  4. POM 配置问题 - release profile 里应带 maven-gpg-plugin 与 distributionManagement（见 sdk-java/pom.xml）"
         exit 1
     fi
-    ok "上传到 Sonatype OSSRH 完成"
+    ok "上传到 Maven 仓库完成"
     echo ""
-    echo "下一步: 登录 https://s01.oss.sonatype.org/ 检查 staging 仓库"
-    echo "确认无误后点击 Release 完成发布"
+    echo "下一步: 若目标是 staging 形态的仓库，需在仓库后台确认并 release（见 docs/RELEASE.md）"
 else
-    step "上传到 Sonatype OSSRH（跳过 - dry-run 模式）"
+    step "上传到 Maven 仓库（跳过 - dry-run 模式）"
 fi
 
 # ====== 完成 ======

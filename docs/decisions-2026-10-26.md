@@ -59,6 +59,60 @@ e2e-rid.ps1、UOM 上报形状层）已按模拟器口径闭环；deadline 的**
 
 ---
 
+## 决策三：C5 第④步「动 prod」——**已翻到第 1 步 permissive**（2026-12-02）
+
+> 依据：`docs/评审报告 §5 阶段 0 的 0-4`（MAVLink v2 签名 prod 默认关闭）与
+> §2 A-15（prod 实签 HS256、RS256 名不副实）。本条目按上文「谁改谁负责」的规程追加：
+> 决策条目、钉现状的测试（`MavlinkSigningConfigurationTest.prodProfileStaysDisabled`
+> → `prodProfileIsPermissive`）、CHANGELOG 同笔改动。
+
+**结论（两件事，耦合在同一批改动里）**：
+
+1. **MAVLink v2 链路签名**：prod 从 `enabled=false` 翻到 **`enabled=true` +
+   `reject-unsigned=false`（第 1 步 permissive）**，密钥改为**无默认值**
+   （`${MAVLINK_SIGNING_SECRET_KEY}`）⇒ **未注入即启动失败**。
+2. **JWT 算法**：prod/staging 显式 `jwt.algorithm=RS256` 且**真的**用 RS256 签发
+   （`jwt.private-key` / `jwt.public-key` 由环境变量注入，均无默认值）；
+   `JwtTokenProvider` 在 prod 下**不再允许静默降级**成 HS256（缺密钥对 → 启动失败）。
+
+**为什么现在翻**（与 2026-10-26「保持关闭」的理由不同了）：
+
+- 那次决策的落点是"**本系统尚无 prod 机队**"，收益为 0、风险模型却要开始运转。
+  现在要的**不是**开 strict，而是把**默认值**改成安全的：链路层此前在生产上
+  **完全没有认证**（UDP 明文），而"关着"的好处只是"不用配密钥"，不是安全。
+- permissive 的失败模式是**良性**的：没配密钥的设备照常通信，只是记进
+  `aerofleet.signing.unsigned` 计数——这正是"谁还没配"的证据，也是第 2 步的判据。
+- 配置即事实：此前"配置说 RS256、实际签 HS256"是**名不副实**（对称密钥 ⇒ 所有实例
+  共享同一把秘密、换密钥即全员 token 失效）。把降级改成 fail-fast，不一致就不可能存在。
+
+**仍未满足的重开条件（如实记账，不假装已满足）**——`decisions-2026-10-26` 决策一的
+重开条件 1、2 **依然不满足**：
+
+| 重开条件 | 状态 |
+|---|---|
+| 1. 存在 prod 机队且每台设备密钥发放完成（`GET /api/v1/mavlink/signing/provisioning` 全部 VERIFIED） | ❌ 仍无 prod 机队 |
+| 2. permissive 运行 ≥7 天、unsigned 归零、看板/告警静默期就绪 | ❌ 刚翻开关，观察期未开始 |
+| 3. 回滚路径演练过一次 | ✅ 可用 staging 演练（关开关即回到"四个签名 bean 一概不创建"） |
+| 4. 维护窗口约定 | ⚠️ 需由运维在**首次注入密钥**的那个窗口执行 |
+
+⇒ **因此第 2 步（strict，`reject-unsigned=true`）不随本次改动落地**，
+仍按 `docs/signing-prod-rollout.md` §3 的条件单独拍板。
+本次只是把 prod 放到**第 1 步**，并让"密钥缺失 ⇒ 起不来"成为硬事实。
+
+**代价（如实写明）**：prod 现在**必须**注入
+`MAVLINK_SIGNING_SECRET_KEY`（或密钥库路径）、`AEROFLEET_JWT_PRIVATE_KEY`、
+`AEROFLEET_JWT_PUBLIC_KEY` 三个变量，否则**启动失败**（不是降级、不是告警）。
+`AEROFLEET_JWT_SECRET` 仍需保留——它除 HS256 外还是 **license 激活码的 HMAC 密钥**。
+CI 的 prod-profile 集成腿（`scripts/ci-integration-test.sh` Pass C）已同步注入。
+
+**回滚**：把 `mavlink.signing.enabled` 改回 false（或撤掉 `MAVLINK_SIGNING_SECRET_KEY`
+让它起不来）→ 签名四个 bean 一概不创建，行为与开启前逐字节一致；
+JWT 侧把 `jwt.algorithm` 显式改回 `HS256` 即恢复（**不要**靠"删掉密钥对"来回滚——
+那是启动失败，不是回滚）。详见 `docs/signing-prod-rollout.md` §4 与
+`docs/rollback-runbook.md`。
+
+---
+
 ## 附：本轮一并落账的裁决（详见 CHANGELOG 同日条目）
 
 - **--rtk 语义 → B 案（上界）**：改正数新鲜窗口内真的到了才报 5/6；已由 PR #169 交付

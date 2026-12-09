@@ -461,7 +461,9 @@ git push origin feature/spray-task-persistence
 
 ```cmd
 :: 开发模式启动后端
-java -jar cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev
+# 产物文件名带版本号（版本由 scripts/set-release-version.py 统一管理），
+# 用 scripts/ci-jars.sh 取路径，避免文档一改版本就过期
+java -jar "$(bash scripts/ci-jars.sh | sed -n 's/^BACKEND_JAR=//p')" --spring.profiles.active=dev
 ```
 
 ## 8. 项目约定

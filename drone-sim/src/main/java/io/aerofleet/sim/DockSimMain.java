@@ -7,13 +7,13 @@ import java.util.concurrent.CountDownLatch;
  *
  * <pre>
  * # HTTP 回环模式（默认）：云端 transport=sim
- * java -jar aerofleet-drone-sim-0.1.0-SNAPSHOT-shaded.jar dock \
+ * java -jar aerofleet-drone-sim-*-shaded.jar dock \
  *      --sn DOCK-001 [--name "A区机巢"] [--http-port 18081] \
  *      [--drone-sysid 9] [--osd-url http://127.0.0.1:18099/api/v1/docks/osd] \
  *      [--osd-period-ms 5000] [--temp-fixed 75]
  *
  * # MQTT 模式：云端 transport=mqtt（设备侧按 DJI 官方 topic/属性名上报）
- * java -jar aerofleet-drone-sim-0.1.0-SNAPSHOT-shaded.jar dock \
+ * java -jar aerofleet-drone-sim-*-shaded.jar dock \
  *      --sn DOCK-001 --mqtt-url tcp://127.0.0.1:1883 \
  *      [--mqtt-username U] [--mqtt-password P] [--osd-period-ms 2000]
  * </pre>

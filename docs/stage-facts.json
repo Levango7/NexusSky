@@ -37,12 +37,13 @@
     },
     {
       "id": "mavlink_signing",
-      "label": "MAVLink 签名（与官方逐字节对等，出厂默认关闭）",
+      "label": "MAVLink 签名（与官方逐字节对等；prod 自 2026-12-02 起默认开启，第 1 步 permissive）",
       "status": "done",
       "in_gap_table": true,
       "doc_key": "MAVLink 签名",
       "evidence": [
-        {"kind": "file_contains", "path": "cloud-backend/src/main/resources/application-prod.properties", "text": "mavlink.signing.enabled=false"}
+        {"kind": "file_contains", "path": "cloud-backend/src/main/resources/application-prod.properties", "text": "mavlink.signing.enabled=true"},
+        {"kind": "file_contains", "path": "cloud-backend/src/main/resources/application-prod.properties", "text": "mavlink.signing.reject-unsigned=false"}
       ],
       "contradicting_phrases": ["MAVLink 签名未实现"]
     },

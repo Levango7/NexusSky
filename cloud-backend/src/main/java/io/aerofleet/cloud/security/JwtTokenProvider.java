@@ -175,16 +175,51 @@ public class JwtTokenProvider {
                 this.decoder = NimbusJwtDecoder.withPublicKey(pubKey).build();
                 this.header = JwsHeader.with(SignatureAlgorithm.RS256).keyId("aerofleet").build();
             } else {
-                // 回退到 HS256
-                log.warn("jwt.algorithm=RS256 但未配置 RSA 密钥也未启用 jwt.generate-keys，回退到 HS256 模式");
+                // RS256 但没有可用的 RSA 密钥对（完全没配，或只配了一半）。
+                //
+                // prod：**fail-fast**——配置写着 RS256、实际签发 HS256，就是"名不副实"：
+                // 对称密钥意味着所有实例共享同一把秘密（多实例无法各自验签），
+                // 且换密钥即全员 token 失效。宁可启动失败，也不要在生产上跑着一个
+                // "配置说是 A、实际是 B"的东西——那种不一致只能靠翻日志发现。
+                // 确实要用 HS256 的部署请**显式**写 jwt.algorithm=HS256。
+                if (isProduction(activeProfiles)) {
+                    throw new IllegalStateException(
+                            "jwt.algorithm=RS256 但未配置完整的 RSA 密钥对"
+                                    + "（需要 jwt.private-key 与 jwt.public-key）；"
+                                    + "生产环境不允许静默降级为 HS256"
+                                    + "（如确实要用 HS256，请显式设置 jwt.algorithm=HS256）");
+                }
+                // 非 prod：回退 HS256（开发便利），日志明确写出"实际算法不是配置写的那个"
+                log.warn("jwt.algorithm=RS256 但未配置 RSA 密钥也未启用 jwt.generate-keys，"
+                        + "回退到 HS256 模式（仅非生产 profile 允许；"
+                        + "生产环境会直接启动失败）");
                 String effectiveSecret = resolveSecret(secret, legacySecret);
                 initHs256(effectiveSecret);
             }
         } else {
-            // HS256 模式
+            // HS256 模式（显式选择）
             String effectiveSecret = resolveSecret(secret, legacySecret);
             initHs256(effectiveSecret);
         }
+    }
+
+    /**
+     * 是否处于生产 profile。
+     *
+     * <p>用 {@code contains} 而非 {@code equals}：{@code prod,observability} 是完全合法的
+     * profile 串（多实例部署常同时开观测栈），写成 {@code equals} 会让守卫在最需要它的
+     * 场景里失效——与 {@code jwt.generate-keys} 的 prod 禁令同一口径。
+     */
+    private static boolean isProduction(String activeProfiles) {
+        if (activeProfiles == null) {
+            return false;
+        }
+        for (String p : activeProfiles.split(",")) {
+            if ("prod".equalsIgnoreCase(p.trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ───────────────────────── 私有初始化方法 ─────────────────────────

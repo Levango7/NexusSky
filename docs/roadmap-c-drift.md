@@ -90,9 +90,11 @@ MAVLink v2 签名的 13 字节数据块是 `linkId(1) | timestamp(6) | signature
    > `enabled=true` + `reject-unsigned=false` 演练（用来回答"在网设备到底签没签"，
    > 实测 `verified=1259 rejected=0`，期间先修掉了 timestamp 非单调导致的 635 条误拒），
    > 确认无对象靠"不拒未签名"兜底后收紧为 `reject-unsigned=true`（strict）。
-   > prod 仍是 `false`，第三步待拍板。
+   > **2026-12-02 进展**：**prod 也翻了**，但只翻到第 1 步 permissive
+   > （`enabled=true` + `reject-unsigned=false`，密钥无默认值 ⇒ 未注入即启动失败）；
+   > strict（第 2 步）仍不落地，条件见 `docs/signing-prod-rollout.md` §3。
    > 两个决策姿态由 `MavlinkSigningConfigurationTest.stagingProfileAssemblesStrict`
-   > 与 `prodProfileStaysDisabled` 钉死。
+   > 与 `prodProfileIsPermissive` 钉死。决策条目见 `docs/decisions-2026-10-26.md` 决策三。
 
 ---
 

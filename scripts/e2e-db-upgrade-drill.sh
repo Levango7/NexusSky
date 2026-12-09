@@ -53,10 +53,16 @@ REDIS_PORT="${REDIS_PORT:-6379}"
 BACKEND_PORT="${BACKEND_PORT:-18095}"   # 阶段二（升到 HEAD）用的端口
 OLD_BACKEND_PORT="${OLD_BACKEND_PORT:-18094}"  # 阶段一（只迁到 V20）用的端口
 DRILL_PORT="${DRILL_PORT:-$BACKEND_PORT}"
-JAR="cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar"
+JAR="$(bash "$ROOT/scripts/ci-jars.sh" | sed -n 's/^BACKEND_JAR=//p' || true)"
 LOG_DIR="${LOG_DIR:-/tmp/nexussky-upgrade-drill}"
 BOOTSTRAP_PASSWORD="${BOOTSTRAP_PASSWORD:-DrillAdmin-Passw0rd!}"
 JWT_SECRET="${JWT_SECRET:-drill-only-jwt-secret-0123456789abcdefghi}"
+# prod 自 2026-12-02 起显式 RS256：jwt.private-key / jwt.public-key 无默认值，缺失即启动失败；
+# mavlink.signing 转 permissive 后 secret-key 同样无默认值。演练现场生成一次性密钥对，
+# 只在本进程内使用（不落盘、不进日志）。
+RSA_PRIV_PEM="${RSA_PRIV_PEM:-$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null)}"
+RSA_PUB_PEM="${RSA_PUB_PEM:-$(printf '%s' "$RSA_PRIV_PEM" | openssl pkey -pubout 2>/dev/null)}"
+MAVLINK_SIGNING_KEY="${MAVLINK_SIGNING_KEY:-drill-signing-key-0123456789abcdef}"
 ENC_KEY="${ENC_KEY:-drill-only-encryption-key-0123456789abcdef}"
 OLD_VERSION="${OLD_VERSION:-20}"          # 演练的"老版本"停在哪一版
 # 演练的"新版本"到哪一版 = 迁移目录里的最高版本号（本脚本语义就是"升到 HEAD"）。
@@ -110,6 +116,9 @@ launch_backend() {   # $1=额外参数  $2=端口；**只起进程不等就绪**
     --aerofleet.security.users=admin:admin \
     --aerofleet.security.bootstrap-admin-tenant-id="${BOOTSTRAP_TENANT_ID:-2}" \
     --aerofleet.security.jwt-secret="$JWT_SECRET" \
+    --jwt.private-key="$RSA_PRIV_PEM" \
+    --jwt.public-key="$RSA_PUB_PEM" \
+    --mavlink.signing.secret-key="$MAVLINK_SIGNING_KEY" \
     --aerofleet.encryption.key="$ENC_KEY" \
     --aerofleet.udp-port=14570 \
     --aerofleet.drone-port=14571 \
@@ -185,9 +194,11 @@ mkdir -p "$LOG_DIR"
 # 「整段历史平移一个时区偏移」（V29 的注释里写过这个操作约束）。
 export PGOPTIONS="-c timezone=UTC"
 require java
+require openssl
 require curl
 require psql
 require pg_dump
+[ -n "$JAR" ] || { say "  [FAIL] 找不到 cloud-backend 产物 jar（cloud-backend/target 下没有 aerofleet-cloud-backend-*.jar）"; exit 2; }
 [ -f "$JAR" ] || { say "  [FAIL] 找不到 $JAR（先 mvn -B -pl cloud-backend -am package -DskipTests）"; exit 2; }
 
 step "0/7 前置"

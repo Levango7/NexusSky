@@ -4046,13 +4046,478 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-05 共有 339 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-05 共有 347 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
 > 附注 tag，`git tag -n99 vX.Y.Z` 可读该版 release notes）。下表为版本索引。
 
 
+
+## [Unreleased] — feat(release): 打通 tag 触发的发布链路（构建 → GPG 签名 → 部署 → GitHub Release + SBOM）
+
+本批修评审报告 §5 阶段 0 的 **0-7**。修复前的实测事实：
+
+| 事实 | 证据 |
+|---|---|
+| `ci.yml` 的 33 个 job 里**没有一个是发布 job** | `publish-maven.sh` / `publish-pypi.sh` 在 ci.yml 中命中 0 次 ⇒ 发布 100% 人工、无审计、无凭据托管 |
+| `sdk-java/pom.xml` **没有** `maven-gpg-plugin` / `distributionManagement` / `release` profile | `scripts/publish-maven.sh:141` 调 `mvn deploy -P release` ⇒ **必然失败**（profile not found） |
+| `docs/RELEASE.md` 描述的"取消 pom 里被注释的插件的注释"**根本不存在** | 手册是假的；发布手册与仓库状态对不上 |
+
+### ① `sdk-java/pom.xml` 补齐发布配置
+
+新增 `release` profile（含 `maven-gpg-plugin` 与 `distributionManagement`）+ 根 pom 的
+`gpg-plugin.version` 版本台账。
+
+**放在 profile 里而不是默认 build 下的理由**：gpg 插件与仓库坐标只在发布时需要；
+写进默认构建的话，① 离线构建会因解析不到插件而失败；② 本地开发会被无关的发布配置干扰。
+profile 不激活 ⇒ 常规构建行为逐字节不变（已实测：离线 `mvn -o -pl sdk-java -am package` 照常 BUILD SUCCESS）。
+
+### ② 新增 `.github/workflows/release.yml`（tag 触发，唯一入口）
+
+```
+push tag vX.Y.Z
+ → 版本校验（tag ↔ 各 pom/Python SDK 逐字一致，不一致就在构建前失败）
+ → 构建（Java SDK + Python wheel/sdist）
+ → 导入 GPG 私钥（secrets，base64；用裸 gpg 而非第三方 action，少一个供应链面）
+ → mvn -P release deploy（签名 + 部署；凭据走 ~/.m2/settings.xml，不进命令行）
+ → SBOM（CycloneDX，复用 ci.yml 里已钉版本的 trivy-action v0.36.0，不引新 action）
+ → GitHub Release（附 jar / sources / javadoc / .asc / wheel / sdist / sbom）
+```
+
+纪律沿用本仓既有约定：第三方 action 一律**钉版本**（不用浮动 major ref）、
+凭据只走 secrets + settings.xml（**不进命令行**——命令行参数会留在进程列表与 shell history）。
+
+### ③ 两条新门禁（把"发布配置缺失"从"真发布那天才炸"变成"CI 就红"）
+
+| 脚本 | 作用 |
+|---|---|
+| `scripts/check-release-version.py` | tag ↔ 版本一致性（`--tag vX.Y.Z`）与各处版本自洽（`--check`）；带 `--self-test` |
+| `scripts/check-release-config.py` | release profile 必须**同时**带 gpg 插件与 distributionManagement；gpg 版本必须走版本台账；release.yml 必须存在、必须接版本校验、trivy-action 必须钉版本；带 `--self-test` |
+
+第二条门禁的由来：本批做变异检查时发现，**去掉 `distributionManagement` 后没有任何现有门禁会红**
+——常规构建不需要发布配置，所以"发布配置缺失"在 CI 上是全绿的。这正是本仓反复吃过亏的形态。
+
+### ④ `scripts/publish-maven.sh` 与 `docs/RELEASE.md` 改成与现实一致
+
+- 脚本：签名改走 `-P release`（此前直接 `mvn gpg:sign`，而插件只在 profile 内、默认构建
+  根本不解析它 ⇒ 那条命令会因"插件未配置"而失败）；凭据改从 `~/.m2/settings.xml` 取
+  （此前用 `-Dsonatype.password=...`，**口令进命令行 = 进进程列表**）。
+- 手册：重写为"CI 是唯一入口 + 本地等价操作"，并把"取消注释"那段假说明删掉。
+
+### 验证
+
+* `mvn -o -pl sdk-java -am package` 离线通过（发布配置不进默认构建）。
+* `scripts/publish-maven.sh --dry-run` 全流程走通。
+* 两条新脚本的 `--self-test` 通过；`check-release-config.py` 能抓到"去掉 distributionManagement"这个变异。
+* `ci.yml` / `release.yml` YAML 解析通过。
+* **未做实测**：没有真实的 GPG 密钥与仓库凭据，**没有真跑一次发布**（签名/部署/Release 创建）。
+  验证到的是：配置齐备性门禁、版本校验逻辑、脚本 dry-run、YAML 合法性与自测这四层。
+
+---
+
+## [Unreleased] — fix(ci): .dockerignore 移到仓库根并去掉 deploy 规则，新增构建上下文体积门禁（≤30MB）
+
+本批修评审报告 §5 阶段 0 的 **0-6**。
+
+### ① `.dockerignore` 从 `deploy/docker/` 挪到仓库根
+
+**修复前的实测事实**：Docker **只读构建上下文根目录**的 `.dockerignore`，而本仓的构建上下文
+是**仓库根**（`ci.yml` 的 `docker build ... .`、`deploy/docker/docker-compose.yml` 的
+`context: ../..`）⇒ 放在 `deploy/docker/` 下的那份清单**从未生效**。每次构建实际传输：
+
+| 内容 | 体积 |
+|---|---|
+| `gcs-web/node_modules` | ≈170 MB |
+| 各模块 `target/` | ≈190 MB |
+| `.git` | ≈62 MB |
+| `.coord/`（本机 agent 协作态，gitignore 了但 dockerignore 没写） | ≈17 MB |
+| **合计** | **≥250 MB**，且 CI 的三个镜像**各传一次** |
+
+现在清单在仓库根 ⇒ **实测构建上下文 15.7 MB / 2011 个文件**（降幅约 94%）。
+
+**同时删掉清单里的 `deploy` 规则**：三个 Dockerfile 都要从 `deploy/docker/` 取文件
+（`COPY deploy/docker/maven-settings.xml`、`COPY deploy/docker/nginx.conf`）。
+那条规则此前因为清单从不生效而没炸；一旦挪到根目录生效，它会让这两个 COPY 直接失败——
+属于"挪位置时必须一起处理"的连带项。
+
+清单另补了此前漏掉的本地态：`.coord`、`**/__pycache__`、`**/.pytest_cache`、
+`**/test-results`、`**/.e2e-logs`、`**/shots`、CHANGELOG.md（1.1MB，镜像不需要）。
+
+### ② 新增构建上下文体积门禁（`scripts/check-docker-context-size.py`）
+
+按 `.dockerignore` 的语义算出**实际会进上下文**的体积，超过上限即失败，并打印体积
+占比前几名（可直接定位是哪个目录）。上限 30MB，接在 CI 的 `docker-build` job
+**构建之前**——超限就立刻失败，不白跑三次镜像构建。
+
+脚本自带 `--self-test`（合成夹具：node_modules 必须被排除、超限必须拦、缺
+`.dockerignore` 必须报错），CI 里两个都跑。
+
+### 验证
+
+* 本机实测：修复前 ≥250MB → 修复后 **15.7MB**（≤30MB 上限）。
+* 三个 Dockerfile 所需的输入（`deploy/docker/maven-settings.xml`、
+  `deploy/docker/nginx.conf`、`gcs-web/package*.json`、各模块 `src` 与 `pom.xml`）
+  **逐项确认仍在上下文里**——删掉 `deploy` 规则后它们没被误排除。
+* `check-selftest-coverage.py` 门禁通过（新脚本提供 `--self-test` 且已被 CI job 引用）。
+
+---
+
+## [Unreleased] — fix(deploy): 全部工作负载补 preStop + terminationGracePeriodSeconds，drone-sim 补就绪/存活探针（+4 例）
+
+本批修评审报告 §5 阶段 0 的 **0-5**（架构问题 A-4 的部署侧一半）。修复前的实测事实：
+`deploy/**` 全量清单里 {@code preStop} 与 {@code terminationGracePeriodSeconds}
+**命中数都是 0**，而 drone-sim 在 k8s 与 helm 两侧**一个探针都没有**。
+
+### ① 应用侧补上真正的优雅停机（否则 preStop 只是装饰）
+
+`application.properties` 新增：
+- `server.shutdown=graceful`——默认（immediate）收到 SIGTERM 就断连接：在途 REST 被截断、
+  WebSocket 会话被硬断、飞行日志 JSONL 丢尾行；
+- `spring.lifecycle.timeout-per-shutdown-phase=20s`——"最多等多久"的上限。
+
+### ② 全部工作负载补 preStop + 宽限期
+
+| 工作负载 | preStop | 宽限期 |
+|---|---|---|
+| cloud-backend | `sleep N`（先让 Service endpoint 摘除传播，再由 SIGTERM 触发上面的优雅退出） | 60s |
+| gcs-web (nginx) | `nginx -s quit 2>/dev/null \|\| true; sleep N`（`\|\| true` 是为了不让 preStop 报错把容器卡到宽限期末） | 30s |
+| drone-sim | `sleep N`（让在途 UDP 帧发完） | 30s |
+| postgres (StatefulSet) | `pg_ctl -D "$PGDATA" -m fast -w -t 30 stop`（刷 WAL 并干净关库；默认 SIGTERM 下"库在关、后端还在连"的窗口不受控） | 60s |
+
+宽限期的取值原则：**> preStop 睡眠 + Spring phase timeout(20s)**，否则容器仍会被 SIGKILL——
+那正是要避免的"硬断"。helm 侧全部参数化（`preStopSleepSeconds` / `terminationGracePeriodSeconds`）。
+
+### ③ drone-sim 补探针
+
+打 truth HTTP 的 `/health`（`TargetStateServer` 提供，恒 200，httpGet 由 kubelet 直接发起，
+容器内不需要装 curl/wget）：readiness / liveness / startup 三件套。
+
+**为什么必须有**：drone-sim 是后端**做设备发现**的依赖（它发 HEARTBEAT，后端据此学到路由）。
+没有探针 ⇒ 它挂了/半挂了后端仍显示"在线"，故障表现为"机列表空、状态不更新"，
+**没有任何自动摘除或重启**——值班的人只能靠"数据怎么不来了"倒推。
+
+### ④ 部署清单门禁（新增 `DeployLifecyclePolicyTest`，4 例）
+
+直接读 `deploy/k8s/*.yaml` 与 `deploy/helm/nexussky/templates/*.yaml`，钉住：
+① 每个 Deployment/StatefulSet 都必须有 `preStop` 与 `terminationGracePeriodSeconds`；
+② drone-sim 两侧都必须有 readiness/liveness/startup 探针；③ 宽限期必须大于
+preStop 睡眠 + Spring phase timeout。**没有这道门禁，"补了 preStop"会在下一次
+改清单时被无声删掉**——这类清单漂移正是本仓反复吃过亏的形态。
+
+### 测试
+
+* 全量 `mvn verify`：cloud-backend **4035**（+4），全仓 **6252/6252**，766 个测试类，
+  0 失败/错误/跳过，JaCoCo 门禁通过，BUILD SUCCESS。
+* 变异检查：删掉 k8s 侧 drone-sim 的 readinessProbe ⇒ `DeployLifecyclePolicyTest` 转红。
+* `helm template` 渲染验证：三个 Deployment + 内置 PG StatefulSet 均渲染出
+  `terminationGracePeriodSeconds` 与 `preStop`；`deploy/k8s/*.yaml` 全部 PyYAML 解析通过。
+
+---
+
+## [Unreleased] — fix(deploy): 占位串统一为 REPLACE_WITH_<部署变量名>，守卫报错同时点名属性与部署变量（+8 例）
+
+本批是 0-4 的**第三步**：前两步把 prod 的 JWT 密钥对与签名口令改成必填、并接进了占位凭据守卫；
+本批解决剩下的一件事——**运营方看到的那串占位串，和报错里点名的那个名字，是不是同一个东西**。
+
+### ① 占位串命名统一（helm ≡ k8s，逐字相同）
+
+此前两侧各写各的：`REPLACE_WITH_STRONG_JWT_SECRET_AT_LEAST_32_CHARS`、
+`REPLACE_WITH_JWT_PRIVATE_KEY_PKCS8`、`REPLACE_WITH_DB_PASSWORD` ……
+现在一律取 **`REPLACE_WITH_<部署环境变量名>`**：
+
+| 凭据 | 统一后的占位串（helm 与 k8s 逐字相同） |
+|---|---|
+| JWT secret（license HMAC） | `REPLACE_WITH_AEROFLEET_JWT_SECRET` |
+| JWT RS256 私钥 | `REPLACE_WITH_AEROFLEET_JWT_PRIVATE_KEY` |
+| JWT RS256 公钥 | `REPLACE_WITH_AEROFLEET_JWT_PUBLIC_KEY` |
+| 凭据加密密钥 | `REPLACE_WITH_AEROFLEET_ENCRYPTION_KEY` |
+| MAVLink 签名口令 | `REPLACE_WITH_MAVLINK_SIGNING_SECRET_KEY` |
+| DB 口令 | `REPLACE_WITH_SPRING_DATASOURCE_PASSWORD` |
+
+**为什么值得单独做**：占位串正是运营方要照着替换的东西。串里写着环境变量名，
+"该设哪个变量"就不用心算映射；两侧逐字相同 ⇒ grep 一次就能同时定位两处。
+k8s 清单里的历史别名键 `AEROFLEET_SECURITY_JWT_SECRET` **共用主键的占位串**
+（它与 `AEROFLEET_JWT_SECRET` 是同一个口令的两个注入名）⇒ 看到同一个串就知道
+两个键要填**同一个值**，而不是以为是两把不同的密钥。
+
+### ② 守卫报错同时点名属性名与部署变量名
+
+运维手上有的是 `deploy/k8s/secret.yaml` 里的**环境变量名**，后端只认**属性名**；
+只报属性名就得自己做一次映射。`DeploymentSecretsGuard` 现在带一张
+property → 部署变量 的映射表，报错形如：
+
+> 部署凭据未替换：属性 'jwt.private-key'（部署变量 AEROFLEET_JWT_PRIVATE_KEY）仍是仓库内公开的占位串…
+
+helm 侧的门禁报错（`templates/secret.yaml`）同步带上部署变量名 ⇒ **两侧口径一致**。
+
+### ③ 跨清单一致性门禁（新增 `DeployPlaceholderNamingTest`，4 例）
+
+它直接读 `deploy/helm/nexussky/values.yaml` 与 `deploy/k8s/secret.yaml` 逐字比对：
+① k8s 每个占位串 = `REPLACE_WITH_<该行环境变量名>`（别名键用主键的）；
+② helm 每个占位串 = `REPLACE_WITH_<对应环境变量名>`（按 values 键 → 环境变量名映射）；
+③ **两侧占位串集合逐字相同**；④ 前缀规范自洽。
+
+**这条门禁当场抓到一处真实不一致**：别名键 `AEROFLEET_SECURITY_JWT_SECRET` 的占位串
+原先写成了它自己的名字（与主键不同串）——已按"别名共用主键占位串"改正。
+
+### 测试
+
+* `DeploymentSecretsGuardTest` 新增 2 例（报错同时点名属性与部署变量；命名规范自洽）。
+* 全量 `mvn verify`：cloud-backend **4031**（+6），全仓 **6248/6248**，765 个测试类，
+  0 失败/错误/跳过，JaCoCo 门禁通过，BUILD SUCCESS。
+* 变异检查：把 k8s 侧一个占位串改回旧命名 ⇒ `DeployPlaceholderNamingTest` **2 处转红**。
+
+---
+
+## [Unreleased] — fix(security): RS256 密钥对与链路签名口令接入占位凭据守卫 + prod 缺变量的部署级验证（+7 例）
+
+本批是 0-4（prod 安全姿态）的**收口**：上一批把 prod 的 JWT 密钥对与 MAVLink 签名口令
+改成必填，但"占位串会不会悄悄上岗"与"缺变量是不是真的起不来"这两件事**还没有被钉住**。
+
+### ① `DeploymentSecretsGuard` 接入三个新凭据
+
+`DeploymentSecretsGuard` 的 watch 列表从 4 项扩到 7 项，新增：
+`jwt.private-key`、`jwt.public-key`、`mavlink.signing.secret-key`。
+
+**为什么必须进守卫**：这三个键在 `deploy/k8s/secret.yaml` 与 helm values 里同样以
+`REPLACE_WITH_*` 占位串形态交付给运营方，而占位串**长度达标**，能原样通过既有的
+≥32 字节强度校验。不接进守卫的后果不是报错，而是**安静地上岗**：
+- 公钥是公开的 ⇒ 任何读过本仓库的人都能自造 RS256 token 并用该公钥验签通过；
+- 签名口令是公开的 ⇒ 能自造通过验签的 MAVLink 帧。
+两者都**骗得过既有校验**，只有专门的一道判定能拦住。
+
+### ② 部署级测试：prod profile 缺变量 ⇒ 确实起不来
+
+新增 `ProdProfileRequiredSecretsTest`（5 例）。它不是把常量喂给 bean，而是：
+
+1. 加载**真实的生产配置文件** `application-prod.properties`（classpath 上那一份，
+   与 `deploy/k8s/secret.yaml` / helm values 注入的是同一批键）；
+2. 让 Spring 按生产口径解析其中的 `${ENV}` 占位符——**变量缺失就解析不出来**；
+3. 用**真实的 bean**（`JwtTokenProvider` / `MavlinkSigningConfiguration` /
+   `DeploymentSecretsGuard`）装配上下文，断言它真的失败。
+
+覆盖：缺 `MAVLINK_SIGNING_SECRET_KEY` / `AEROFLEET_JWT_PRIVATE_KEY` /
+`AEROFLEET_JWT_PUBLIC_KEY` 三种情形各自起不来**且点名该变量**；变量在但仍是占位串 ⇒
+被守卫拦下并点名属性；**正向对照**（变量齐全 ⇒ 上下文能起来）——没有这一条，
+上面几条的失败可能与本测试无关，断言就不成立。
+
+> 踩到并修掉的一个坑：`ApplicationContextRunner` **默认不注册**占位符解析器，
+> 于是缺变量时 `@Value` 拿到的是字面量 `${ENV}` 而不是失败——那与真实启动不符
+> （真实 Spring Boot 启动里 prod 的 `${ENV}` 解析不出来 ⇒ 启动失败，CI 的
+> "裸跑 prod 必崩"就是这条）。测试里显式注册 `PropertySourcesPlaceholderConfigurer`
+> 才还原了生产语义。
+
+### ③ CI 集成脚本加负向腿（真 jar + 真 prod profile + 真 PG）
+
+`scripts/ci-integration-test.sh` 新增 **Pass C-0**：故意少给一个变量（其余照常给），
+断言**进程必须自己死掉**，且日志里**点名缺的那个变量**。
+只少给一个是关键：少给多个 ⇒ 失败原因是"另一个变量"，测不到想测的东西。
+这一腿跑的是**真产物**，补上了单测覆盖不到的那一格（"真 jar + 真 prod profile"）。
+
+### 测试
+
+* `DeploymentSecretsGuardTest` 新增 3 例（占位的 JWT 密钥对 / 签名口令 ⇒ 启动失败并点名属性）。
+* 全量 `mvn verify`：cloud-backend 4025（+7），全仓 **6242/6242**，764 个测试类，
+  0 失败/错误/跳过，JaCoCo 门禁通过，BUILD SUCCESS。
+* 变异检查：把三个新凭据移出 watch 列表 ⇒ `DeploymentSecretsGuardTest` 2 处 +
+  `ProdProfileRequiredSecretsTest` 1 处转红。
+
+---
+
+## [Unreleased] — fix(security): prod 链路签名默认开启（第 1 步 permissive）+ JWT 消除「配置说 RS256、实际签 HS256」
+
+本批修评审报告 §5 阶段 0 的 **0-4**：① MAVLink v2 签名在 prod **默认关闭**（链路层在生产上
+完全没有认证）；② prod/staging 的 `jwt.algorithm=RS256` 却从不配密钥对，实际签发 **HS256**。
+
+两件事都不是"改个默认值"那么简单，因此本批同时动了**代码、配置、部署清单、CI 与文档**，
+并按仓库规程（`docs/decisions-2026-10-26.md`「谁改谁负责」）在决策记录里追加了条目。
+
+### ① MAVLink v2 签名：prod 从关闭翻到第 1 步 permissive
+
+* `application-prod.properties`：`mavlink.signing.enabled=true`、
+  `mavlink.signing.reject-unsigned=false`、**`mavlink.signing.secret-key` 去掉空默认**
+  （`${MAVLINK_SIGNING_SECRET_KEY}`）⇒ **未注入即启动失败**（fail-closed：
+  `MavlinkSignatureConfig.afterPropertiesSet` 对 enabled=true 且既无口令也无密钥库直接抛异常）。
+  "以为开了其实没开"从此不可能发生。
+* **为什么不直接上 strict**：签名块无 key id ⇒ 打开即硬切换、无宽限期；strict 下未配密钥的
+  设备帧会被整体丢弃 = **那台机遥测静默消失**（无人机场景最坏的一类故障）。
+  strict 是第 2 步，进入条件见 `docs/signing-prod-rollout.md` §3（≥7 天 unsigned 归零）。
+* **未满足的重开条件如实记账**：`docs/decisions-2026-10-26.md` 决策一的重开条件 1、2
+  （存在 prod 机队且逐台 VERIFIED、permissive 观察 ≥7 天）**依然不满足**——本次翻的是
+  "默认值"，不是"链路签名已被真机验证过"。
+
+### ② JWT：prod/staging 真的用 RS256，且不再允许静默降级
+
+* `JwtTokenProvider`：`RS256` 但没有**完整**密钥对时，**prod profile 直接启动失败**
+  （此前是打一条 warn 后静默退回 HS256）。判定用 `contains("prod")`（多 profile 串
+  `prod,observability` 同样拦住），与 `jwt.generate-keys` 的 prod 禁令同一口径。
+  非 prod 保留回退（开发便利），但日志明说"仅非生产 profile 允许"。
+* `application-prod.properties` / `application-staging.properties`：显式 `jwt.algorithm=RS256`，
+  并注入 `jwt.private-key=${AEROFLEET_JWT_PRIVATE_KEY}` /
+  `jwt.public-key=${AEROFLEET_JWT_PUBLIC_KEY}`（**均无默认值** ⇒ 缺失即启动失败）。
+  私钥 PKCS#8、公钥 X.509 SPKI。
+* `AEROFLEET_JWT_SECRET` **仍需保留**：它除 HS256 外还是 **license 激活码的 HMAC 密钥**
+  （`LicenseService` prod 下 fail-closed）。切 RS256 不等于这个变量可以撤。
+
+### ③ 部署清单同步（此前 `MAVLINK_SIGNING_SECRET_KEY` 在任何清单里都没有落点）
+
+* `deploy/helm/nexussky/values.yaml`：`mavlinkSigning.enabled=true` + `rejectUnsigned=false`；
+  新增 `security.jwtPrivateKey` / `security.jwtPublicKey`（REPLACE_WITH 占位串）。
+* `deploy/helm/nexussky/templates/secret.yaml`：密钥对进占位串门禁（忘替换即 install 失败），
+  并渲染进 Secret。
+* `deploy/k8s/secret.yaml`：补 JWT 密钥对与 `MAVLINK_SIGNING_SECRET_KEY`。
+* `deploy/docker/docker-compose.yml`（prod 口径栈）：`MAVLINK_SIGNING_ENABLED` 缺省改 true、
+  `REJECT_UNSIGNED` 改 false、口令与两个 JWT 密钥都改成**必填**（`:?`）。
+* `scripts/check-deploy-secrets.sh`：场景 B 补签名口令与密钥对；场景 F 翻转
+  （默认值=开启 ⇒ 必须渲染出 `MAVLINK_SIGNING_*`；显式关闭 ⇒ 必须一个都不渲染）；
+  场景 E 的 `REJECT_UNSIGNED` 期望改为 false（permissive）并新增两个 JWT 键的存在性断言。
+* `scripts/ci-integration-test.sh`（CI 的 **prod profile** 集成腿）：现场生成 RSA 密钥对
+  （openssl，PKCS#8 + X.509 SPKI）并注入三个新变量，否则 Pass C 起不来。
+
+### 测试
+
+* 更新 `JwtAlgorithmSelectionTest`：prod 的三条"静默退回 HS256"断言翻成**快速失败**
+  （含半配置密钥对、多 profile 串、非 prod 仍回退、prod 显式 HS256 仍允许）。
+* 更新 `MavlinkSigningConfigurationTest`：`prodProfileStaysDisabled` → `prodProfileIsPermissive`
+  （并把值真喂进上下文证明传导到 `MavlinkSigner`）；新增 `prodProfileJwtIsHonestlyRs256`。
+* 变异检查：① 去掉 prod 的 fail-fast → JWT 测试 6 处转红；② prod 签名改回 `enabled=false`
+  → `prodProfileIsPermissive` 转红。
+* 部署门禁 `scripts/check-deploy-secrets.sh` 全绿（helm lint + 默认被拒 + 真实值渲染 + 无残留）。
+
+### 运维须知（代价，如实写明）
+
+prod 现在**必须**注入 `MAVLINK_SIGNING_SECRET_KEY`（或密钥库路径）、
+`AEROFLEET_JWT_PRIVATE_KEY`、`AEROFLEET_JWT_PUBLIC_KEY`，否则**启动失败**（不是降级）。
+回滚：`mavlink.signing.enabled` 改回 false；JWT 侧把 `jwt.algorithm` 显式改回 `HS256`
+（**不要**靠"删掉密钥对"回滚——那是启动失败，不是回滚）。
+
+---
+
+## [Unreleased] — fix(signing): 出站签名时间戳改用逐帧递增 + 接收端恢复官方「相等即拒」（+7 例）
+
+本批修评审报告 §5 阶段 0 的 **0-3**（A-6）：MAVLink v2 签名的**时间戳策略**此前在收发两端
+都与官方口径不一致。改动前先做**官方取证**，再补回归测试，最后改实现。
+
+### 官方依据（pymavlink 2.4.50 实测源码，非记忆）
+
+* 发送侧 `sign_packet` 末行：`mav.signing.timestamp += 1` —— **每发一帧 +1**；
+* 接收侧 `check_signature`：`if timestamp <= self.signing.stream_timestamps[stream_key]: return False`
+  —— 同流内**相等即拒**（`pymavlink/dialects/v20/common.py`）。
+
+### 修复前的真实状态
+
+| 位置 | 行为 | 问题 |
+|---|---|---|
+| `UdpGateway#signFrame` | `MavlinkSigner.currentSigningTimestamp()`（**墙钟毫秒**） | 墙钟分辨率 1ms = 100 tick，同一毫秒内发出的多帧（心跳+命令+任务）拿到**相同**时间戳 → 被官方接收端整批判重放丢弃 |
+| `TimestampTracker#check` | `timestamp < last` 才拒（**相等放行**） | 与 pymavlink 相反；且**等于允许把同一帧原样重放一次**——重放防护的洞。与自己的类 Javadoc（「相等即拒」）也自相矛盾 |
+
+协议层一直是对的：`MavlinkMessage#toFrame(..., signer)` 已走 `MavlinkSigner#nextTimestamp`（每帧 +1）。
+**全仓只有 `UdpGateway` 这条生产签名路径在用墙钟**——两处签名路径口径不一致，是缺陷的温床。
+
+### 改动
+
+* `cloud-backend/.../gateway/UdpGateway.java`：`signFrame` 改用
+  `signer.nextTimestamp(linkId, frame.getSystemId(), frame.getComponentId())`。
+  流的身份与接收端一致：按 **(linkId, 源系统 ID, 源组件 ID)** 分流，源是 GCS 自己而非目标机，
+  与 `MavlinkMessage#toFrame` 同一口径；`linkId` 取 `keyEntry.linkId()`（写进帧的那个）。
+* `mavlink-core/.../security/TimestampTracker.java`：`timestamp <= last` 即拒（对齐 pymavlink）。
+  类 Javadoc 原本就写着「相等即拒」——**矛盾的是代码**，现按官方口径改正代码，并把
+  「为什么此前放宽」的来龙去脉写进注释（发送端取墙钟导致大面积遥测被拒的前提已消失）。
+* `scripts/mavlink-signing-interop-vectors.py`（新）：用 pymavlink 打包并签名一组场景帧，
+  并输出 **pymavlink 自己的判定结果**；含自检（判定形态 + 发送侧 +1）。
+
+### 测试
+
+* 新增 `MavlinkSigningInteropTest`（5 例，mavlink-core）：用固化的 pymavlink 向量断言
+  ① pymavlink 签的帧 Java 侧验签通过；② 接收侧判定与 pymavlink **逐条一致**
+  （含「原样重发同一帧 → 双方都判拒绝」）；③ 官方发送侧每帧 +1。
+* 新增 `UdpGatewayOutboundSigningTimestampTest`（2 例，cloud-backend）：出站帧**确实走
+  `nextTimestamp`**（spy 计数，不靠时序推断）+ 连续 16 帧时间戳**严格递增、无重复**。
+* 更新 3 条断言旧语义的既有用例：`TimestampTrackerTest`（相等→拒）、
+  `SigningTimestampMonotonicTest` #8（相等→拒）、`UdpGatewaySigningTest` #7
+  （恢复真正的「原样重发同一帧被拒」——此前该用例被"接收端放行相等"掩盖着）。
+* 全量 `mvn verify`：mavlink-core **534**（+5），cloud-backend **4013**（+2），
+  全仓 **6230/6230**，763 个测试类，0 失败/错误/跳过，JaCoCo 门禁通过，BUILD SUCCESS。
+* 变异检查：① `signFrame` 退回墙钟 → 出站测试 2 处转红（"第 3 帧的时间戳必须严格大于上一帧"
+  即墙钟撞同一毫秒）；② `TimestampTracker` 退回 `timestamp < last` → 互操作测试在
+  「原样重发同一帧」场景转红。
+
+### 文档
+
+* 单测数口径同步：mavlink-core 529→**534**、cloud-backend 4011→**4013**、全仓 6223→**6230**
+  （README / ROADMAP / docs 八处口径文档，`scripts/check-test-count-docs.py` 门禁要求逐格相等）。
+
+---
+
+## [Unreleased] — fix(security/mission): 缺陷模块跨租户越权 + 同机并发任务上传 waiter 互顶（+21 例）
+
+本批修两处 P0（评审报告 §2 A-5 / §2 A-10），**都先补回归测试再改实现**，并用变异检查
+（临时把修复改回去，确认新测试确实转红）证明测试不是空壳。
+
+### ① 缺陷模块跨租户越权（`GET /api/v1/defects`）
+
+**被钉住的缺陷**：`defects.tenant_id` 列一直存在，但写侧恒写 null（`DefectController` 与
+`CaptureService` 都传 null）、读侧**完全不过滤**（`DefectService.list` 走裸
+`findByStatusInOrderByCreatedAtDesc` / `findAll`，`get(id)` 不判可见性）。后果：任一租户的
+OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/v1/defects/{id}` 可按 id 逐条探测。
+
+**修复**（口径与既有 `DockService` 一致：null=全局管理员看全部、NO_ACCESS=什么都看不到、
+具体租户只看本租户、未归属资源对具体租户不可见、越权与"不存在"同一应答）：
+
+- `DefectRepository` / `WorkOrderRepository`：新增 5 个带 `TenantId` 的派生查询，读路径不再走裸 `findAll`。
+- `DefectService`：`list` / `listByTowerNo` 按租户过滤；`get` 判可见性（越权 → `unknown defect N`）；
+  `setStatus` 经 `get` 顺带覆盖；**自动晋升去重不跨租户**（A 租户的观测不再折叠到 B 租户的缺陷上）。
+- `WorkOrderService`：`list` / `get` 按租户过滤；**派单引用的缺陷必须对本租户可见**
+  （否则可用别人的缺陷 id 建工单，再经 `defectIds` 把别人的缺陷 id 读出去）。
+- `DefectReportService`：报告导出与列表同口径（否则 `GET /api/v1/defects/report` 是绕过过滤的旁路）。
+- `DefectController` / `CaptureService`：写入侧补归属——人工立案取当前租户，
+  自动晋升取「请求租户 → 该机归属租户 → 未归属」。
+
+**已知边界（不掩饰）**：历史数据的 `tenant_id` 全为 null，修复后**对具体租户不可见**
+（全局管理员仍可见）。这是有意的——未归属资源对具体租户不可见是既定口径；
+存量数据需要的话按 `tenant_id` 补一次归属。
+
+### ② 同机并发任务上传 waiter 互顶
+
+**被钉住的缺陷**：`PendingAcks` 每个 key 只放一个等待者，后注册的直接覆盖先注册的
+（`put` 是覆盖式）。同一架机上并发发起两次任务上传时，先发那条的等待者被顶掉且永不完成
+⇒ **先发那条必然报 "timeout waiting for MISSION_REQUEST"**。同机并发两条**相同命令**
+（key=(COMMAND_ACK, cmd, sysid)）同样互顶。
+
+**修复（三处，缺一不可）**：
+
+1. `PendingAcks`：每个 key 改挂 **FIFO 队列**，注册只追加不覆盖，响应按注册先后逐个满足
+   （一个响应只消费一个等待者）；"匹配 + 从队列移除"在**单个等待者自己的锁**里原子完成，
+   避免并发 offer 互相丢响应。
+2. `DroneCommandService`：同机任务上传/下载**串行化**（每机一把公平锁）。MAVLink 的 mission
+   transfer 是**单机单会话**协议，飞控侧只有一个任务槽，两条会话交错会把任务写花。
+3. `DroneCommandService`：**上传结束清场**——撤掉最后重挂的请求等待者。此前它留在登记表里，
+   会偷走**下一次**上传时飞控的第一个请求，使下一次上传**只发出 seq 1 之后的条目**
+   （第一条航点丢失）。这是本次顺带挖出的第二个真实缺陷。
+
+**语义变更**：`expectMissionRequest` 现在返回 `Pending` 自己的 future，`remove` 会把它异常完成
+——等待者被放弃时调用方立刻收到失败，而不是挂到自己的超时为止。
+
+### 测试
+
+- 新增 4 个测试类 21 例：`DefectTenantIsolationTest`（10）、`WorkOrderTenantIsolationTest`（6）、
+  `PendingAcksRegistrationTest`（4）、`MissionUploadConcurrencyTest`（1）。
+- 全量 `mvn verify`：cloud-backend 4011（+21），全仓 **6223/6223**，761 个测试类，
+  0 失败/错误/跳过，JaCoCo 门禁通过，BUILD SUCCESS。
+- 变异检查：① 去掉缺陷列表的租户过滤 → `DefectTenantIsolationTest` 2 处转红；
+  ② 等待者登记退回"覆盖"语义 → `PendingAcksRegistrationTest` 3 处转红；
+  ③ 去掉上传结束清场 → `MissionUploadConcurrencyTest` 转红（飞控侧只收到 3 个条目、seq 0 缺失）。
+
+### 文档
+
+- `README.md` 单测数表与 `ROADMAP.md` / `docs/`（whitepaper、sales-pitch-deck、pricing-strategy、
+  demo-scenarios、customer-onboarding-guide、competitive-analysis、low-altitude-economy-demand-research、
+  product-brief）同步 6202 → **6223**、cloud-backend 3990 → **4011**
+  （`scripts/check-test-count-docs.py` 门禁要求逐格相等，不同步即 CI 变红）。
+- `PendingAcksTest` 两条断言旧（覆盖）语义的用例按新契约更新并注明变更原因。
+
+---
 
 ## 版本索引
 
@@ -4073,7 +4538,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 339 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 347 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

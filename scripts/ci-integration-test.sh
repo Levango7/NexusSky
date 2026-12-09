@@ -64,11 +64,11 @@
 # =============================================================================
 set -euo pipefail
 
+# 仓库根目录（定位 scripts/ci-jars.sh 用；其余相对路径仍按"仓库根目录执行"的老约定）
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
 echo "=== NexusSky CI Integration Test ==="
 
-JAR="cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar"
-# Pass C 断言 7 用的活体设备模拟器（shaded = 可执行 fat jar，见 drone-sim/pom.xml 的 shade 配置）。
-SIM_JAR="drone-sim/target/aerofleet-drone-sim-0.1.0-SNAPSHOT-shaded.jar"
 # Pass C 里那台 sim 的 sysid：避开仓库内既有 sim/e2e 惯用的 1/7/9 等号段，便于日志里定位。
 C_SIM_SYSID="${C_SIM_SYSID:-231}"
 # Pass B 的凭据来源：DB 引导账号（AdminBootstrapRunner）。
@@ -99,6 +99,29 @@ C_PG_PORT="${PG_PORT:-5432}"
 # 注入（无默认值，缺失即启动失败）。32 字符以上是 HS256 的硬性下限
 # （JwtTokenProvider 未配置 RSA 时回退 HS256），也是 license 激活码 HMAC 的密钥门槛。
 CI_JWT_SECRET="${AEROFLEET_JWT_SECRET:-ci_gateway_jwt_secret_at_least_32_chars_000}"
+# Pass C（prod profile）的 RSA 密钥对：2026-12-02 起 prod/staging 显式声明
+# jwt.algorithm=RS256 且**真的**用 RS256 签发（此前配置说 RS256、实际签 HS256，
+# JwtTokenProvider 在 prod 下静默降级）。密钥对无默认值 ⇒ 缺失即启动失败，
+# 因此 CI 必须现场生成一对（PKCS#8 私钥 + X.509 SPKI 公钥，与
+# JwtTokenProvider.parsePrivateKey/parsePublicKey 的期望格式一致）。
+# 这里生成的是**一次性测试密钥**，仅本趟 CI 进程使用；真实部署必须注入自己的密钥对。
+CI_JWT_PRIVATE_KEY=""
+CI_JWT_PUBLIC_KEY=""
+if command -v openssl >/dev/null 2>&1; then
+    _jwt_key_tmp="$(mktemp)"
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$_jwt_key_tmp" 2>/dev/null \
+        && CI_JWT_PRIVATE_KEY="$(cat "$_jwt_key_tmp")" \
+        && CI_JWT_PUBLIC_KEY="$(openssl rsa -pubout -in "$_jwt_key_tmp" 2>/dev/null)"
+    rm -f "$_jwt_key_tmp"
+fi
+if [ -z "$CI_JWT_PRIVATE_KEY" ] || [ -z "$CI_JWT_PUBLIC_KEY" ]; then
+    echo "[FATAL] 无法生成 RSA 密钥对（openssl 不可用）——prod profile 现在要求 jwt.private-key/jwt.public-key" >&2
+    exit 1
+fi
+# MAVLink v2 链路签名口令：prod 从 2026-12-02 起默认 **开启**（permissive 姿态），
+# 且 secret-key 无默认值 ⇒ 缺失即启动失败（MavlinkSignatureConfig fail-closed）。
+# CI 这趟必须注入，否则 Pass C 起不来。此为 CI 专用值，真实部署必须注入独立口令。
+CI_SIGNING_SECRET="${MAVLINK_SIGNING_SECRET_KEY:-ci_mavlink_signing_secret_32_chars_xx}"
 # 字段加密密钥（webhook 凭据、surveillance 摄像头密码等 AES-GCM 列加密）：
 # prod 的 ${AEROFLEET_ENCRYPTION_KEY} 无默认值——2026-10-01 删除了明文默认
 # aerofleet-dev-encryption-key，缺失即启动失败（Pass B 走 dev profile，base 的
@@ -170,6 +193,9 @@ start_backend() { # <日志文件> <端口> <Spring 参数...> —— 打印 PID
 start_pass_c() { # <日志文件> —— 同一 prod/PG 配置用于首次启动与重启恢复断言
     local log="$1"
     AEROFLEET_JWT_SECRET="$CI_JWT_SECRET" \
+    AEROFLEET_JWT_PRIVATE_KEY="$CI_JWT_PRIVATE_KEY" \
+    AEROFLEET_JWT_PUBLIC_KEY="$CI_JWT_PUBLIC_KEY" \
+    MAVLINK_SIGNING_SECRET_KEY="$CI_SIGNING_SECRET" \
     AEROFLEET_USERS="$C_USERS" \
     AEROFLEET_ENCRYPTION_KEY="$CI_ENCRYPTION_KEY" \
     SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:${C_PG_PORT}/aerofleet_prod" \
@@ -183,6 +209,40 @@ start_pass_c() { # <日志文件> —— 同一 prod/PG 配置用于首次启动
         --aerofleet.mission.persist=true \
         --aerofleet.security.bootstrap-admin-username="$CI_USER" \
         --aerofleet.security.bootstrap-admin-password="$CI_PASSWORD"
+}
+
+# 故意少给一个变量、其余照常给的 prod 启动（真 jar + 真 PG）。
+# 少给**一个**是关键：少给多个 ⇒ 失败原因会是"另一个变量"，测不到想测的东西。
+# 注意：本函数**不能**用 $( ) 调用。命令替换会开子 shell，java 进程的父进程
+# 变成那个子 shell，主 shell 里的 wait 就取不到它（bash 对非子进程的 wait 返回
+# 127），在 set -e 下会直接把整个脚本判成 exit 127。故改为写全局 START_PROD_PID。
+START_PROD_PID=""
+start_prod_missing_one() { # <日志文件> <要故意不给的变量名>
+    local log="$1" omit="$2"
+    local envs=()
+    for v in AEROFLEET_JWT_SECRET AEROFLEET_USERS AEROFLEET_ENCRYPTION_KEY \
+             AEROFLEET_JWT_PRIVATE_KEY AEROFLEET_JWT_PUBLIC_KEY \
+             MAVLINK_SIGNING_SECRET_KEY SPRING_DATASOURCE_PASSWORD; do
+        [ "$v" = "$omit" ] && continue
+        case "$v" in
+            AEROFLEET_JWT_SECRET)         envs+=("AEROFLEET_JWT_SECRET=$CI_JWT_SECRET") ;;
+            AEROFLEET_USERS)               envs+=("AEROFLEET_USERS=$C_USERS") ;;
+            AEROFLEET_ENCRYPTION_KEY)      envs+=("AEROFLEET_ENCRYPTION_KEY=$CI_ENCRYPTION_KEY") ;;
+            AEROFLEET_JWT_PRIVATE_KEY)     envs+=("AEROFLEET_JWT_PRIVATE_KEY=$CI_JWT_PRIVATE_KEY") ;;
+            AEROFLEET_JWT_PUBLIC_KEY)      envs+=("AEROFLEET_JWT_PUBLIC_KEY=$CI_JWT_PUBLIC_KEY") ;;
+            MAVLINK_SIGNING_SECRET_KEY)    envs+=("MAVLINK_SIGNING_SECRET_KEY=$CI_SIGNING_SECRET") ;;
+            SPRING_DATASOURCE_PASSWORD)    envs+=("SPRING_DATASOURCE_PASSWORD=$C_PG_PASSWORD") ;;
+        esac
+    done
+    env "${envs[@]}" SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:${C_PG_PORT}/aerofleet_prod" \
+        SPRING_DATASOURCE_USERNAME=aerofleet \
+        java -jar "$JAR" --server.port="$C_PORT" $REDIS_OVERRIDE \
+            --spring.profiles.active=prod \
+            --aerofleet.regulator.sink-type=sim \
+            --aerofleet.security.bootstrap-admin-username="$CI_USER" \
+            --aerofleet.security.bootstrap-admin-password="$CI_PASSWORD" \
+            > "$log" 2>&1 &
+    START_PROD_PID="$!"
 }
 
 wait_ready() { # <pid> <端口> <日志> <名称> —— 就绪返回 0，超时或进程退出返回 1
@@ -238,10 +298,18 @@ if [ -z "$JAVA_MAJOR" ] || [ "$JAVA_MAJOR" -lt 17 ]; then
     exit 1
 fi
 
-echo "[1/6] Building all modules..."
+echo "[1/7] Building all modules..."
 mvn -B -DskipTests package
-if [ ! -f "$JAR" ]; then
-    echo "❌ 构建产物缺失：$JAR"
+# 产物按**前缀**定位（版本无关）：版本号只在 poms 里，脚本不写死。
+JAR="$(bash "$ROOT/scripts/ci-jars.sh" | sed -n 's/^BACKEND_JAR=//p' || true)"
+if [ -z "$JAR" ] || [ ! -f "$JAR" ]; then
+    echo "❌ 构建产物缺失：cloud-backend/target 下找不到 aerofleet-cloud-backend-*.jar" >&2
+    exit 1
+fi
+# Pass C 断言 7 用的活体设备模拟器（shaded = 可执行 fat jar，见 drone-sim/pom.xml 的 shade 配置）。
+SIM_JAR="$(bash "$ROOT/scripts/ci-jars.sh" | sed -n 's/^DRONE_SIM_JAR=//p' || true)"
+if [ -z "$SIM_JAR" ]; then
+    echo "❌ 构建产物缺失：drone-sim/target 下找不到 aerofleet-drone-sim-*.jar" >&2
     exit 1
 fi
 
@@ -256,7 +324,7 @@ mkdir -p "$IT_DB_DIR"
 DEV_DB_OVERRIDE="--spring.datasource.url=jdbc:h2:file:./${IT_DB_DIR}/aerofleet;AUTO_SERVER=TRUE"
 
 # ───────────────────────── 2. Pass A：无鉴权冒烟（dev-mode=true） ─────────────────────────
-echo "[2/6] Pass A —— dev profile（dev-mode=true）无鉴权冒烟..."
+echo "[2/7] Pass A —— dev profile（dev-mode=true）无鉴权冒烟..."
 LOG_A=$(mktemp)
 PID_A=$(start_backend "$LOG_A" "$A_PORT" $REDIS_OVERRIDE --spring.profiles.active=dev $DEV_DB_OVERRIDE)
 if ! wait_ready "$PID_A" "$A_PORT" "$LOG_A" "Pass A cloud-backend"; then
@@ -278,7 +346,7 @@ assert_status "[对照] 匿名 GET /api/v1/drones（dev-mode=true）" "200" \
 stop_backend "$PID_A" "Pass A cloud-backend"
 
 # ───────────────────────── 3. Pass B：鉴权生效（dev-mode=false） ─────────────────────────
-echo "[3/6] Pass B —— 同一 profile 但 dev-mode=false，鉴权必须真实生效..."
+echo "[3/7] Pass B —— 同一 profile 但 dev-mode=false，鉴权必须真实生效..."
 LOG_B=$(mktemp)
 # dev-mode=false 触发 LicenseService 的 jwt-secret fail-closed 守卫：空值或内置
 # 开发默认值一律拒启动。Pass B 要像真实部署一样显式给密钥，而不是放宽守卫。
@@ -486,8 +554,47 @@ fi
 
 stop_backend "$PID_B" "Pass B cloud-backend"
 
-# ───────────────────────── 4. Pass C：生产迁移通路（prod profile + PostgreSQL） ─────────────────────────
-echo "[4/6] Pass C —— prod profile + 真实 PostgreSQL，验证 Flyway 迁移通路..."
+# ───────────────────────── 4. Pass C-0：prod 缺必需变量 ⇒ 必须起不来（真 jar + 真 PG） ─────────────────────────
+# 为什么要有这一腿：2026-12-02 起 prod/staging 的 JWT 密钥对与 MAVLink 签名口令
+# 都是**无默认值**的必填项（缺了 ⇒ 启动失败）。"缺了会失败"这句话若只有单测，
+# 测的是"最小上下文里的 bean"，不是"真 jar + 真 prod profile + 真 PG"。
+# 这一腿跑的是**真产物**：故意少给一个变量、其余照常给，断言进程必须自己死掉，
+# 且日志里点名缺的那个变量（否则运维无从定位）。
+echo "[4/7] Pass C-0 —— prod profile 缺一个必需变量 ⇒ 必须启动失败且点名它..."
+for C0_OMIT in AEROFLEET_JWT_PRIVATE_KEY AEROFLEET_JWT_PUBLIC_KEY MAVLINK_SIGNING_SECRET_KEY; do
+    LOG_C0=$(mktemp)
+    START_PROD_PID=""
+    start_prod_missing_one "$LOG_C0" "$C0_OMIT"
+    PID_C0="$START_PROD_PID"
+    C0_DEAD=0
+    for i in $(seq 1 60); do
+        if ! kill -0 "$PID_C0" 2>/dev/null; then
+            C0_DEAD=1
+            break
+        fi
+        sleep 1
+    done
+    if [ "$C0_DEAD" -eq 0 ]; then
+        echo "   ❌ 缺 ${C0_OMIT} 时进程 60 秒后仍活着——prod 会对缺凭据的部署**静默启动**"
+        FAILED=1
+        stop_backend "$PID_C0" "Pass C-0"
+    else
+        # 这条腿**期望**进程以非零码退出，所以不能裸写 wait：wait 会把 java 的退出码
+        # 原样返回，在 set -e 下非零即中断整个脚本（第一版就踩了：127 修好后立刻变成 1）。
+        # 用 `|| C0_EXIT=$?` 把它接进变量，set -e 对 `||` 列表左侧不生效。
+        C0_EXIT=0
+        wait "$PID_C0" 2>/dev/null || C0_EXIT=$?
+        assert_true "缺 ${C0_OMIT} 时进程自己死了（退出码 ${C0_EXIT}）" \
+            "$([ "$C0_EXIT" -ne 0 ] && echo nonzero || echo zero)"
+        # 日志必须点名缺的那个变量——"起不来"没有定位信息等于没测
+        C0_EVIDENCE=$(sed -n "s/.*\(${C0_OMIT}\).*/\1/p" "$LOG_C0" | head -1)
+        assert_true "缺 ${C0_OMIT} 的失败日志点名了该变量" "$C0_EVIDENCE"
+    fi
+    rm -f "$LOG_C0"
+done
+
+# ───────────────────────── 5. Pass C：生产迁移通路（prod profile + PostgreSQL） ─────────────────────────
+echo "[5/7] Pass C —— prod profile + 真实 PostgreSQL，验证 Flyway 迁移通路..."
 LOG_C=$(mktemp)
 # 为什么用 spring.config 命令行参数而不是环境变量覆盖 profile 内已有键：
 # prod 的日志级别在 profile 内写死为 WARN，只有命令行 --logging.level.*（最高优先级）
@@ -720,8 +827,8 @@ stop_backend "$PID_C" "Pass C cloud-backend"
 rm -f "$LOG_A" "$LOG_B" "$LOG_C"
 
 # ───────────────────────── 5. 结果 ─────────────────────────
-echo "[5/6] Cleanup done."
-echo "[6/6] 汇总"
+echo "[6/7] Cleanup done."
+echo "[7/7] 汇总"
 if [ "$FAILED" -ne 0 ]; then
     echo "=== FAIL: 集成测试存在未通过的断言（见上方 ❌）==="
     exit 1

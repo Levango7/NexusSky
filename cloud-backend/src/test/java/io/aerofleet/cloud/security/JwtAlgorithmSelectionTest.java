@@ -29,13 +29,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <pre>
  *   RS256 + 已配置 RSA 密钥        -> RS256
  *   RS256 + jwt.generate-keys=true -> 自动生成密钥对（prod 禁止）
- *   RS256 + 无 RSA 密钥           -> 回退 HS256
+ *   RS256 + 无 RSA 密钥           -> prod：快速失败（不再静默降级）/ 非 prod：回退 HS256
  *   HS256                          -> HS256
  * </pre>
  * 全仓搜 {@code jwt.generate-keys} / {@code generateKeys}：<b>零命中</b>。
- * 其中第三条正是 <b>prod 实际跑的那条</b> —— {@code application-prod.properties}
- * 只设了 {@code aerofleet.security.jwt-secret}，从不配 RSA 密钥对，也没开
- * {@code generate-keys}（而且 prod 明确禁止开）。
+ *
+ * <h2>2026-12-02 的语义变更</h2>
+ *
+ * <p>此前第三条分支在 <b>prod 下</b>实际跑的是"回退 HS256"——配置写着
+ * {@code jwt.algorithm=RS256}、实际签发 HS256（对称密钥：所有实例共享同一把秘密、
+ * 换密钥即全员 token 失效）。这是"名不副实"，现已改为：<b>prod/staging 快速失败</b>，
+ * 且两个 profile 显式配置 {@code jwt.private-key} / {@code jwt.public-key}
+ * （无默认值 ⇒ 缺失即启动失败）。确实要用 HS256 的部署请显式写
+ * {@code jwt.algorithm=HS256}——显式选择不算不一致。
  *
  * <h2>断言为什么咬 token 头，而不是 {@code validateToken == true}</h2>
  *
@@ -43,14 +49,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 对用的是哪种算法毫无鉴别力 —— 回退成 HS256 的 provider 同样会返回 true。
  * 唯一能分辨的办法是把签出来的 token 解开看 JOSE 头里的 {@code alg}，
  * 所以这里一律走 {@link JWSObject} 精确解析，不用子串匹配。
- *
- * <h2>与声明的对照</h2>
- *
- * <p>{@code application.properties} 写的是 {@code jwt.algorithm=RS256}，小节标题是
- * 「P2-2 RS256 非对称签名升级」，但 prod/staging 从不配置 RSA 密钥对 ——
- * 所以<b>生产环境实际签发的是 HS256</b>。这是有意保留的回退（有 Javadoc、有启动
- * warn 日志），不是 bug；本测试的作用是把这个事实钉住，免得哪天有人在 prod 悄悄
- * 少了密钥却不自知。
  */
 @DisplayName("Jwt 算法选择：四路分支 + 实际签发的 alg")
 class JwtAlgorithmSelectionTest {
@@ -111,26 +109,32 @@ class JwtAlgorithmSelectionTest {
         }
 
         @Test
-        @DisplayName("只配私钥：不算配置完整，静默退回 HS256（warn 日志是唯一提示）")
-        void halfConfiguredKeyPairFallsBackToHs256() {
-            JwtTokenProvider p = spring("RS256", privPem, "", "", SECRET_32, false, "prod");
-            assertThat(algOf(p.generateToken("admin", Duration.ofMinutes(30))))
-                    .as("只给私钥不给公钥时，判据 isNotEmpty(priv)&&isNotEmpty(pub) 不成立，"
-                            + "于是掉进回退分支 —— 配错一半的后果是整个服务悄悄换成对称签名")
-                    .isEqualTo("HS256");
+        @DisplayName("只配私钥：不算配置完整，prod 下快速失败（不再静默退回 HS256）")
+        void halfConfiguredKeyPairFailsFastInProd() {
+            assertThatThrownBy(() -> spring("RS256", privPem, "", "", SECRET_32, false, "prod"))
+                    .as("只给私钥不给公钥 ⇒ 判据 isNotEmpty(priv)&&isNotEmpty(pub) 不成立 ⇒ "
+                            + "prod 下必须快速失败，而不是悄悄换成对称签名")
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("RS256");
         }
 
         @Test
-        @DisplayName("只配公钥：同样退回 HS256")
-        void halfConfiguredKeyPairOtherSideFallsBackToHs256() {
-            JwtTokenProvider p = spring("RS256", "", pubPem, "", SECRET_32, false, "prod");
-            assertThat(algOf(p.generateToken("admin", Duration.ofMinutes(30)))).isEqualTo("HS256");
+        @DisplayName("只配公钥：同样快速失败")
+        void halfConfiguredKeyPairOtherSideFailsFastInProd() {
+            assertThatThrownBy(() -> spring("RS256", "", pubPem, "", SECRET_32, false, "prod"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("RS256");
         }
 
         @Test
-        @DisplayName("只配私钥且没有 secret：快速失败，不会签出无密钥的 token")
+        @DisplayName("只配私钥且没有 secret：prod 先撞 RS256 缺密钥对（非 prod 才轮到 secret 门槛）")
         void halfConfiguredKeyPairWithoutSecretFailsFast() {
             assertThatThrownBy(() -> spring("RS256", privPem, "", "", "", false, "prod"))
+                    .as("prod 下先撞\"RS256 缺密钥对\"这道守卫")
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("RS256");
+            assertThatThrownBy(() -> spring("RS256", privPem, "", "", "", false, "dev"))
+                    .as("非 prod 才会退到 HS256 分支，那里没有 secret 就必须失败")
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("jwt.secret");
         }
@@ -190,22 +194,48 @@ class JwtAlgorithmSelectionTest {
     }
 
     @Nested
-    @DisplayName("分支 3：RS256 + 无 RSA 密钥 -> 回退 HS256（prod 实际跑的就是这条）")
+    @DisplayName("分支 3：RS256 + 无 RSA 密钥 → prod 快速失败，非 prod 回退 HS256")
     class FallbackToHs256 {
 
         @Test
-        @DisplayName("prod 组合签出的是 HS256，不是配置里写的 RS256")
-        void prodCombinationEmitsHs256() {
-            // 逐字复刻 application-prod.properties 的组合：
-            // algorithm=RS256（继承基线）+ 无 RSA 密钥 + generate-keys 缺省 false
-            // + aerofleet.security.jwt-secret（prod 用的是 legacy 这个键）
-            JwtTokenProvider p = spring("RS256", "", "", "", SECRET_32, false, "prod");
-            String token = p.generateToken("admin", Duration.ofMinutes(30));
-            assertThat(algOf(token))
-                    .as("配置写着 RS256，但没配密钥对 —— 实际必须是 HS256，"
-                            + "这条断言就是为了让这个事实显形")
-                    .isEqualTo("HS256");
-            assertThat(p.validateToken(token)).isTrue();
+        @DisplayName("prod：RS256 却没配密钥对 → 快速失败，绝不静默签出 HS256")
+        void prodFailsFastInsteadOfEmittingHs256() {
+            // 2026-12-02 修正：此前这条是"prod 组合签出的是 HS256，不是配置里写的 RS256"
+            // ——配置说 RS256、实际签 HS256，正是"名不副实"。prod/staging 现在显式配
+            // jwt.private-key / jwt.public-key（无默认值 ⇒ 缺失即启动失败），
+            // 且代码在 prod 下不再允许静默降级。
+            assertThatThrownBy(() -> spring("RS256", "", "", "", SECRET_32, false, "prod"))
+                    .as("prod 下必须快速失败：宁可起不来，也不能跑一个"
+                            + "\"配置说是 RS256、实际是 HS256\"的服务")
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("RS256")
+                    .hasMessageContaining("jwt.private-key");
+        }
+
+        @Test
+        @DisplayName("prod,observability 这类多 profile 串同样必须失败（contains 而非 equals）")
+        void prodFailsFastInMultiProfileString() {
+            for (String profiles : new String[]{"prod,observability", "observability,prod", " dev , prod "}) {
+                assertThatThrownBy(() -> spring("RS256", "", "", "", SECRET_32, false, profiles))
+                        .as("activeProfiles=%s 应当被 prod 守卫拦下", profiles)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("RS256");
+            }
+        }
+
+        @Test
+        @DisplayName("非 prod：仍回退 HS256（开发便利），且日志/行为一致")
+        void nonProdStillFallsBackToHs256() {
+            JwtTokenProvider p = spring("RS256", "", "", "", SECRET_32, false, "dev");
+            assertThat(algOf(p.generateToken("admin", Duration.ofMinutes(30)))).isEqualTo("HS256");
+            assertThat(p.validateToken(p.generateToken("admin", Duration.ofMinutes(30)))).isTrue();
+        }
+
+        @Test
+        @DisplayName("prod 显式声明 HS256：照用 HS256（显式选择不算\"名不副实\"）")
+        void prodExplicitHs256IsHonoured() {
+            JwtTokenProvider p = spring("HS256", "", "", "", SECRET_32, false, "prod");
+            assertThat(algOf(p.generateToken("admin", Duration.ofMinutes(30)))).isEqualTo("HS256");
         }
 
         @Test
@@ -213,9 +243,9 @@ class JwtAlgorithmSelectionTest {
         void jwtSecretWinsOverLegacySecret() {
             String legacyOnly = "legacy-secret-only-32-bytes-long!!";
             // A：两个键都配了
-            JwtTokenProvider both = spring("RS256", "", "", SECRET_32, legacyOnly, false, "prod");
+            JwtTokenProvider both = spring("HS256", "", "", SECRET_32, legacyOnly, false, "prod");
             // B：只配 legacy，且值等于 A 的 legacy 值
-            JwtTokenProvider legacy = spring("RS256", "", "", "", legacyOnly, false, "prod");
+            JwtTokenProvider legacy = spring("HS256", "", "", "", legacyOnly, false, "prod");
 
             String token = both.generateToken("admin", Duration.ofMinutes(30));
             assertThat(algOf(token)).isEqualTo("HS256");
@@ -228,9 +258,18 @@ class JwtAlgorithmSelectionTest {
         }
 
         @Test
-        @DisplayName("既无密钥对又无 secret 时快速失败，不静默签出弱令牌")
+        @DisplayName("既无密钥对又无 secret：prod 快速失败（先撞 RS256 缺密钥这条守卫）")
         void noSecretFailsFast() {
             assertThatThrownBy(() -> spring("RS256", "", "", "", "", false, "prod"))
+                    .as("prod 下先撞上\"RS256 却没密钥对\"这道守卫（不再有 secret 可退）")
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("RS256");
+        }
+
+        @Test
+        @DisplayName("非 prod 且既无密钥对又无 secret：快速失败，不静默签出弱令牌")
+        void noSecretFailsFastInNonProd() {
+            assertThatThrownBy(() -> spring("RS256", "", "", "", "", false, "dev"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("jwt.secret");
         }
@@ -238,7 +277,8 @@ class JwtAlgorithmSelectionTest {
         @Test
         @DisplayName("secret 短于 32 字节时快速失败")
         void shortSecretRejected() {
-            assertThatThrownBy(() -> spring("RS256", "", "", "", "too-short", false, "prod"))
+            // 用 dev profile：prod 下会先撞上"RS256 缺密钥对"那道守卫，走不到 secret 长度检查
+            assertThatThrownBy(() -> spring("RS256", "", "", "", "too-short", false, "dev"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("at least 32 bytes");
         }

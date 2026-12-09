@@ -64,6 +64,14 @@ cloudBackend:
   # 分组 include 由 configmap 模板的 MANAGEMENT_ENDPOINT_HEALTH_GROUP_* 设定）
   readinessPath: /actuator/health/readiness
   livenessPath: /actuator/health/liveness
+  # ===== 优雅退出（2026-12-02）=====
+  # preStop 先睡 N 秒让 Service endpoint 摘除传播（这期间不再有新请求进来），
+  # 随后 k8s 发 SIGTERM → 应用侧 server.shutdown=graceful 收尾在途请求
+  # （REST 不截断、WebSocket 有序断开、飞行日志 JSONL 不丢尾行）。
+  # terminationGracePeriodSeconds 必须 > preStopSleepSeconds + Spring phase timeout(20s)，
+  # 否则容器会被 SIGKILL —— 那正是我们要避免的"硬断"。
+  preStopSleepSeconds: 5
+  terminationGracePeriodSeconds: 60
   # HPA 自动扩缩配置
   # 默认关闭：cloud-backend 当前有状态（WS 会话/设备注册表在进程内、UDP 网关单接收点），
   # 多副本会分裂实时遥测。待状态外部化后再置 enabled=true 并调大 maxReplicas。
@@ -89,6 +97,15 @@ droneSim:
   # 后端经 AEROFLEET_SIM_TRUTH_BASE 跨 Pod 拉取 /camera/shots 与 /targets。
   httpPort: 18080
   truthBindIp: "0.0.0.0"
+  # 探针端点：truth HTTP 的 /health（TargetStateServer 提供，恒 200）。
+  # drone-sim 是后端**做设备发现**的依赖（它发 HEARTBEAT）；没有探针 ⇒ 它挂了
+  # 后端仍显示"在线"，故障表现为"机列表空、状态不更新"，没有自动摘除或重启。
+  readinessPath: /health
+  livenessPath: /health
+  startupPath: /health
+  # 优雅退出：先睡 N 秒让在途 UDP 帧发完（飞控侧对帧丢失敏感）
+  preStopSleepSeconds: 3
+  terminationGracePeriodSeconds: 30
   resources:
     requests:
       cpu: 100m
@@ -128,6 +145,9 @@ gcsWeb:
   containerPort: 8080
   serviceType: NodePort
   nodePort: 30080
+  # 优雅退出：nginx -s quit 让在途请求做完再退（preStop 里已含该命令，这里是额外等待）
+  preStopSleepSeconds: 2
+  terminationGracePeriodSeconds: 30
   resources:
     requests:
       cpu: 50m
@@ -153,9 +173,17 @@ security:
   # 理由不是「格式不好看」：占位串长度达标，会骗过既有的 ≥32 字节强度校验，
   # 忘替换的那次部署等于把仓库里公开的字符串当 HMAC 密钥上岗（可伪造 ADMIN token）。
   # 覆盖方式见 docs/deployment-guide.md §2.2；自查：bash scripts/check-deploy-secrets.sh
-  jwtSecret: "REPLACE_WITH_STRONG_JWT_SECRET_AT_LEAST_32_CHARS"
+  jwtSecret: "REPLACE_WITH_AEROFLEET_JWT_SECRET"
+  # JWT 算法的**非对称密钥对**（prod/staging 自 2026-12-02 起显式 jwt.algorithm=RS256，
+  # 且 JwtTokenProvider 在 prod 下不再允许"没密钥就静默退回 HS256"——配置说 RS256
+  # 实际签 HS256 是名不副实：对称密钥意味着所有实例共享同一把秘密、换密钥即全员 token 失效）。
+  # 两个变量都**无默认值** ⇒ 缺失即启动失败（与 encryptionKey 同一 fail-closed 口径）。
+  # 私钥格式 PKCS#8（openssl genpkey 的输出），公钥 X.509 SPKI（openssl rsa -pubout）。
+  # 生成示例见 docs/deployment-guide.md §2.2。
+  jwtPrivateKey: "REPLACE_WITH_AEROFLEET_JWT_PRIVATE_KEY"
+  jwtPublicKey: "REPLACE_WITH_AEROFLEET_JWT_PUBLIC_KEY"
   # 凭据加密密钥（AES-GCM）：prod 无缺省 fail-fast，缺失则后端拒绝启动——必填
-  encryptionKey: "REPLACE_WITH_STRONG_ENCRYPTION_KEY_AT_LEAST_32_CHARS"
+  encryptionKey: "REPLACE_WITH_AEROFLEET_ENCRYPTION_KEY"
   jwtExpiry: "3600"
   allowedOrigins: "http://nexussky.local,http://localhost:3000"
   # 内置用户（username:password[:ROLE]）。刻意留空，不提供 admin:admin 之类可猜默认口令。
@@ -183,16 +211,17 @@ security:
 # 安全姿态不该由「忘了配某个值」来改。
 mavlinkSigning:
   # 是否打开签名。true 时才渲染 MAVLINK_SIGNING_* 并启用下面的占位串门禁。
-  # 出厂 false 是**有意决策**：MAVLink v2 签名块 linkId(1)|timestamp(6)|signature(6)
-  # **没有 key id 字段** ⇒ 打开即硬切换、不存在宽限期，未换密钥的设备帧会被整体丢弃
-  # （遥测全线中断）。打开前三步见 cloud-backend/src/main/resources/
-  # application-prod.properties 的「打开前必须做什么」。
-  enabled: false
+  # 2026-12-02 起默认 **true**（与 prod profile 同一姿态，第 1 步 permissive）：
+  # 链路层此前在生产上完全没有认证（UDP 明文）。注意 MAVLink v2 签名块
+  # linkId(1)|timestamp(6)|signature(6) **没有 key id 字段** ⇒ 打开即硬切换、不存在宽限期，
+  # 未换密钥的设备帧会被整体丢弃（遥测全线中断）——所以 rejectUnsigned 先取 false
+  # （只签不砍，未签名帧放行但记账），strict 的进入条件见 docs/signing-prod-rollout.md §3。
+  enabled: true
   # 严格模式：开了签名却不拒未签名等于没开（未签名帧照样进来）。
   # 唯一该设 false 的窗口是「观察期」——从日志
   # `signing: verified=/rejected=/unsigned=` 观察在网设备到底签没签，
   # unsigned 收敛到 0 之后再收紧为 true。
-  rejectUnsigned: true
+  rejectUnsigned: false
   # 单密钥模式口令。**必须与 drone-sim 的 --signing-key 完全一致**，
   # 否则 sim 下发的签名帧全部验签失败被丢。
   # 与 security.jwtSecret 同款处理：留占位串时 helm 直接 fail（见 templates/secret.yaml）。
@@ -211,7 +240,7 @@ database:
   url: "jdbc:postgresql://postgres:5432/aerofleet_prod"
   driver: "org.postgresql.Driver"
   username: "aerofleet"
-  password: "REPLACE_WITH_DB_PASSWORD"
+  password: "REPLACE_WITH_SPRING_DATASOURCE_PASSWORD"
   # schema 由启动时的 Flyway 迁移建立后校验（与 prod 同口径）；update 会绕开迁移脚本
   ddlAuto: "validate"
   # 内置 PG（评估/演示）：enabled=true 时 chart 部署单副本 postgres StatefulSet，
@@ -225,6 +254,8 @@ database:
     storage: 10Gi
     # 留空 = 用集群默认 StorageClass
     storageClassName: ""
+    # 优雅关库：preStop 的 pg_ctl -m fast 需要时间刷 WAL 并关库
+    terminationGracePeriodSeconds: 60
     resources:
       requests:
         cpu: 100m

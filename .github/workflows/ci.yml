@@ -112,6 +112,11 @@ jobs:
           # 回滚手册登记——Flyway 社区版没有 undo，删列的迁移会让「回滚应用版本」直接 500，
           # 而 CI 此前对这类迁移一无所知。
           python3 scripts/check-destructive-migration.py --self-test
+          # 发布配置齐备（2026-12-02 落地，阶段 0 的 0-7）：release profile 必须同时带
+          # maven-gpg-plugin 与 distributionManagement，且 release.yml 存在并接了版本校验。
+          # 此前"发布链路整段缺失"在 CI 上是全绿的——常规构建不需要发布配置，
+          # 缺了要到真发布那天才炸。
+          python3 scripts/check-release-config.py --self-test
           # 零外引用 getter 清单（2026-10-30 落地，审计 §12.3）：**report-only**，恒退 0。
           # 自测要证明两件事：四档归类正确 + "有候选也退 0"这条承诺本身。
           python3 scripts/list-unreferenced-getters.py --self-test
@@ -165,6 +170,12 @@ jobs:
       # 「半年后有人要回滚到 V21」——而 `IF EXISTS` 让重跑不报错，进一步掩盖结构已被改坏。
       - name: Destructive migration gate (must be registered in rollback runbook)
         run: python3 scripts/check-destructive-migration.py
+      # 发布配置齐备（2026-12-02）：release profile 必须同时带 gpg 插件与
+      # distributionManagement，release.yml 必须存在并接了版本校验。
+      # 此前"发布链路整段缺失"在 CI 上是全绿的——常规构建不需要发布配置，
+      # 缺了要到真发布那天才炸（`mvn deploy -P release` 直接 profile not found）。
+      - name: Release config completeness gate
+        run: python3 scripts/check-release-config.py
       # 文档里对外声称的端点数，必须等于代码里的实际数。
       # 2026-10-20 实测：同一件事在文档里有三个不同的数（358 / 345 / 345），而实测是 406。
       - name: Claimed endpoint count gate
@@ -771,9 +782,11 @@ jobs:
             mvn-${{ runner.os }}-
       - name: Build all
         run: mvn -B -DskipTests package
+      - name: Locate built jars
+        run: bash scripts/ci-jars.sh --require backend,drone-sim >> "$GITHUB_ENV"
       - name: Start backend
         run: |
-          java -jar cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar \
+          java -jar $BACKEND_JAR \
             --spring.profiles.active=dev &
           for i in $(seq 1 60); do
             if curl -sf http://localhost:8080/actuator/health 2>/dev/null | grep -q '"status":"UP"'; then
@@ -791,7 +804,7 @@ jobs:
           # 穿过 UDP/Parser/CRC 不被破坏"，密钥取值无关；后端 mavlink.signing.enabled
           # 仍为 false ⇒ isSigningEnabled() 短路，不会验签也不会拒签。
           SIM_SIGNING_KEY="$(openssl rand -hex 16)"
-          java -jar drone-sim/target/aerofleet-drone-sim-0.1.0-SNAPSHOT-shaded.jar \
+          java -jar $DRONE_SIM_JAR \
             --signing-key "$SIM_SIGNING_KEY" &
           sleep 5
           bash scripts/e2e-smoke.sh
@@ -843,9 +856,11 @@ jobs:
             mvn-${{ runner.os }}-
       - name: Build backend + sim
         run: mvn -B -DskipTests package -pl cloud-backend,drone-sim -am
+      - name: Locate built jars
+        run: bash scripts/ci-jars.sh --require backend,drone-sim >> "$GITHUB_ENV"
       - name: Start backend + drone-sim
         run: |
-          java -jar cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar \
+          java -jar $BACKEND_JAR \
             --spring.profiles.active=dev &
           for i in $(seq 1 60); do
             if curl -sf http://localhost:8080/actuator/health 2>/dev/null | grep -q '"status":"UP"'; then
@@ -867,7 +882,7 @@ jobs:
           # --signing-key：C5 第一步，让三条能力腿也走签名帧通路（密钥运行时生成，
           # 不落字面量；后端未开验签，取值为无关项）。见本文件 415 行附近的同款说明。
           SIM_SIGNING_KEY="$(openssl rand -hex 16)"
-          java -jar drone-sim/target/aerofleet-drone-sim-0.1.0-SNAPSHOT-shaded.jar \
+          java -jar $DRONE_SIM_JAR \
             --actuators --lidar --imu --signing-key "$SIM_SIGNING_KEY" &
           # 等 sim 注册上来：后三个脚本都以 sysid=1 在线为前置
           for i in $(seq 1 30); do
@@ -1032,9 +1047,11 @@ jobs:
             mvn-${{ runner.os }}-
       - name: Build all
         run: mvn -B -DskipTests package
+      - name: Locate built jars
+        run: bash scripts/ci-jars.sh --require backend,drone-sim >> "$GITHUB_ENV"
       - name: Start backend
         run: |
-          java -jar cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar \
+          java -jar $BACKEND_JAR \
             --spring.profiles.active=dev &
           for i in $(seq 1 60); do
             if curl -sf http://localhost:8080/actuator/health 2>/dev/null | grep -q '"status":"UP"'; then
@@ -1049,7 +1066,7 @@ jobs:
         run: |
           # C5 第一步：SDK 集成腿也走签名帧通路（同 415 行说明；密钥运行时生成）。
           SIM_SIGNING_KEY="$(openssl rand -hex 16)"
-          java -jar drone-sim/target/aerofleet-drone-sim-0.1.0-SNAPSHOT-shaded.jar \
+          java -jar $DRONE_SIM_JAR \
             --signing-key "$SIM_SIGNING_KEY" &
           sleep 5
       - name: SDK integration tests
@@ -1639,6 +1656,8 @@ jobs:
             mvn-${{ runner.os }}-
       - name: Build all
         run: mvn -B -DskipTests package
+      - name: Locate built jars
+        run: bash scripts/ci-jars.sh --require backend >> "$GITHUB_ENV"
       - name: Clean leftovers before start
         run: pwsh -NoProfile -Command ". ./scripts/e2e-common.ps1; 'network-e2e','network-backend-e2e','rf-e2e','rf-backend-e2e','pixels-e2e','pixels-backend-e2e' | ForEach-Object { \$n = Stop-E2eStaleProcesses -Marker \$_; Write-Output \"cleaned \$_ = \$n\" }"
       # network：backend 的 drone-port 指向链路代理 14600（link-sim 在其上
@@ -1659,7 +1678,7 @@ jobs:
           # (后端可达) 就会失败，而失败原因被 catch { } 吞掉，零诊断信息。
           # 那次 CI 就是这样：后端日志里 /api/v1/drones 只有 CI 自己那一次，
           # 脚本的请求根本没到达。
-          java -Dnetwork-backend-e2e=true -jar cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar \
+          java -Dnetwork-backend-e2e=true -jar $BACKEND_JAR \
             --server.port=18099 \
             --spring.profiles.active=dev \
             --spring.datasource.url='jdbc:h2:mem:network-backend-e2e;DB_CLOSE_DELAY=-1' \
@@ -1695,7 +1714,7 @@ jobs:
           AF_BACKEND_REST_PORT: 18099
         run: |
           set -o pipefail
-          java -Drf-backend-e2e=true -jar cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar \
+          java -Drf-backend-e2e=true -jar $BACKEND_JAR \
             --server.port=18099 \
             --spring.profiles.active=dev \
             --spring.datasource.url='jdbc:h2:mem:rf-backend-e2e;DB_CLOSE_DELAY=-1' \
@@ -1732,7 +1751,7 @@ jobs:
           AF_BACKEND_REST_PORT: 18099
         run: |
           set -o pipefail
-          java -Dpixels-backend-e2e=true -jar cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar \
+          java -Dpixels-backend-e2e=true -jar $BACKEND_JAR \
             --server.port=18099 \
             --spring.profiles.active=dev \
             --spring.datasource.url='jdbc:h2:mem:pixels-backend-e2e;DB_CLOSE_DELAY=-1' \
@@ -2306,6 +2325,18 @@ jobs:
           tags: |
             type=raw,value=latest,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
             type=sha,format=short
+
+      # 构建上下文体积门禁：放在**构建之前**，超限就立刻失败，别白跑三次镜像构建。
+      # 2026-12-02：`.dockerignore` 此前放在 deploy/docker/ 下 ⇒ Docker 压根不读它
+      # （只读上下文根目录的那份）⇒ 每次构建都把 node_modules(170MB)+target(190MB)
+      # +.git(62MB)+.coord(17MB) 整个传上去，单次 ≥250MB、三个镜像各传一次。
+      # 现在清单已挪到仓库根，本步按同一语义算出实际体积并设上限（30MB）。
+      - name: Check docker build context size
+        shell: bash
+        run: |
+          set -e
+          python3 scripts/check-docker-context-size.py --self-test
+          python3 scripts/check-docker-context-size.py --limit-mb 30
 
       # 原生 docker build/push（原为 build-push-action+buildx）：2026-10-09 实测
       # buildx 的 docker-container driver 要先从 Docker Hub 拉 moby/buildkit 镜像，

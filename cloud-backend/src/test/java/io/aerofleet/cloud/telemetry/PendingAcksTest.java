@@ -120,23 +120,29 @@ class PendingAcksTest {
     }
 
     @Test
-    @DisplayName("PA-put-相同 key 覆盖-size 不增加且旧 future 未完成")
-    void testPut_sameKeyOverwrite_sizeUnchanged() {
+    @DisplayName("PA-put-相同 key 共存-size 增加且按 FIFO 被响应满足")
+    void testPut_sameKeyCoexist_fifoOrder() {
+        // 语义变更（2026-12-02，跨租户越权与 waiter 互顶整改）：
+        // 此前同 key 的后注册者会**覆盖**先注册者，先注册者的 future 永远不被完成
+        // ——同机并发两次任务上传时，先发那条必然假超时。现在同 key 下多个等待者
+        // 共存（FIFO 队列），先注册者先被响应满足。
         PendingAcks pa = new PendingAcks();
         CompletableFuture<Object> f1 = pa.put(CommandAck.ID, 1, 1, (o, s) -> true);
         CompletableFuture<Object> f2 = pa.put(CommandAck.ID, 1, 1, (o, s) -> true);
 
-        assertThat(pa.size()).isEqualTo(1);
-        // 旧 future 被替换，未被完成
+        assertThat(pa.size()).isEqualTo(2);
         assertThat(f1).isNotCompleted();
         assertThat(f2).isNotCompleted();
 
-        // offer 应完成新 future
+        // 第一个响应满足先注册者
         Object resp = new Object();
-        boolean matched = pa.offer(CommandAck.ID, resp, 1);
-        assertThat(matched).isTrue();
+        assertThat(pa.offer(CommandAck.ID, resp, 1)).isTrue();
+        assertThat(f1).isCompleted();
+        assertThat(f2).isNotCompleted();
+
+        // 第二个响应满足后注册者
+        assertThat(pa.offer(CommandAck.ID, resp, 1)).isTrue();
         assertThat(f2).isCompleted();
-        assertThat(f1).isNotCompleted();
     }
 
     @Test
@@ -275,7 +281,7 @@ class PendingAcksTest {
     }
 
     @Test
-    @DisplayName("PA-removeMissionRequest-清理两个 key（返回的 future 不被异常完成）")
+    @DisplayName("PA-removeMissionRequest-清理两个 key（返回的 future 被异常完成）")
     void testRemoveMissionRequest_clearsBothKeys() {
         PendingAcks pa = new PendingAcks();
         CompletableFuture<Integer> f = pa.expectMissionRequest(1);
@@ -283,11 +289,12 @@ class PendingAcksTest {
 
         pa.removeMissionRequest(1, new TimeoutException("stale"));
 
-        // 两个 key 均被移除
+        // 两个 key 均被移除（同一个 Pending 挂在两个 key 下，必须一次摘干净）
         assertThat(pa.size()).isZero();
-        // 注意：expectMissionRequest 返回的 f 是独立 future，
-        // remove 只完成内部 Pending.future，不会异常完成 f。
-        assertThat(f).isNotCompleted();
+        // 语义变更（2026-12-02）：expectMissionRequest 现在返回 Pending 自己的 future，
+        // remove 会把它异常完成——等待者被放弃时调用方应当**立刻**收到失败，
+        // 而不是挂到自己的超时为止。
+        assertThat(f).isCompletedExceptionally();
     }
 
     @Test

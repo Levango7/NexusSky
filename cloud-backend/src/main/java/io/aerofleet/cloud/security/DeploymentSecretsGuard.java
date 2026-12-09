@@ -22,22 +22,53 @@ public class DeploymentSecretsGuard {
     /** 属性名 → 实际取到的值；空值由各自既有的必填校验负责，本守卫只拦占位串。 */
     private final java.util.Map<String, String> watched;
 
+    /**
+     * 属性名 → 部署环境变量名。
+     *
+     * <p>运维手上是 {@code deploy/k8s/secret.yaml} 里的**环境变量名**，后端只认**属性名**；
+     * 只报属性名就得自己做一次映射才知道该改哪一行。两样都报 ⇒ 零心算定位。
+     *
+     * <p>映射来源：{@code application-prod.properties} 里的占位符
+     * （{@code jwt.private-key=${AEROFLEET_JWT_PRIVATE_KEY}} 等）与 k8s Secret 的键名。
+     */
+    private static final java.util.Map<String, String> DEPLOYMENT_NAMES = java.util.Map.of(
+            "jwt.secret", "JWT_SECRET",
+            "aerofleet.security.jwt-secret", "AEROFLEET_JWT_SECRET",
+            "jwt.private-key", "AEROFLEET_JWT_PRIVATE_KEY",
+            "jwt.public-key", "AEROFLEET_JWT_PUBLIC_KEY",
+            "aerofleet.encryption.key", "AEROFLEET_ENCRYPTION_KEY",
+            "mavlink.signing.secret-key", "MAVLINK_SIGNING_SECRET_KEY",
+            "spring.datasource.password", "SPRING_DATASOURCE_PASSWORD");
+
     public DeploymentSecretsGuard(
             @Value("${jwt.secret:}") String jwtSecret,
             @Value("${aerofleet.security.jwt-secret:}") String legacyJwtSecret,
+            @Value("${jwt.private-key:}") String jwtPrivateKey,
+            @Value("${jwt.public-key:}") String jwtPublicKey,
             @Value("${aerofleet.encryption.key:}") String encryptionKey,
+            @Value("${mavlink.signing.secret-key:}") String mavlinkSigningSecretKey,
             @Value("${spring.datasource.password:}") String datasourcePassword) {
         this.watched = new java.util.LinkedHashMap<>();
         this.watched.put("jwt.secret", jwtSecret);
         this.watched.put("aerofleet.security.jwt-secret", legacyJwtSecret);
+        // 2026-12-02：prod/staging 显式 jwt.algorithm=RS256（此前"配置说 RS256、实际签
+        // HS256"），密钥对与链路签名口令因此也成了部署凭据——它们在 deploy/k8s/secret.yaml
+        // 与 helm values 里同样以 REPLACE_WITH_* 占位串形态交付给运营方。
+        // 不接进本守卫 = 那两个占位串会**安静地**上岗：公钥是公开的（任何读过本仓库的人
+        // 都能自造 RS256 token 用它验签通过），签名口令是公开的（能自造通过验签的
+        // MAVLink 帧）。两者都长度达标、骗得过既有的强度校验。
+        this.watched.put("jwt.private-key", jwtPrivateKey);
+        this.watched.put("jwt.public-key", jwtPublicKey);
         this.watched.put("aerofleet.encryption.key", encryptionKey);
+        this.watched.put("mavlink.signing.secret-key", mavlinkSigningSecretKey);
         this.watched.put("spring.datasource.password", datasourcePassword);
     }
 
     @PostConstruct
     void rejectUnsubstitutedSecrets() {
         for (java.util.Map.Entry<String, String> e : watched.entrySet()) {
-            PlaceholderSecrets.rejectUnsubstituted(e.getValue(), e.getKey());
+            PlaceholderSecrets.rejectUnsubstituted(e.getValue(), e.getKey(),
+                    DEPLOYMENT_NAMES.get(e.getKey()));
         }
         log.info("部署凭据占位检查通过（{} 项）", watched.size());
     }

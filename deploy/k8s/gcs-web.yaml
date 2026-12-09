@@ -28,6 +28,8 @@ spec:
         app.kubernetes.io/name: nexussky
         app.kubernetes.io/component: gcs-web
     spec:
+      # 宽限期：preStop(nginx -s quit + 2s) 之内完成退出
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         # 必须给数字 uid：镜像 USER 是名字 nginx，仅设 runAsNonRoot 时 kubelet 无法
@@ -59,6 +61,13 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+          # 优雅退出：nginx -s quit 让 nginx 把在途请求做完再退（默认 SIGTERM 会
+          # 直接掐连接）。失败也不阻塞退出（`|| true`），否则 preStop 报错会让
+          # 容器卡到宽限期结束才被 SIGKILL。nginx 不在容器里跑时这条命令本来就没意义。
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "nginx -s quit 2>/dev/null || true; sleep 2"]
           readinessProbe:
             httpGet:
               path: /

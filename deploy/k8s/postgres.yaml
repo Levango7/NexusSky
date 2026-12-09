@@ -50,6 +50,9 @@ spec:
         app.kubernetes.io/name: nexussky
         app.kubernetes.io/component: postgres
     spec:
+      # 宽限期：preStop 的 pg_ctl -m fast 需要时间刷 WAL 并关库；
+      # 超过 60s 会被 SIGKILL ⇒ 留下需要崩溃恢复的实例（比优雅关库慢得多）。
+      terminationGracePeriodSeconds: 60
       # postgres:15-alpine 以 uid 70（postgres 用户）运行，满足 runAsNonRoot
       securityContext:
         runAsNonRoot: true
@@ -102,6 +105,14 @@ spec:
             periodSeconds: 15
             timeoutSeconds: 3
             failureThreshold: 6
+          # 优雅关库：pg_ctl -m fast 会刷 WAL 并干净关库；默认 SIGTERM 下 postgres
+          # 容器同样会收到信号，但**顺序与等待不受控**，滚动更新时容易撞上"库在关、
+          # 后端还在连"的窗口。$PGDATA 由上面的 env 提供。
+          # -w 等退出完成（最多 30s），超时后 pg_ctl 自己报错并退出 ⇒ 交给 k8s 强杀。
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "pg_ctl -D \"$PGDATA\" -m fast -w -t 30 stop"]
           resources:
             requests:
               cpu: "100m"

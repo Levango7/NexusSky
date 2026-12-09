@@ -81,11 +81,18 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
     banner "步骤0：构建系统"
     step "Maven 构建（跳过测试）"
     (cd "$ROOT" && mvn -q -DskipTests package) || { echo "[ERROR] Maven 构建失败"; exit 1; }
-    check "Maven 构建成功" "[ -f '$ROOT/drone-sim/target/aerofleet-drone-sim-0.1.0-SNAPSHOT-shaded.jar' ]"
+fi
+
+# 产物 jar 按**前缀**定位（版本无关）：版本号只写在 poms 里，脚本不写死。
+BACKEND_JAR="$(bash "$ROOT/scripts/ci-jars.sh" | sed -n 's/^BACKEND_JAR=//p' || true)"
+DRONE_SIM_JAR="$(bash "$ROOT/scripts/ci-jars.sh" | sed -n 's/^DRONE_SIM_JAR=//p' || true)"
+[ -n "$BACKEND_JAR" ] || { echo "[ERROR] 找不到 cloud-backend 产物 jar（cloud-backend/target/aerofleet-cloud-backend-*.jar），请先构建"; exit 1; }
+[ -n "$DRONE_SIM_JAR" ] || { echo "[ERROR] 找不到 drone-sim 产物 jar（drone-sim/target/aerofleet-drone-sim-*.jar），请先构建"; exit 1; }
+if [ "$SKIP_BUILD" -eq 0 ]; then
+    check "Maven 构建成功" "[ -f '$DRONE_SIM_JAR' ]"
 fi
 
 step "启动 cloud-backend"
-BACKEND_JAR="$ROOT/cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar"
 [ -f "$BACKEND_JAR" ] || { echo "[ERROR] cloud-backend jar 不存在"; exit 1; }
 java -jar "$BACKEND_JAR" --aerofleet.regulator.sink-type=sim &
 BACKEND_PID=$!
@@ -99,7 +106,6 @@ done
 check "cloud-backend 启动" "curl -s --max-time 2 '$BASE/drones' >/dev/null 2>&1"
 
 step "启动 3 台 drone-sim"
-DRONE_SIM_JAR="$ROOT/drone-sim/target/aerofleet-drone-sim-0.1.0-SNAPSHOT-shaded.jar"
 [ -f "$DRONE_SIM_JAR" ] || { echo "[ERROR] drone-sim jar 不存在"; exit 1; }
 for i in 0 1 2; do
     PORT=${DRONE_SIM_PORTS[$i]}

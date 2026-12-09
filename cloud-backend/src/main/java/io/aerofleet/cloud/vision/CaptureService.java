@@ -208,11 +208,28 @@ public class CaptureService {
         // onCapture 自吞异常；此前用 ObjectProvider 延迟解析，e2e 实测 getIfAvailable()
         // 静默返回 null 导致晋升从未执行，改为构造直注入（依赖无环，人工立案已证 Bean 可用）。
         try {
-            defectService.onCapture(shot.path("frameSeq").asLong(), sysid, detections, null);
+            defectService.onCapture(shot.path("frameSeq").asLong(), sysid, detections,
+                    observationTenant(sysid));
         } catch (Exception e) {
             log.warn("defect auto-promote bypass failed (ignored): {}", e.getMessage());
         }
         return out;
+    }
+
+    /**
+     * 本次观测的租户归属（缺陷自动晋升用）。
+     *
+     * <p>取值优先级：请求上下文里的租户 → 该机归属的租户 → null（未归属）。
+     * 此前这里恒传 null，等于所有自动晋升出来的缺陷都落在"未归属"里——一旦缺陷
+     * 列表按租户过滤，它们就对任何具体租户都不可见（观测白做了）。
+     */
+    private String observationTenant(int sysid) {
+        Integer writable = io.aerofleet.cloud.security.TenantContext.getWritableTenantId();
+        if (writable != null) {
+            return String.valueOf(writable);
+        }
+        Integer droneTenant = registry.tenantOf(sysid);
+        return droneTenant == null ? null : String.valueOf(droneTenant);
     }
 
     // ---- helpers ----

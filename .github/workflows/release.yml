@@ -1,0 +1,193 @@
+name: Release
+
+# tag 触发发布（阶段 0 的 0-7，2026-12-02）。
+#
+# 为什么需要这个工作流：此前本仓库**没有任何发布通路**——
+#   · ci.yml 的 33 个 job 里没有一个是发布 job（`publish-maven.sh`/`publish-pypi.sh`
+#     在 ci.yml 里命中 0 次）⇒ 发布 100% 人工、无审计、无凭据托管、无可追溯性；
+#   · sdk-java/pom.xml 里没有 maven-gpg-plugin、没有 distributionManagement、
+#     没有 release profile ⇒ scripts/publish-maven.sh:141 的 `mvn deploy -P release`
+#     必然失败（profile not found）；
+#   · docs/RELEASE.md 还在让人"取消 pom.xml 中被注释的 maven-gpg-plugin /
+#     distributionManagement 的注释"——**那些注释根本不存在**，手册是假的。
+#
+# 本工作流把发布收敛成一条可审计的路径：
+#   tag → 版本校验 → 构建 → GPG 签名 → 部署 → SBOM → GitHub Release
+#
+# 与既有纪律一致：第三方 action 一律**钉版本**（trivy-action 钉 v0.36.0，与 ci.yml 同款），
+# 不使用浮动 major ref——上游当天合进什么，本仓当天就换成了什么。
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write          # 建 GitHub Release / 上传附件
+  packages: write          # 推包仓库（若目标是 GitHub Packages）
+  id-token: write          # OIDC（切 Central Portal trusted publishing 时用）
+
+# 同一 tag 只跑一次；避免重复发布
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release (Java SDK + SBOM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # fork 里的 tag 没有 secrets（也发不到本仓的包仓库）⇒ 直接跳过而不是红
+    if: github.repository == 'Levango7/NexusSky'
+    env:
+      TAG: ${{ github.ref_name }}
+      TAG_VERSION: ${{ github.ref_name }}
+      # 发布仓库坐标：id 必须与 pom 里 distributionManagement 的 <id> 一致（默认 ossrh）
+      REPO_ID: ${{ vars.MAVEN_REPOSITORY_ID || 'ossrh' }}
+      REPO_URL: ${{ vars.MAVEN_REPOSITORY_URL }}
+      GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+      GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0        # 需要完整历史（生成 release notes 与取 tag）
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      # ===== 1. 版本统一 + 校验：tag 与代码版本必须一致 =====
+      # 放在**构建之前**：不一致就立刻失败，别把产物构建出来再发现版本对不上。
+      # 开发期代码里统一放 X.Y.Z-SNAPSHOT（当前基线 0.1.0-SNAPSHOT），发布时按 tag 改写成正式版本
+      # ⇒ 不需要"先提交一次版本改动再打 tag"这种多一步的人工流程。
+      - name: Align version to tag and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/set-release-version.py --self-test
+          python3 scripts/check-release-version.py --self-test
+          python3 scripts/set-release-version.py "${TAG_VERSION}"
+          python3 scripts/check-release-version.py --tag "${TAG}"
+          python3 scripts/check-release-version.py --check
+
+      # ===== 2. 构建 =====
+      - name: Build Java SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn -B -pl sdk-java -am package -DskipTests
+
+      # ===== 3. Python SDK 产物（一并挂到 Release；推 PyPI 仍是人工步骤，见 docs/RELEASE.md）=====
+      - name: Build Python SDK artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --upgrade build
+          cd sdk-python
+          python3 -m build
+
+      # ===== 4. GPG：导入私钥到 runner 的 keyring =====
+      # 不用第三方 action：gpg 本身在 runner 上就有，导入三行 shell 就够，
+      # 少一个供应链面。失败必须立刻停（后面每一步都依赖这把钥匙）。
+      - name: Import GPG signing key
+        shell: bash
+        env:
+          GPG_PRIVATE_KEY_B64: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GPG_PRIVATE_KEY_B64}" ]; then
+            echo "缺少 secrets.GPG_PRIVATE_KEY（base64 的 armored 私钥）——没有它就无法签名，发布中止。" >&2
+            exit 1
+          fi
+          printf '%s' "${GPG_PRIVATE_KEY_B64}" | base64 --decode > /tmp/nexussky-signing.asc
+          gpg --batch --import /tmp/nexussky-signing.asc
+          rm -f /tmp/nexussky-signing.asc
+          gpg --list-secret-keys --keyid-format=long
+
+      # ===== 5. 签名 + 部署 =====
+      # release profile（sdk-java/pom.xml）里带 maven-gpg-plugin 与 distributionManagement；
+      # 凭据走 ~/.m2/settings.xml（凭据不进 pom、不进命令行 ⇒ 不出现在进程列表里）。
+      - name: Write Maven settings for release repository
+        shell: bash
+        env:
+          MAVEN_REPO_USERNAME: ${{ secrets.MAVEN_REPOSITORY_USERNAME }}
+          MAVEN_REPO_PASSWORD: ${{ secrets.MAVEN_REPOSITORY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.m2
+          cat > ~/.m2/settings.xml <<EOF
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+            <servers>
+              <server>
+                <id>${REPO_ID}</id>
+                <username>${MAVEN_REPO_USERNAME}</username>
+                <password>${MAVEN_REPO_PASSWORD}</password>
+              </server>
+            </servers>
+          </settings>
+          EOF
+
+      - name: Sign and deploy to Maven repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn -B -pl sdk-java -P release deploy -DskipTests \
+            -Dgpg.keyname="${GPG_KEY_ID}" \
+            -Dgpg.passphrase="${GPG_PASSPHRASE}" \
+            -Drelease.repository.id="${REPO_ID}" \
+            -Drelease.repository.url="${REPO_URL}"
+
+      # ===== 6. SBOM（CycloneDX）=====
+      # 复用 ci.yml 里已钉版本的 trivy-action（v0.36.0），不引入新的 action 供应链面。
+      # 扫描对象是构建出来的 SDK 目录（jar + sources + javadoc）。
+      - name: Generate SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: sdk-java/target
+          format: cyclonedx
+          output: sbom.cdx.json
+          trivy-config: trivy.yaml
+          trivyignores: .trivyignore.yaml
+
+      # ===== 7. GitHub Release =====
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/release-assets
+          cp sdk-java/target/nexussky-sdk-java-*.jar /tmp/release-assets/ || true
+          cp sdk-java/target/*.asc /tmp/release-assets/ || true
+          cp sdk-python/dist/* /tmp/release-assets/ 2>/dev/null || true
+          cp sbom.cdx.json /tmp/release-assets/ || true
+          # 生成 release notes：以 CHANGELOG 里对应版本的小节为准（若有），否则用 GitHub 自动汇总
+          NOTES=$(mktemp)
+          if [ -f CHANGELOG.md ]; then
+            awk -v tag="${TAG}" '
+              $0 ~ "^## .*"tag"" {found=1; print; next}
+              found && /^## / {exit}
+              found {print}
+            ' CHANGELOG.md > "$NOTES" || true
+          fi
+          if [ ! -s "$NOTES" ]; then
+            rm -f "$NOTES"
+            gh release create "${TAG}" --title "${TAG}" --generate-notes --notes-file /dev/null || \
+            gh release create "${TAG}" --title "${TAG}" --generate-notes
+          else
+            gh release create "${TAG}" --title "${TAG}" --notes-file "$NOTES"
+          fi
+          gh release upload "${TAG}" /tmp/release-assets/* --clobber
+          echo "已创建 Release ${TAG}"
+
+      - name: Summarize release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release view "${TAG}" --json url,name,tagName --jq '"Release: \(.name) \(.tagName)\n\(.url)"' || true
+          gh release view "${TAG}" --json assets --jq '.assets[] | "  附件: \(.name)"' || true

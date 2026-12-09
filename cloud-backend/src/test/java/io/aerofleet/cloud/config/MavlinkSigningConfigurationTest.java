@@ -212,18 +212,58 @@ class MavlinkSigningConfigurationTest {
     }
 
     @Test
-    @DisplayName("prod profile 仍是 enabled=false（第三步需单独拍板，不在本轮范围）")
-    void prodProfileStaysDisabled() throws IOException {
+    @DisplayName("prod profile 已翻到 permissive（enabled=true + reject-unsigned=false）")
+    void prodProfileIsPermissive() throws IOException {
         Properties prod = classpathProperties("application-prod.properties");
 
         assertThat(prod.getProperty("mavlink.signing.enabled"))
-                .as("prod 打开签名是机队范围的行为变更（签名块无 key id ⇒ 硬切换、无宽限期），"
-                        + "约定需单独拍板。有人顺手改成 true 时，这里会转红并要求先把拍板过程写下来。")
-                .isEqualTo("false");
-        assertThat(prod.getProperty("mavlink.signing.reject-unsigned"))
-                .as("prod 的 reject-unsigned 保持 fail-closed 默认 true，"
-                        + "这样第三步一旦翻开关就是 strict，不需要连着改两个值")
+                .as("prod 2026-12-02 起开启链路签名（第 1 步 permissive）："
+                        + "链路层此前在生产上完全没有认证（UDP 明文）。"
+                        + "退回 false 是**安全姿态的倒退**，需连带改 CHANGELOG、"
+                        + "docs/signing-prod-rollout.md 与 docs/decisions-2026-10-26.md 的决策条目。")
                 .isEqualTo("true");
+        assertThat(prod.getProperty("mavlink.signing.reject-unsigned"))
+                .as("prod 现为 permissive（不拒未签名）：直接上 strict 的唯一失败模式是"
+                        + "\"某台设备没配密钥\"，而它的表现是那台机遥测静默消失——"
+                        + "无人机场景最坏的一类故障。strict（第 2 步）的进入条件见"
+                        + "docs/signing-prod-rollout.md §3（≥7 天 unsigned 归零）。")
+                .isEqualTo("false");
+        assertThat(prod.getProperty("mavlink.signing.secret-key"))
+                .as("prod 的签名口令必须**无默认值**：未注入即启动失败（MavlinkSignatureConfig "
+                        + "对 enabled=true 且既无口令也无密钥库直接抛 IllegalStateException）——"
+                        + "\"以为开了其实没开\"必须不可能发生。")
+                .isEqualTo("${MAVLINK_SIGNING_SECRET_KEY}");
+
+        // 不只读字面值：把这两个值真喂进上下文，确认它们装配出的签名器确实是 permissive。
+        // 读字面值只能证明"文件写了 true"，这段能证明"true 真的传导到了 MavlinkSigner"。
+        runner.withPropertyValues(
+                        "mavlink.signing.enabled=" + prod.getProperty("mavlink.signing.enabled"),
+                        "mavlink.signing.reject-unsigned=" + prod.getProperty("mavlink.signing.reject-unsigned"),
+                        "mavlink.signing.secret-key=" + SECRET)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    MavlinkSigner signer = context.getBean(MavlinkSignerFactory.class).signerFor(1);
+                    assertThat(signer.isEnabled()).isTrue();
+                    assertThat(signer.isRejectUnsigned())
+                            .as("prod 的 reject-unsigned=false 必须真的传导到签名器，"
+                                    + "否则配置文件改了、行为没变，是最难查的那种假修复")
+                            .isFalse();
+                });
+    }
+
+    @Test
+    @DisplayName("prod 的 JWT：显式 RS256 且密钥对无默认值（配置与行为必须一致）")
+    void prodProfileJwtIsHonestlyRs256() throws IOException {
+        Properties prod = classpathProperties("application-prod.properties");
+
+        assertThat(prod.getProperty("jwt.algorithm"))
+                .as("prod 显式声明 RS256")
+                .isEqualTo("RS256");
+        assertThat(prod.getProperty("jwt.private-key"))
+                .as("私钥必须无默认值 ⇒ 缺失即启动失败，不允许\"配置说 RS256、实际签 HS256\"")
+                .isEqualTo("${AEROFLEET_JWT_PRIVATE_KEY}");
+        assertThat(prod.getProperty("jwt.public-key"))
+                .isEqualTo("${AEROFLEET_JWT_PUBLIC_KEY}");
     }
 
     /** 读 classpath 上的 properties 文件（profile 文件在 main/resources，测试可见）。 */

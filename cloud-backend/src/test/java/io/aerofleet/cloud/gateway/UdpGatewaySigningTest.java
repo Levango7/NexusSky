@@ -264,16 +264,16 @@ class UdpGatewaySigningTest {
     }
 
     @Test
-    @DisplayName("7. 重放：同一签名帧原样重发 → timestamp 非递增，第二次被拒")
+    @DisplayName("7. 重放：同一签名帧原样重发 → 时间戳相等，第二次被拒")
     void replaySameFrame_isRejected() throws Exception {
         byte[] frame = signedFrame(42, 0, SECRET);
         send(frame);
         verify(ingest, timeout(2000)).handle(any(MavlinkFrame.class));
 
-        // 重放的真实形态：回带一个**更旧**的 timestamp。签名合法，但 timestamp
-        // 回退 ⇒ 按官方口径（Timestamp is older than the previous packet）拒绝。
-        // 不再"原样重发同一帧"：接收端已按官方改为"相等放行、仅回退拒绝"。
-        send(signedFrame(42, 1, SECRET, MavlinkSigner.currentSigningTimestamp() - 5_000_000L));
+        // 原样重发同一帧：签名合法，但时间戳与上一帧**相等**
+        // ⇒ 按官方口径（pymavlink check_signature：`timestamp <= last` 即拒）判为重放并丢弃。
+        // 这条以前被"接收端放行相等"掩盖着——放行相等的代价是同一帧可被重放一次。
+        send(frame);
         Thread.sleep(1200);
         verify(ingest, times(1)).handle(any(MavlinkFrame.class));
     }
