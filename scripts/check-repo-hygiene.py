@@ -197,6 +197,40 @@ def check_duplicate_lines(pairs):
     return out
 
 
+# --- 7. commit 摘要行误插入文档 ---
+# 事故链（2026-12-02 清理）：某次提交把 `bc1081bc (feat(mavlink): …)` 这样的
+# **commit 摘要行**插进了 9 份文档共 19 处。它不是内容，是"提交信息被当正文贴进去"的
+# 机械损坏：CHANGELOG 自己写着"清理 10 份文档中误插入的 commit 摘要行（20 处）"，
+# 实际还剩 19 处没清掉。
+#
+# 为什么现有门禁看不见它：它既不是冲突标记、也不是相邻重复行（19 处散布在 9 个文件里，
+# 相邻的都不相同），而 HTTP 状态码/文档计数门禁只核"值"不看"这一行是什么"。
+# 偏偏 README 里那处正好落在**单测数表格与总计行之间**，会破坏 Markdown 表格渲染。
+#
+# 判据：行首是 7–40 位十六进制 + 空格 + 左括号 —— 这是 git commit 摘要的形状。
+# 干净仓库实测 0 处，故零容忍；正文里真要引用 commit 哈希，写成 `commit abc1234` 或
+# 放进行内代码，不占行首。
+COMMIT_SUMMARY_RE = re.compile(r"^[0-9a-f]{7,40}\s+\(")
+
+
+def check_commit_summary_lines(pairs):
+    """pairs = [(相对路径, 文本)]；返回"文档里混入 commit 摘要行"的问题列表。"""
+    out = []
+    for rel, text in pairs:
+        lines = text.replace("\r\n", "\n").split("\n")
+        shown = 0
+        for i, line in enumerate(lines, 1):
+            if COMMIT_SUMMARY_RE.match(line):
+                out.append("commit 摘要行混入文档 %s:%d  %s"
+                           " ← 这是提交信息被当正文贴进来的机械损坏（会破坏表格渲染）"
+                           % (rel, i, line.strip()[:60]))
+                shown += 1
+                if shown >= 8:
+                    out.append("commit 摘要行 %s：另有更多处未逐一列出" % rel)
+                    break
+    return out
+
+
 def check_repo(root=None):
     """对指定目录做检查，返回问题列表。"""
     problems = []
@@ -275,6 +309,8 @@ def check_repo(root=None):
 
     # --- 6. 连续重复行（与 5 共用同一份 md 全扫结果）---
     problems += check_duplicate_lines(md_pairs)
+    # --- 7. commit 摘要行混入文档（同一份 md 全扫结果）---
+    problems += check_commit_summary_lines(md_pairs)
     return problems
 
 

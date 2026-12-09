@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.defect;
 
+import io.aerofleet.cloud.security.TenantContext;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -11,6 +12,12 @@ import java.util.Map;
 /**
  * 缺陷报告导出（F4，spec §1）：时间窗内缺陷清单 + 工单闭环统计。
  * JSON / CSV / Markdown 三格式；PDF 属渲染层不在本轮（spec §4 边界）。
+ *
+ * <h2>租户隔离</h2>
+ *
+ * <p>报告导出与缺陷列表是同一份数据，口径必须一致：具体租户只导出自己的缺陷与工单，
+ * 全局管理员导出全部，未归属会话导出空。否则 {@code GET /api/v1/defects/report}
+ * 就是绕过列表过滤的一条旁路。
  */
 @Service
 public class DefectReportService {
@@ -30,8 +37,16 @@ public class DefectReportService {
     }
 
     public Map<String, Object> build(long from, long to) {
-        List<DefectEntity> ds = defects.findByCreatedAtBetweenOrderByCreatedAtDesc(from, to);
-        List<WorkOrderEntity> wos = orders.findByCreatedAtBetweenOrderByCreatedAtDesc(from, to);
+        String scope = WorkOrderService.scopeOf(TenantContext.getEffectiveTenantId());
+        boolean noAccess = DefectService.NO_ACCESS_SCOPE.equals(scope);
+        List<DefectEntity> ds = noAccess ? List.of()
+                : (scope == null
+                        ? defects.findByCreatedAtBetweenOrderByCreatedAtDesc(from, to)
+                        : defects.findByTenantIdAndCreatedAtBetweenOrderByCreatedAtDesc(scope, from, to));
+        List<WorkOrderEntity> wos = noAccess ? List.of()
+                : (scope == null
+                        ? orders.findByCreatedAtBetweenOrderByCreatedAtDesc(from, to)
+                        : orders.findByTenantIdAndCreatedAtBetweenOrderByCreatedAtDesc(scope, from, to));
 
         long verified = wos.stream().filter(w -> "VERIFIED".equals(w.status)).count();
         long reopened = wos.stream().filter(w -> "REOPENED".equals(w.status)).count();

@@ -26,10 +26,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Command channel to the drones: MAVLink COMMAND_LONG + mission protocol client.
@@ -78,6 +80,23 @@ public class DroneCommandService {
     /** Fallback sysid when the registry is empty (skeleton: first online drone wins). */
     private final int defaultTargetSysid;
     private final AtomicInteger sequence = new AtomicInteger();
+
+    /**
+     * 每机一把任务会话闸门（按目标 sysid）。
+     *
+     * <p><b>为什么必须有</b>：MAVLink 的 mission transfer 是<b>单机单会话</b>协议——
+     * 飞控侧只有一个任务槽，两条上传会话的 MISSION_COUNT/MISSION_ITEM_INT 交错
+     * 会把飞控里的任务写花（后一条的条目插进前一条的序列里）。所以同一架机的
+     * 任务上传/下载必须串行，不能各跑各的。
+     *
+     * <p><b>为什么用公平锁</b>：公平锁保证先到先得，后来者不会因为前面那条
+     * 一直在重发（每 2.5s 重发 MISSION_COUNT，最长 10s）而被无限期饿死。
+     */
+    private final ConcurrentHashMap<Integer, ReentrantLock> missionGates = new ConcurrentHashMap<>();
+
+    private ReentrantLock missionGate(int target) {
+        return missionGates.computeIfAbsent(target, k -> new ReentrantLock(true));
+    }
 
     /** 围栏拦截服务（可选注入，不可用时拦截链跳过）。 */
     @Autowired(required = false)
@@ -596,6 +615,9 @@ public class DroneCommandService {
      * HOME）与 {@link #withArduPilotGroundTakeoff}（**地面**任务必须以 TAKEOFF 开头，
      * 否则 AUTO 地面启动 init 失败——SITL 实录见 §11.2-⑦，P2-F1 方案 A）。
      *
+     * <p><b>同一架机的并发上传被串行化</b>（见 {@link #missionGate}）：后一条会话
+     * 等前一条结束再开始，而不是两条会话同时往飞控的任务槽里写。
+     *
      * @throws CommandException on timeout or negative MISSION_ACK
      */
     public MissionUploadResult uploadMission(int sysid, List<MissionItemInt> items) {
@@ -603,6 +625,33 @@ public class DroneCommandService {
         if (items.isEmpty()) {
             return MissionUploadResult.failure("mission has no items");
         }
+        ReentrantLock gate = missionGate(target);
+        boolean acquired;
+        try {
+            acquired = gate.tryLock(MISSION_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return MissionUploadResult.failure("interrupted");
+        }
+        if (!acquired) {
+            log.warn("mission upload to sysid={} rejected: another upload to the same drone "
+                    + "is still in progress (flight control has a single mission slot)", target);
+            return MissionUploadResult.failure(
+                    "another mission upload to sysid " + target + " is in progress");
+        }
+        try {
+            return uploadMissionLocked(target, items);
+        } finally {
+            gate.unlock();
+        }
+    }
+
+    /**
+     * 上传会话本体（调用方已持有该机的任务闸门）。
+     *
+     * @param target 已解析的目标 sysid
+     */
+    private MissionUploadResult uploadMissionLocked(int target, List<MissionItemInt> items) {
         List<MissionItemInt> wireItems = withArduPilotHomeSlot(target, items);
         wireItems = withArduPilotGroundTakeoff(target, wireItems);
         wireItems = normalizeMissionItems(wireItems);
@@ -645,15 +694,15 @@ public class DroneCommandService {
                 }
             }
         } catch (TimeoutException e) {
-            pendings.removeMissionRequest(target, e);
+            pendings.discard(reqFuture);
             return MissionUploadResult.failure("timeout waiting for MISSION_REQUEST");
         } catch (ExecutionException e) {
-            pendings.removeMissionRequest(target, e);
+            pendings.discard(reqFuture);
             log.warn("mission upload request for sysid={} failed", target, e);
             return MissionUploadResult.failure("mission request failed");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            pendings.removeMissionRequest(target, e);
+            pendings.discard(reqFuture);
             return MissionUploadResult.failure("interrupted");
         }
         log.info("Mission upload to sysid={} started: {} wire items ({} user items), first requested seq={}",
@@ -692,25 +741,32 @@ public class DroneCommandService {
                     expectedSeq = next;
                     // arm the next request waiter before consuming, keep
                     // exactly one outstanding at any time
+                    pendings.discard(reqFuture2);        // 本次请求已被消费，撤掉旧等待者
                     reqFuture2 = pendings.expectMissionRequest(target);
                     nextResend = System.currentTimeMillis();
                 } else if (resp instanceof MissionAckMsg ack) {
-                    return finishMission(ack, sent, wireItems.size(), items.size());
+                    MissionUploadResult result = finishMission(ack, sent, wireItems.size(), items.size());
+                    // 清场：最后一次挂上的请求等待者永远等不到响应了，必须撤掉——
+                    // 否则它会留在登记表里，偷走**下一次**上传时飞控的第一个请求，
+                    // 让下一次上传只发出 seq 1 之后的条目（第一条航点丢失）。
+                    pendings.discard(reqFuture2);
+                    pendings.discard(ackFuture);
+                    return result;
                 }
                 // resp == null: resend window reached without a reply, loop
             }
         } catch (TimeoutException e) {
-            pendings.remove(MissionAckMsg.ID, 0, target, e);
-            pendings.removeMissionRequest(target, e);
+            pendings.discard(ackFuture);
+            pendings.discard(reqFuture2);
             return MissionUploadResult.failure("mission upload timed out");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            pendings.remove(MissionAckMsg.ID, 0, target, e);
-            pendings.removeMissionRequest(target, e);
+            pendings.discard(ackFuture);
+            pendings.discard(reqFuture2);
             return MissionUploadResult.failure("interrupted");
         } catch (CommandException e) {
-            pendings.remove(MissionAckMsg.ID, 0, target, e);
-            pendings.removeMissionRequest(target, e);
+            pendings.discard(ackFuture);
+            pendings.discard(reqFuture2);
             return MissionUploadResult.rejected(e.ackResult, e.getMessage());
         }
     }
@@ -925,6 +981,29 @@ public class DroneCommandService {
      */
     public java.util.List<MissionItemInt> downloadMission(int sysid) {
         int target = resolveTarget(sysid);
+        // 与上传共用同一把闸门：读任务同样占用飞控的任务槽，
+        // 与一条上传会话交错同样会把飞控里的任务写花。
+        ReentrantLock gate = missionGate(target);
+        boolean acquired;
+        try {
+            acquired = gate.tryLock(MISSION_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CommandException("interrupted", -1);
+        }
+        if (!acquired) {
+            throw new CommandException(
+                    "another mission exchange to sysid " + target + " is in progress", -1);
+        }
+        try {
+            return downloadMissionLocked(target);
+        } finally {
+            gate.unlock();
+        }
+    }
+
+    /** 下载会话本体（调用方已持有该机的任务闸门）。 */
+    private java.util.List<MissionItemInt> downloadMissionLocked(int target) {
         long deadline = System.currentTimeMillis() + MISSION_TIMEOUT_MS;
 
         // Phase 1: ask for the count.

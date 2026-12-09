@@ -48,6 +48,13 @@ class DefectServiceTest {
                 .thenAnswer(inv -> store.stream()
                         .filter(d -> ((List<String>) inv.getArgument(0)).contains(d.status))
                         .toList());
+        // 自动晋升去重按租户进行（不跨租户折叠）：本类用例的观测归属为空（未归属），
+        // 因此走 tenant_id IS NULL 那一支
+        when(defects.findByTenantIdIsNullAndStatusInOrderByCreatedAtDesc(any()))
+                .thenAnswer(inv -> store.stream()
+                        .filter(d -> d.tenantId == null)
+                        .filter(d -> ((List<String>) inv.getArgument(0)).contains(d.status))
+                        .toList());
         when(defects.findAll(any(Sort.class))).thenReturn(store);
         // setStatus / get 要走 findById——本类原先只测 onCapture 没 stub 它，
         // 于是任何"按 id 取缺陷"的用例都会撞上 Optional.empty() 的

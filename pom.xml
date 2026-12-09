@@ -76,6 +76,8 @@
     <mockito.version>3.3.0</mockito.version>
     <wiremock.version>3.6.3</wiremock.version>
     <source-plugin.version>3.3.0</source-plugin.version>
+    <!-- 发布签名（maven-gpg-plugin）：只在 -P release 下启用，见 sdk-java/pom.xml 的 release profile -->
+    <gpg-plugin.version>3.2.4</gpg-plugin.version>
   </properties>
 
   <dependencyManagement>

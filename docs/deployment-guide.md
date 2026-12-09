@@ -47,7 +47,19 @@ docker-compose down
 ### 2.2 部署
 
 > **凭据必须先替换，否则装不上。** `values.yaml` 里的 `security.jwtSecret`、
-> `security.encryptionKey`、`database.password` 是 `REPLACE_WITH_*` 占位串，仓库里公开可见。
+> `security.jwtPrivateKey`、`security.jwtPublicKey`、`security.encryptionKey`、
+> `database.password`、`mavlinkSigning.secretKey` 是 `REPLACE_WITH_*` 占位串，仓库里公开可见。
+>
+> **占位串命名规范（2026-12-02）**：一律取 `REPLACE_WITH_<部署环境变量名>`，
+> helm 与 k8s 两侧**逐字相同**——
+> `REPLACE_WITH_AEROFLEET_JWT_SECRET` / `REPLACE_WITH_AEROFLEET_JWT_PRIVATE_KEY` /
+> `REPLACE_WITH_AEROFLEET_JWT_PUBLIC_KEY` / `REPLACE_WITH_AEROFLEET_ENCRYPTION_KEY` /
+> `REPLACE_WITH_MAVLINK_SIGNING_SECRET_KEY` / `REPLACE_WITH_SPRING_DATASOURCE_PASSWORD`。
+> 这样"该设哪个环境变量"不用做心算映射——占位串自己就写着；而后端
+> `DeploymentSecretsGuard` 的报错会**同时**点名属性名与部署变量名，
+> 两边口径一致，零心算定位到该改的那一行。
+> 两侧一致性由 `DeployPlaceholderNamingTest`（读两份清单逐字比对）持续钉住。
+>
 > 它们长度达标，会原样通过后端既有的「JWT secret ≥32 字节」强度校验——所以从本版本起
 > chart 在 `helm install/template` 阶段直接 `fail`，后端 `DeploymentSecretsGuard` 启动时
 > 也会拒绝，两级都不给「安静地用公开字符串当密钥」留机会。
@@ -56,6 +68,17 @@ docker-compose down
 > `cloudBackend.regulatorSinkType=uom`；仅评估/试用/演练可显式设 `sim`。
 > 留空时 chart 不注入该键，后端会因无 `RegulatorReportSink` bean 启动失败（fail-closed），
 > 不会再用全成功的 Noop 兜底。
+>
+> **2026-12-02 起 prod/staging 的安全姿态收紧，三项凭据由"可选"变"必填"**：
+> ① `mavlink.signing.enabled=true`（第 1 步 permissive）⇒ 必须给 `mavlinkSigning.secretKey`
+> （或 `keyStorePath`），否则**后端启动失败**；② JWT 显式 `RS256` ⇒ 必须给
+> `security.jwtPrivateKey` / `security.jwtPublicKey`；③ 后端在 prod 下**不再**把
+> "RS256 却没密钥"悄悄降级成 HS256（配置与行为必须一致）。
+> 密钥对生成（私钥 PKCS#8、公钥 X.509 SPKI）：
+> ```bash
+> openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out jwt-private.pem
+> openssl rsa -pubout -in jwt-private.pem -out jwt-public.pem
+> ```
 
 ```bash
 cd deploy/helm/nexussky
@@ -65,17 +88,24 @@ helm install nexussky . -f my-values.yaml
 # my-values.yaml 至少包含：
 #   security:
 #     jwtSecret: "<≥32 字符随机串>"
+#     jwtPrivateKey: "<PKCS#8 私钥 PEM>"
+#     jwtPublicKey: "<X.509 SPKI 公钥 PEM>"
 #     encryptionKey: "<≥32 字符随机串>"
 #   database:
 #     password: "<真实库口令>"
+#   mavlinkSigning:
+#     secretKey: "<与 drone-sim --signing-key 完全一致的签名口令>"
 #   cloudBackend:
 #     regulatorSinkType: "uom"
 
 # 或临时用 --set（会留在 shell history 里，仅适合本地验证）
 helm install nexussky . \
   --set security.jwtSecret="$JWT_SECRET" \
+  --set security.jwtPrivateKey="$(cat jwt-private.pem)" \
+  --set security.jwtPublicKey="$(cat jwt-public.pem)" \
   --set security.encryptionKey="$ENC_KEY" \
-  --set database.password="$DB_PASSWORD"
+  --set database.password="$DB_PASSWORD" \
+  --set mavlinkSigning.secretKey="$MAVLINK_SIGN_KEY"
 ```
 
 自查（本机或 CI 同一条脚本）：

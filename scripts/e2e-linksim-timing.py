@@ -49,6 +49,7 @@ CI 上不是同一条链路**。这正是本脚本要钉住的事：结论的适
 """
 
 import argparse
+import glob
 import json
 import os
 import socket
@@ -62,8 +63,26 @@ PROXY_PORT = 14600
 DRONE_PORT = 14540
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-JAR = os.path.join(ROOT, "link-sim", "target",
-                   "aerofleet-link-sim-0.1.0-SNAPSHOT-shaded.jar")
+LINK_SIM_DIR = os.path.join(ROOT, "link-sim", "target")
+
+
+def find_link_sim_jar():
+    """按**前缀**找 link-sim 产物 jar（版本无关：版本号只写在 poms 里）。
+
+    优先 shaded（可执行 fat jar），没有则退回普通 jar（排除 sources/javadoc/tests）。
+    找不到返回 None。
+    """
+    shaded = sorted(glob.glob(os.path.join(LINK_SIM_DIR, "aerofleet-link-sim-*-shaded.jar")))
+    if shaded:
+        return shaded[0]
+    plain = sorted(
+        p for p in glob.glob(os.path.join(LINK_SIM_DIR, "aerofleet-link-sim-*.jar"))
+        if not p.endswith(("-sources.jar", "-javadoc.jar", "-tests.jar"))
+    )
+    return plain[0] if plain else None
+
+
+JAR = find_link_sim_jar()
 
 # (profile, delayMs, jitterMs) —— 与 LinkProfile.java 一致；本脚本会核对
 DECLARED = [
@@ -156,8 +175,10 @@ def main():
     ap.add_argument("--json", default="", help="把结果写成 JSON")
     args = ap.parse_args()
 
-    if not os.path.exists(JAR):
-        print("  找不到 %s\n  先跑：mvn -o -q -pl link-sim -am -DskipTests package" % JAR)
+    if not JAR:
+        print("  找不到 link-sim 产物 jar：%s 下没有 aerofleet-link-sim-*-shaded.jar "
+              "（也没有 aerofleet-link-sim-*.jar）\n  先跑：mvn -o -q -pl link-sim -am -DskipTests package"
+              % LINK_SIM_DIR)
         return 2
     java = find_java()
 

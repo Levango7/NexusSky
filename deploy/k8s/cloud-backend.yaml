@@ -30,6 +30,9 @@ spec:
         app.kubernetes.io/name: nexussky
         app.kubernetes.io/component: cloud-backend
     spec:
+      # 宽限期：preStop(5s) + Spring 优雅停机 phase timeout(20s) 之内完成退出；
+      # 超过 60s 才被 SIGKILL——那意味着有东西卡住了，值得看日志而不是默默重启。
+      terminationGracePeriodSeconds: 60
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001
@@ -80,6 +83,14 @@ spec:
               port: http
             periodSeconds: 10
             failureThreshold: 12
+          # 优雅退出：先睡 5s 让 Service endpoint 摘除传播（这期间不再有新请求进来），
+          # 随后 k8s 发 SIGTERM → 应用侧 server.shutdown=graceful 收尾在途请求
+          # （REST 不截断、WebSocket 有序断开、飞行日志 JSONL 不丢尾行）。
+          # 宽限期 60s > preStop 5s + Spring phase timeout 20s，留足余量。
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
           resources:
             requests:
               cpu: "250m"

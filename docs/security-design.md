@@ -659,9 +659,15 @@ backend 日志里真实出现过的那一行，例如
   （开启而缺密钥 → 启动即失败，见 7.3，不存在"半开"状态）。默认值翻转的先决条件是
   真机联调证据（见下"未与真机联调"条），在那之前不动。
   > **2026-10-11 进展**：**staging 已先开启并收紧为 strict**
-  > （`enabled=true` + `reject-unsigned=true`），prod 仍是 `false`。
+  > （`enabled=true` + `reject-unsigned=true`）。
   > 放宽范围发生在 staging，不是出厂默认值——两者是两件事。姿态由
   > `MavlinkSigningConfigurationTest` 的两个用例钉死，改动需显式改测试。
+  > **2026-12-02 进展**：**prod 也翻了——但只翻到第 1 步 permissive**
+  > （`enabled=true` + `reject-unsigned=false`），且 `secret-key` 改为**无默认值**
+  > ⇒ **未注入 `MAVLINK_SIGNING_SECRET_KEY` 即启动失败**（fail-closed）。
+  > 翻这步的理由是"链路层此前在生产上完全没有认证"，而不是"链路签名已被真机验证过"；
+  > **strict（第 2 步）仍不落地**，其进入条件见 `docs/signing-prod-rollout.md` §3。
+  > 决策条目与未满足的重开条件见 `docs/decisions-2026-10-26.md` 决策三。
 - 口令与密钥库都是**明文**：`secret-key` 写在配置里（走命令行会进进程列表），
   `key-store-path` 指向的 JSON 不做加密。
   > **轮换端点已补**（原文此处写"也没有轮换端点"，已被代码推翻）：`SigningKeyStoreWriter`
@@ -715,7 +721,7 @@ backend 日志里真实出现过的那一行，例如
 
 ## 8. UDP 摄入面威胁与缓解（2026-11-17 威胁建模 ④）
 
-UDP MAVLink 摄入（`UdpGateway`，默认端口 14550）是**无连接、无认证**的接入面：准入控制=设备白名单（prod 默认开）+ 每 sysid 滑动窗口限速（100/s，关键帧独立预算 50/s）+ 可选的 MAVLink v2 签名验签（`mavlink.signing.enabled`，**prod 默认 false**，见 §7 的 C5 分阶段收紧流程）。按此姿态逐项过 threat model：
+UDP MAVLink 摄入（`UdpGateway`，默认端口 14550）是**无连接、无认证**的接入面：准入控制=设备白名单（prod 默认开）+ 每 sysid 滑动窗口限速（100/s，关键帧独立预算 50/s）+ MAVLink v2 签名验签（`mavlink.signing.enabled`，**prod 自 2026-12-02 起默认开启，第 1 步 permissive**：`reject-unsigned=false`，即未签名帧仍放行但记账，见 §7 的 C5 分阶段收紧流程）。按此姿态逐项过 threat model：
 
 | 威胁 | 现状 | 处置 |
 |---|---|---|

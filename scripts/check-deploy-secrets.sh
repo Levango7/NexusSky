@@ -36,11 +36,18 @@ REAL_JWT="check-script-real-jwt-secret-0123456789abcdef"
 REAL_ENC="check-script-real-encryption-key-0123456789"
 REAL_DB="check-script-real-db-password-0123456789"
 REAL_SIGN="check-script-real-signing-key-0123456789"
+# JWT 非对称密钥对（prod/staging 自 2026-12-02 起显式 RS256，values 里的两个
+# 占位串同样构成门禁）：这里给"非占位串"的假值即可——本脚本验的是**门禁机制**，
+# 不是密钥学强度（真值由运维用 openssl 生成，见 docs/deployment-guide.md §2.2）。
+REAL_JWT_PRIV="check-script-real-jwt-private-key-pkcs8"
+REAL_JWT_PUB="check-script-real-jwt-public-key-x509"
 
 # 三个方向共用的基础凭据（否则 MAVLINK_SIGNING_ENABLED 那条断言会被
 # jwt/enc/db 的占位串门禁先拒掉，测不到想测的东西）
 BASE_SETS=(
     --set "security.jwtSecret=$REAL_JWT"
+    --set "security.jwtPrivateKey=$REAL_JWT_PRIV"
+    --set "security.jwtPublicKey=$REAL_JWT_PUB"
     --set "security.encryptionKey=$REAL_ENC"
     --set "database.password=$REAL_DB"
 )
@@ -78,8 +85,11 @@ fi
 RENDERED="/tmp/nx-rendered-$$.yaml"
 if ! helm template real-secrets "$CHART" \
         --set "security.jwtSecret=$REAL_JWT" \
+        --set "security.jwtPrivateKey=$REAL_JWT_PRIV" \
+        --set "security.jwtPublicKey=$REAL_JWT_PUB" \
         --set "security.encryptionKey=$REAL_ENC" \
-        --set "database.password=$REAL_DB" > "$RENDERED" 2>/tmp/nx-real.err; then
+        --set "database.password=$REAL_DB" \
+        --set "mavlinkSigning.secretKey=$REAL_SIGN" > "$RENDERED" 2>/tmp/nx-real.err; then
     bad "B 真实 values 渲染失败：$(head -2 /tmp/nx-real.err | tr '\n' ' ')"
 else
     ok "B 真实 values 渲染成功（$(grep -c '^kind:' "$RENDERED") 个对象）"
@@ -88,13 +98,26 @@ else
     else
         ok "C 渲染结果无占位串残留"
     fi
-    # ---- F：关闭签名时必须**一个** MAVLINK_SIGNING_* 都不渲染 ----
-    STRAY="$(grep -nE '^[[:space:]]*MAVLINK_SIGNING_' "$RENDERED" | head -3 | tr '\n' ' ' || true)"
-    if [ -n "$STRAY" ]; then
-        bad "F 签名关闭（values 默认）却仍渲染了 MAVLINK_SIGNING_*：$STRAY —— 这会把 staging profile 自带的 enabled=true 静默覆盖成 false"
+    # ---- F：签名默认**开启**（2026-12-02）⇒ 必须渲染出 MAVLINK_SIGNING_*；
+    #         显式关掉时必须一个都不渲染（opt-out 语义仍成立）----
+    if grep -qE '^[[:space:]]*MAVLINK_SIGNING_SECRET_KEY' "$RENDERED"; then
+        ok "F 签名默认开启 ⇒ MAVLINK_SIGNING_* 已渲染（prod 与 chart 同一姿态）"
     else
-        ok "F 签名关闭时无 MAVLINK_SIGNING_* 残留（opt-in 语义成立）"
+        bad "F 签名默认开启却没渲染 MAVLINK_SIGNING_* —— chart 与 prod profile 姿态不一致"
     fi
+    RENDERED_OFF="/tmp/nx-rendered-off-$$.yaml"
+    if helm template signing-off-probe "$CHART" "${BASE_SETS[@]}" \
+            --set "mavlinkSigning.enabled=false" > "$RENDERED_OFF" 2>/dev/null; then
+        STRAY="$(grep -nE '^[[:space:]]*MAVLINK_SIGNING_' "$RENDERED_OFF" | head -3 | tr '\n' ' ' || true)"
+        if [ -n "$STRAY" ]; then
+            bad "F 显式关闭签名却仍渲染了 MAVLINK_SIGNING_*：$STRAY —— 这会把 staging profile 自带的 enabled=true 静默覆盖成 false"
+        else
+            ok "F 显式关闭签名时无 MAVLINK_SIGNING_* 残留（opt-out 语义成立）"
+        fi
+    else
+        bad "F 显式关闭签名的渲染失败（门禁被改坏了？）"
+    fi
+    rm -f "$RENDERED_OFF"
 fi
 rm -f "$RENDERED"
 
@@ -130,17 +153,31 @@ else
     else
         ok "E 渲染结果无占位串残留"
     fi
-    # 严格模式必须是 true（fail-closed）：开了签名却不拒未签名等于没开
-    if grep -qE '^[[:space:]]*MAVLINK_SIGNING_REJECT_UNSIGNED:[[:space:]]*"true"' "$RENDERED_SIGN"; then
-        ok "  E MAVLINK_SIGNING_REJECT_UNSIGNED 默认为 true（fail-closed）"
+    # 签名姿态：prod/staging 自 2026-12-02 起是 **permissive**（只签不砍）——
+    # reject-unsigned=false。未签名帧放行但记账（aerofleet.signing.unsigned），
+    # 这正是"谁还没配密钥"的证据，也是 strict（第 2 步）的进入判据。
+    # 直接上 strict 的失败模式是"某台设备没配密钥 ⇒ 那台机遥测静默消失"。
+    if grep -qE '^[[:space:]]*MAVLINK_SIGNING_REJECT_UNSIGNED:[[:space:]]*"false"' "$RENDERED_SIGN"; then
+        ok "  E MAVLINK_SIGNING_REJECT_UNSIGNED 为 false（第 1 步 permissive：只签不砍）"
     else
-        bad "  E MAVLINK_SIGNING_REJECT_UNSIGNED 不是 true（fail-closed 被破坏）"
+        bad "  E MAVLINK_SIGNING_REJECT_UNSIGNED 不是 false（与 prod profile 的 permissive 姿态不一致）"
     fi
+    # JWT 非对称密钥对必须被注入（prod 显式 RS256 ⇒ 无默认值 ⇒ 缺失即启动失败）
+    for k in AEROFLEET_JWT_PRIVATE_KEY AEROFLEET_JWT_PUBLIC_KEY; do
+        if grep -q "$k" "$RENDERED_SIGN"; then
+            ok "  E 含 $k"
+        else
+            bad "  E 缺 $k（prod 用 RS256 签发，密钥对没注入 ⇒ 后端启动失败）"
+        fi
+    done
 fi
 rm -f "$RENDERED_SIGN"
 
 # ---- G：mqtt 但缺 broker-url ⇒ 必须被拒 ----
+# G/H 只验 dock 校验；mavlinkSigning 自 2026-12-02 起默认开启（permissive），
+# 不关会先撞签名缺密钥的报错，掩盖被测的 dock 分支。
 G_ERR="$(helm template dock-mqtt-no-url "$CHART" "${BASE_SETS[@]}" \
+        --set "mavlinkSigning.enabled=false" \
         --set "dock.transport=mqtt" 2>&1 >/dev/null)"
 G_EXIT=$?
 if [ "$G_EXIT" -eq 0 ]; then
@@ -153,6 +190,7 @@ fi
 
 # ---- H：有口令没用户名 ⇒ 必须被拒 ----
 H_ERR="$(helm template dock-mqtt-pw-no-user "$CHART" "${BASE_SETS[@]}" \
+        --set "mavlinkSigning.enabled=false" \
         --set "dock.transport=mqtt" \
         --set "dock.mqtt.brokerUrl=tcp://broker:1883" \
         --set "dock.mqtt.password=temp-check-password" 2>&1 >/dev/null)"
@@ -166,7 +204,10 @@ else
 fi
 
 # ---- J：mTLS 只给 client cert、不给 key ⇒ 必须被拒 ----
+# 同 G/H：mavlinkSigning 自 2026-12-02 起默认开启，不关会先撞签名缺密钥，
+# 掩盖本用例要验的 clientKeyFile 分支。
 J_ERR="$(helm template dock-mqtt-tls-half "$CHART" "${BASE_SETS[@]}" \
+        --set "mavlinkSigning.enabled=false" \
         --set "dock.transport=mqtt" \
         --set "dock.mqtt.brokerUrl=ssl://broker:8883" \
         --set "dock.mqtt.tls.secretName=dock-tls" \

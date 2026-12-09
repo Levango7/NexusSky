@@ -118,7 +118,13 @@ if curl -s --max-time 3 "$CLOUD_API/actuator/health" 2>/dev/null | grep -q '"sta
   echo "   ✅ cloud-backend 已运行（health UP）"
 else
   echo "   ⚠️  cloud-backend 未检测到，尝试自动启动..."
-  JAR="$PROJECT_ROOT/cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar"
+  # 产物 jar 按**前缀**定位（版本无关）：版本号只写在 poms 里，脚本不写死。
+  JAR="$(bash "$PROJECT_ROOT/scripts/ci-jars.sh" | sed -n 's/^BACKEND_JAR=//p' || true)"
+  if [ -z "$JAR" ]; then
+    echo "   ❌ 找不到 cloud-backend 产物 jar（cloud-backend/target 下没有 aerofleet-cloud-backend-*.jar）"
+    echo "   💡 提示：先运行 'mvn -pl cloud-backend -am -DskipTests package' 再重试"
+    exit 1
+  fi
   if [ -f "$JAR" ]; then
     java -jar "$JAR" --aerofleet.regulator.sink-type=sim > /tmp/nexus-cloud.log 2>&1 &
     CLOUD_PID=$!

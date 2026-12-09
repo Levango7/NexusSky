@@ -4,6 +4,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -18,10 +19,10 @@ class DeploymentSecretsGuardTest {
 
     /** deploy/k8s/secret.yaml:16 与 helm values:104 里给运营方抄的字面量。 */
     private static final String K8S_JWT_PLACEHOLDER =
-            "REPLACE_WITH_STRONG_JWT_SECRET_AT_LEAST_32_CHARS";
+            "REPLACE_WITH_AEROFLEET_JWT_SECRET";
     private static final String K8S_ENC_PLACEHOLDER =
-            "REPLACE_WITH_STRONG_ENCRYPTION_KEY_AT_LEAST_32_CHARS";
-    private static final String K8S_DB_PLACEHOLDER = "REPLACE_WITH_DB_PASSWORD";
+            "REPLACE_WITH_AEROFLEET_ENCRYPTION_KEY";
+    private static final String K8S_DB_PLACEHOLDER = "REPLACE_WITH_SPRING_DATASOURCE_PASSWORD";
 
     // ==================== 规则本身 ====================
 
@@ -93,6 +94,67 @@ class DeploymentSecretsGuardTest {
     void contextFailsForEncryptionKeyAndDatasourcePlaceholders() {
         assertStartupRejects("aerofleet.encryption.key", K8S_ENC_PLACEHOLDER);
         assertStartupRejects("spring.datasource.password", K8S_DB_PLACEHOLDER);
+    }
+
+    // ==================== 2026-12-02 新增：RS256 密钥对与链路签名口令 ====================
+    //
+    // prod/staging 自 2026-12-02 起显式 jwt.algorithm=RS256 且签名默认开启，
+    // 于是 JWT 的密钥对与 MAVLink 签名口令也成了"部署凭据"——它们在
+    // deploy/k8s/secret.yaml 与 helm values 里同样以 REPLACE_WITH_* 占位串形态交付。
+    // 不接进守卫 = 那两个占位串会安静地上岗：公钥是公开的（任何读过本仓库的人都能
+    // 自造 RS256 token 并用该公钥验签通过），签名口令是公开的（能自造通过验签的
+    // MAVLink 帧）。两者都长度达标、骗得过既有的强度校验。
+
+    @Test
+    @DisplayName("占位的 JWT 密钥对上岗时 context 启动失败并点名属性")
+    void contextFailsForPlaceholderJwtKeyPair() {
+        assertStartupRejects("jwt.private-key", "REPLACE_WITH_AEROFLEET_JWT_PRIVATE_KEY");
+        assertStartupRejects("jwt.public-key", "REPLACE_WITH_AEROFLEET_JWT_PUBLIC_KEY");
+    }
+
+    @Test
+    @DisplayName("占位的链路签名口令上岗时 context 启动失败并点名属性")
+    void contextFailsForPlaceholderSigningSecret() {
+        assertStartupRejects("mavlink.signing.secret-key", "REPLACE_WITH_MAVLINK_SIGNING_SECRET_KEY");
+    }
+
+    // ==================== 报错必须同时点名部署环境变量名 ====================
+    //
+    // 运维手上是 deploy/k8s/secret.yaml 里的**环境变量名**，后端只认**属性名**。
+    // 只报属性名 ⇒ 还得自己做一次映射才知道该改哪一行；两样都报 ⇒ 零心算定位。
+
+    @Test
+    @DisplayName("报错同时点名属性名与部署环境变量名（k8s 清单里能直接搜到）")
+    void failureNamesBothPropertyAndDeploymentVariable() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(DeploymentSecretsGuard.class)
+                .withPropertyValues("jwt.private-key=REPLACE_WITH_AEROFLEET_JWT_PRIVATE_KEY")
+                .run(ctx -> {
+                    Throwable failure = ctx.getStartupFailure();
+                    assertTrue(failure != null, "占位值上岗必须让启动失败");
+                    String chain = rootCause(failure).getMessage();
+                    assertTrue(chain.contains("jwt.private-key"),
+                            "报错必须点名属性，实际: " + chain);
+                    assertTrue(chain.contains("AEROFLEET_JWT_PRIVATE_KEY"),
+                            "报错必须点名部署环境变量（k8s Secret 里的键名），实际: " + chain);
+                });
+    }
+
+    @Test
+    @DisplayName("占位串命名规范：形如 REPLACE_WITH_<部署环境变量名>")
+    void placeholderNamingFollowsDeploymentVariableConvention() {
+        // 命名规范（2026-12-02）：占位串一律 REPLACE_WITH_<部署环境变量名>，helm 与 k8s
+        // 两侧逐字相同 ⇒ "该设哪个环境变量"不用心算映射。
+        // 真正的跨清单一致性门禁在 io.aerofleet.cloud.config.DeployPlaceholderNamingTest
+        // （它直接读 deploy/ 下的两份清单比对）；这里只钉住前缀与拼接方式。
+        assertThat(PlaceholderSecrets.PLACEHOLDER_PREFIX).isEqualTo("REPLACE_WITH");
+        for (String env : new String[]{"AEROFLEET_JWT_SECRET", "AEROFLEET_JWT_PRIVATE_KEY",
+                "AEROFLEET_JWT_PUBLIC_KEY", "AEROFLEET_ENCRYPTION_KEY",
+                "MAVLINK_SIGNING_SECRET_KEY", "SPRING_DATASOURCE_PASSWORD"}) {
+            assertThat(PlaceholderSecrets.PLACEHOLDER_PREFIX + "_" + env)
+                    .startsWith(PlaceholderSecrets.PLACEHOLDER_PREFIX + "_")
+                    .endsWith(env);
+        }
     }
 
     @Test

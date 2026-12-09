@@ -442,7 +442,7 @@ ML 黑箱决策；外部推理服务可插拔。理由：中间件层黑箱决�
 重签发前先用只读预检工具确认目标档位（不需要私钥）：
 
 ```bash
-java -cp cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar \
+java -cp "$(bash scripts/ci-jars.sh | sed -n 's/^BACKEND_JAR=//p')" \
      io.aerofleet.cloud.license.LicenseMigrationPreflight \
      --license-key-file 老license.key --public-key-file 公钥.key
 ```
@@ -581,9 +581,10 @@ java -cp cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar \
 > 过期边界不再保留。
 
 - **模拟器为简化气动**：物理引擎 v2 含加速度/协调转弯/bank/姿态，非真飞控级气动。
-- **MAVLink 签名已与官方逐字节对等**（2026-10-01）；**prod 出厂仍明文**
-  （`mavlink.signing.enabled=false`，需单独拍板才打开，属机队范围的行为变更），
-  但 **staging 已开启并收紧为 strict**（2026-10-11）。轮换端点与部署侧注入链路均已就位；
+- **MAVLink 签名已与官方逐字节对等**（2026-10-01）；**prod 自 2026-12-02 起默认开启**
+  （第 1 步 permissive：`enabled=true` + `reject-unsigned=false`，密钥无默认值 ⇒ 未注入即启动失败），
+  **staging 已收紧为 strict**（2026-10-11）；strict（第 2 步）尚未落地，条件见
+  `docs/signing-prod-rollout.md` §3。轮换端点与部署侧注入链路均已就位；
   口令与密钥库内容仍是**明文**（未做静态加密）。
 - **检测器是投影可见性**：无真实 CV 模型，接入点在 `CaptureService` 第 2 步。
 - **「自主决策」已接线为 advisory + 执行级；「边缘 AI」已接入生产链路**：

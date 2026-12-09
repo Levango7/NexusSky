@@ -114,22 +114,18 @@ class SigningTimestampMonotonicTest {
     // ==================== 接收端口径 ====================
 
     @Test
-    @DisplayName("8. TimestampTracker: 相等不再判重放，回退仍然拒绝（官方口径）")
-    void tracker_equalIsAccepted_backwardsIsRejected() {
-        TimestampTracker tracker = new TimestampTracker() {
-            {
-                // 用一个固定 now，让首帧一定落在 60s 窗口内
-            }
-        };
+    @DisplayName("8. TimestampTracker: 相等即判重放，回退同样拒绝（官方口径）")
+    void tracker_equalIsRejected_backwardsIsRejected() {
         // 用可控时钟：先让首帧以 now 为基准被接受
         TimestampTracker fixed = new TimestampTracker(() -> 1_000_000L);
         long ts = 900_000L; // 落后 100_000 tick < 6_000_000 窗口
         assertThat(fixed.check(7, 1, 1, ts)).isTrue();
 
-        // 相等：官方只要求拒绝"更旧"的
-        assertThat(fixed.check(7, 1, 1, ts)).isTrue();
+        // 相等：官方（pymavlink check_signature：`timestamp <= last` 即拒）判为重放。
+        // 放行相等的代价是"同一帧原样重发一次"就能通过——重放防护形同虚设。
+        assertThat(fixed.check(7, 1, 1, ts)).isFalse();
 
-        // 回退：仍然拒绝（重放防护不变）
+        // 回退：同样拒绝（重放防护不变）
         assertThat(fixed.check(7, 1, 1, ts - 1)).isFalse();
     }
 }

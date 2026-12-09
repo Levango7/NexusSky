@@ -6,7 +6,13 @@
 set -u
 BASE='http://localhost:8080/api/v1'
 FAIL=0
-JAR="$(dirname "$0")/../drone-sim/target/aerofleet-drone-sim-0.1.0-SNAPSHOT-shaded.jar"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# 产物 jar 按**前缀**定位（版本无关）：版本号只写在 poms 里，脚本不写死。
+JAR="$(bash "$ROOT/scripts/ci-jars.sh" | sed -n 's/^DRONE_SIM_JAR=//p' || true)"
+if [ -z "$JAR" ]; then
+    echo '找不到 drone-sim 产物 jar（drone-sim/target 下没有 aerofleet-drone-sim-*.jar），先构建' >&2
+    exit 1
+fi
 
 step()  { echo "== $1"; }
 check() {

@@ -3,7 +3,12 @@
 # 前置：cloud-backend(8080/14550) 已运行；故障模拟器由本脚本启动 (sysid=7, port=14541)。
 set -u
 BASE=http://localhost:8080/api/v1
-JAR=drone-sim/target/aerofleet-drone-sim-0.1.0-SNAPSHOT-shaded.jar
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+JAR="$(bash "$ROOT/scripts/ci-jars.sh" | sed -n 's/^DRONE_SIM_JAR=//p' || true)"
+if [ -z "$JAR" ]; then
+    echo "找不到 drone-sim 产物 jar（drone-sim/target 下没有 aerofleet-drone-sim-*.jar），先构建" >&2
+    exit 1
+fi
 FAIL=0
 
 step() { echo "== $1"; }
@@ -11,7 +16,7 @@ check() { if [ "$2" = "1" ]; then echo "   PASS: $1"; else echo "   FAIL: $1"; F
 jget() { python3 -c "import sys,json;d=json.load(sys.stdin);print(d.get('$1'))" 2>/dev/null; }
 
 step "启动故障模拟器 (sysid=7, port=14541)"
-java -jar $JAR --port 14541 --sysid 7 --name AF-FAULT-01 \
+java -jar "$JAR" --port 14541 --sysid 7 --name AF-FAULT-01 \
   --scenario gps-loss:8:10,battery-fault:40,link-loss:60:20 &
 SIM_PID=$!
 trap 'kill $SIM_PID 2>/dev/null' EXIT

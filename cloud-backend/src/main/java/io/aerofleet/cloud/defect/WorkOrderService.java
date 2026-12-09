@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.defect;
 
+import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.cloud.vision.CaptureService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,6 +17,13 @@ import java.util.Map;
  * 复检 = 调 F1 既有 {@link CaptureService#captureAndLocate(int, String)} 真拍一张，
  * 对工单关联缺陷逐条比对（≤10m 同 kind）。**不驱动飞控**——派飞到缺陷点是运维
  * 经既有 mission 链路的职责，工单只做"拍 + 判"（spec §4 边界）。
+ *
+ * <h2>租户隔离</h2>
+ *
+ * <p>与 {@link DefectService} 同一口径（{@code work_orders.tenant_id} 也是字符串形态）：
+ * 列表按租户过滤；详情/流转/复检越权与"不存在"给同一个应答；<b>派单引用的缺陷必须
+ * 对本租户可见</b>——否则可以用别人的缺陷 id 建一张挂着别人缺陷的工单，
+ * 再通过 {@code defectIds} 把别人的缺陷 id 读出去。
  */
 @Service
 public class WorkOrderService {
@@ -69,6 +77,11 @@ public class WorkOrderService {
             i++;
             DefectEntity d = defects.findById(id)
                     .orElseThrow(() -> new IllegalArgumentException("unknown defect " + id));
+            // ③ 租户可见性：不能拿别人的缺陷 id 派单
+            // （工单会回显 defectIds，借此就能把别租户的缺陷 id 读出去）
+            if (!visibleTo(d)) {
+                throw new IllegalArgumentException("unknown defect " + id);
+            }
             // ① 状态守卫（含 DISMISSED / RECTIFIED）
             if (!DefectService.DISPATCHABLE.contains(d.status)) {
                 throw new IllegalArgumentException(
@@ -104,13 +117,71 @@ public class WorkOrderService {
         return wo;
     }
 
+    /**
+     * 工单列表（按当前请求的租户域过滤）。
+     *
+     * <p>口径与 {@code DefectService.list()} / {@code DockService.listVisible()} 一致：
+     * 有效租户为 null（全局管理员）看全部；{@link TenantContext#NO_ACCESS} 什么都看不到；
+     * 具体租户只看本租户，未归属工单对具体租户不可见。
+     */
     public List<WorkOrderEntity> list() {
-        return orders.findAllByOrderByCreatedAtDesc();
+        String scope = scopeOf(TenantContext.getEffectiveTenantId());
+        if (scope == null) {
+            return orders.findAllByOrderByCreatedAtDesc();
+        }
+        if (DefectService.NO_ACCESS_SCOPE.equals(scope)) {
+            return List.of();
+        }
+        return orders.findByTenantIdOrderByCreatedAtDesc(scope);
     }
 
+    /**
+     * 取一张工单，并做<b>租户可见性</b>判定。
+     *
+     * <p>越权与"不存在"给同一个应答（{@code unknown work order N}），不制造 ID 探测面。
+     */
     public WorkOrderEntity get(Long id) {
-        return orders.findById(id)
+        WorkOrderEntity wo = orders.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("unknown work order " + id));
+        if (!visibleTo(wo)) {
+            throw new IllegalArgumentException("unknown work order " + id);
+        }
+        return wo;
+    }
+
+    /** 租户域（{@link TenantContext} 的 Integer）→ work_orders 表里的 tenantId 串。 */
+    static String scopeOf(Integer effectiveTenantId) {
+        if (effectiveTenantId == null) {
+            return null;
+        }
+        if (TenantContext.NO_ACCESS.equals(effectiveTenantId)) {
+            return DefectService.NO_ACCESS_SCOPE;
+        }
+        return String.valueOf(effectiveTenantId);
+    }
+
+    /** 工单是否对当前租户域可见（口径见类注释）。 */
+    private static boolean visibleTo(WorkOrderEntity w) {
+        String scope = scopeOf(TenantContext.getEffectiveTenantId());
+        if (scope == null) {
+            return true;
+        }
+        if (DefectService.NO_ACCESS_SCOPE.equals(scope)) {
+            return false;
+        }
+        return scope.equals(w.tenantId);
+    }
+
+    /** 缺陷是否对当前租户域可见（与 {@code DefectService.visibleTo} 同口径）。 */
+    private static boolean visibleTo(DefectEntity d) {
+        String scope = scopeOf(TenantContext.getEffectiveTenantId());
+        if (scope == null) {
+            return true;
+        }
+        if (DefectService.NO_ACCESS_SCOPE.equals(scope)) {
+            return false;
+        }
+        return scope.equals(d.tenantId);
     }
 
     public List<Long> defectIdsOf(Long workOrderId) {

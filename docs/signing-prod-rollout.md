@@ -1,6 +1,10 @@
 # MAVLink 签名 prod 收紧：上线、观测与回滚（C5 第三步）
 
-> 状态：**待拍板**（本文档不改变任何默认值；prod 仍是 `mavlink.signing.enabled=false`）。
+> 状态：**第 1 步已落地（2026-12-02）**——prod 现为
+> `mavlink.signing.enabled=true` + `mavlink.signing.reject-unsigned=false`（permissive），
+> 且 `secret-key` **无默认值** ⇒ 未注入 `MAVLINK_SIGNING_SECRET_KEY` 即**启动失败**。
+> **第 2 步（strict）未落地**，其进入条件见 §3。
+> 决策条目与**未满足的重开条件**见 `docs/decisions-2026-10-26.md` 决策三。
 >
 > 这份只补一件事——**按什么顺序打开、每一步看什么数字、怎么退回去**。
 > 协议语义、组件装配、指标定义与告警表达式在 `docs/security-design.md` **§7 链路签名（MAVLink v2 signing）**
@@ -14,9 +18,9 @@
 
 | 姿态 | `enabled` | `reject-unsigned` | 未配密钥的设备会怎样 | 现成测试锚点 |
 |---|---|---|---|---|
-| 出厂（现状） | `false` | 任意（无意义） | 照常通信 | `MavlinkSigningConfigurationTest`「未配置…四个签名 bean 都不创建（出厂行为不变）」 |
-| **permissive**（#49 在 staging 用的第一步） | `true` | `false` | **不断线**：未签名帧放行，但记 `aerofleet.signing.unsigned` | `UdpGatewaySigningPermissiveTest` 全 6 例（含"签错密钥仍被拒"、"篡改仍被拒"） |
-| **strict**（终态） | `true` | `true` | **帧被整体丢弃 = 该机遥测/告警全断** | `UdpGatewaySigningTest`「3. 未签名帧 + rejectUnsigned=true（fail-closed 默认）：拒绝」 |
+| 出厂（base 默认） | `false` | 任意（无意义） | 照常通信 | `MavlinkSigningConfigurationTest`「未配置…四个签名 bean 都不创建（出厂行为不变）」 |
+| **permissive**（prod **现状**，2026-12-02 起） | `true` | `false` | **不断线**：未签名帧放行，但记 `aerofleet.signing.unsigned` | `UdpGatewaySigningPermissiveTest` 全 6 例（含"签错密钥仍被拒"、"篡改仍被拒"） |
+| **strict**（终态，**尚未落地**） | `true` | `true` | **帧被整体丢弃 = 该机遥测/告警全断** | `UdpGatewaySigningTest`「3. 未签名帧 + rejectUnsigned=true（fail-closed 默认）：拒绝」 |
 
 **协议硬事实（决定了没有"平滑过渡"这回事）**：MAVLink v2 签名块是 `linkId|timestamp|signature`，
 **没有 key id 字段** ⇒ 无法在同一设备上并存新旧两把密钥，因此**没有宽限期**。
@@ -59,10 +63,10 @@
 
 ```
 第 0 步（已完成）  staging = enabled=true + reject-unsigned=true   ← PR #49
-第 1 步（本次要拍）prod  = enabled=true + reject-unsigned=false    ← permissive：先"只签不砍"
+第 1 步（已落地）  prod    = enabled=true + reject-unsigned=false  ← permissive：先"只签不砍"（2026-12-02）
                    观察判据：aerofleet.signing.unsigned 在 24h 内归零（意味着全部设备都已配密钥）
                    退回点：任一设备异常 → 翻回 enabled=false（见第 4 节），无数据迁移
-第 2 步            prod  = enabled=true + reject-unsigned=true     ← strict
+第 2 步（未落地）  prod    = enabled=true + reject-unsigned=true   ← strict
                    进入条件：第 1 步的 unsigned 连续 7 天为 0，且新增/维修设备均已入密钥库
                    观察判据：rejected{reason=unsigned|no-key} 保持 0；bad-signature / timestamp-replay
                               任何增长都要按安全事件处理（不是噪声）

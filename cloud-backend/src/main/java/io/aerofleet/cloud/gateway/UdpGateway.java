@@ -594,8 +594,11 @@ public class UdpGateway {
     /**
      * 发送路径签名：对帧附加 13 字节官方签名块。
      * <p>
-     * 流程：从 keyManager 取该 sysid 的口令与 linkId → 计算 timestamp → 构造临时签名帧获取 frameBytes →
-     * signer.sign() 计算签名 → 构造最终签名帧。
+     * 流程：从 keyManager 取该 sysid 的口令与 linkId → 取签名器 → <b>按流取严格递增的时间戳</b>
+     * → 构造临时签名帧获取 frameBytes → signer.sign() 计算签名 → 构造最终签名帧。
+     * <p>
+     * 时间戳口径见该方法内注释：必须逐帧 +1（{@link MavlinkSigner#nextTimestamp}），
+     * 不能取墙钟毫秒，否则同 tick 多帧会撞成同一时间戳并被官方接收端判为重放。
      * <p>
      * 降级条件（返回 null，调用方发送未签名帧）：
      * <ul>
@@ -617,8 +620,25 @@ public class UdpGateway {
             }
 
             int linkId = keyEntry.linkId();
-            // 官方签名时间戳：48 位、单位 10 微秒、纪元 2015-01-01
-            long timestamp = MavlinkSigner.currentSigningTimestamp();
+
+            // 计算官方 sha256_48 签名：口令按目标 sysid 取（多机密钥模式下各机可不同）
+            MavlinkSigner signer = signerFactory.signerFor(keyEntry);
+            if (signer == null) {
+                log.warn("签名降级：sysid={} 密钥条目里没有可用口令，发送未签名帧", sysid);
+                return null;
+            }
+
+            // 官方签名时间戳：48 位、单位 10 微秒、纪元 2015-01-01。
+            //
+            // 必须走 {@link MavlinkSigner#nextTimestamp}（每帧 +1 严格单调），**不能**直接取
+            // 墙钟毫秒：墙钟分辨率是 1ms = 100 tick，同一毫秒内发出的多帧（心跳 + 命令 +
+            // 任务）会拿到**相同**的时间戳，而官方接收端（pymavlink check_signature 的
+            // `timestamp <= last` 即拒）会把它们整批判为重放丢弃。
+            //
+            // 流的身份与接收端一致：按 (linkId, 源系统 ID, 源组件 ID) 分流——源是我们自己
+            // （GCS），不是目标机。与 {@code MavlinkMessage#toFrame(..., signer)} 同一口径。
+            long timestamp = signer.nextTimestamp(linkId,
+                    frame.getSystemId(), frame.getComponentId());
 
             // 获取 CRC_EXTRA（通过 msgId 查找消息定义）
             int crcExtra = MavlinkMessageInfo.crcExtraOf(frame.getMessageId());
@@ -630,12 +650,6 @@ public class UdpGateway {
                     linkId, timestamp, null);
             byte[] frameBytes = tempFrame.encodeV2();
 
-            // 计算官方 sha256_48 签名：口令按目标 sysid 取（多机密钥模式下各机可不同）
-            MavlinkSigner signer = signerFactory.signerFor(keyEntry);
-            if (signer == null) {
-                log.warn("签名降级：sysid={} 密钥条目里没有可用口令，发送未签名帧", sysid);
-                return null;
-            }
             byte[] signature = signer.sign(frameBytes, linkId, timestamp);
             if (signature == null) {
                 log.warn("签名降级：sysid={} 签名计算返回 null，发送未签名帧", sysid);

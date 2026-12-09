@@ -532,7 +532,7 @@ PX4_SIM_HOST=127.0.0.1 PX4_SYSID=1 \
   -s etc/init/posix-airframes/rcS_posix &
 
 #    Windows 内启动 cloud-backend
-java -jar cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar &
+java -jar "$(bash scripts/ci-jars.sh | sed -n 's/^BACKEND_JAR=//p')" &
 
 #    运行验证脚本
 ./scripts/sitl-compatibility-test.sh --skip-sitl

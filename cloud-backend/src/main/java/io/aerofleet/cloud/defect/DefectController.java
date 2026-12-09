@@ -2,6 +2,7 @@ package io.aerofleet.cloud.defect;
 
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantContext;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -52,7 +53,7 @@ public class DefectController {
         }
         try {
             DefectEntity d = defects.createManual(kind, lat.doubleValue(), lon.doubleValue(),
-                    confidence, str(body, "note"), null, towerNo);
+                    confidence, str(body, "note"), tenantScope(), towerNo);
             return ResponseEntity.status(201).body(defectView(d));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(error(e.getMessage()));
@@ -120,7 +121,8 @@ public class DefectController {
             return ResponseEntity.badRequest().body(error("defectIds must be numbers"));
         }
         try {
-            WorkOrderEntity wo = workOrders.create(str(body, "title"), str(body, "note"), defectIds, null);
+            WorkOrderEntity wo = workOrders.create(str(body, "title"), str(body, "note"), defectIds,
+                    tenantScope());
             return ResponseEntity.status(201).body(workOrderView(wo, defectIds));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(404).body(error(e.getMessage()));
@@ -250,5 +252,17 @@ public class DefectController {
     private static String str(Map<String, Object> body, String key) {
         Object v = body.get(key);
         return v instanceof String s && !s.isBlank() ? s : null;
+    }
+
+    /**
+     * 当前请求的租户归属（写入侧）。
+     *
+     * <p>口径与 {@code DockController} 一致：{@link TenantContext#getWritableTenantId()}
+     * 为 null（全局管理员 / 无归属）时写"未归属"（{@code tenant_id IS NULL}），
+     * 具体租户则写自己的租户号。
+     */
+    private static String tenantScope() {
+        Integer writable = TenantContext.getWritableTenantId();
+        return writable == null ? null : String.valueOf(writable);
     }
 }

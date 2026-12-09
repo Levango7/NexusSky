@@ -77,7 +77,11 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.cloud
-    image: nexussky/cloud-backend:1.0.0
+    # 镜像标签走环境变量，默认 `latest` —— CI 的 docker-build job 实际推的就是
+    # `latest`（master push 时）与 `sha-<short>`，**从未推过语义化版本标签**。
+    # 此处原先写死 `:1.0.0`，指向一个从未发布过的镜像 ⇒ 这套编排直接拉取失败。
+    # 版本号不是镜像标签：代码版本由 scripts/set-release-version.py 统一管理。
+    image: nexussky/cloud-backend:${NEXUSSKY_IMAGE_TAG:-latest}
     ports:
       - "28080:8080"
     environment:
@@ -87,6 +91,11 @@ services:
       - AEROFLEET_SECURITY_JWT_SECRET=${AEROFLEET_SECURITY_JWT_SECRET:?AEROFLEET_SECURITY_JWT_SECRET is required (>=32 chars)}
       - AEROFLEET_SECURITY_ALLOWED_ORIGINS=http://localhost:3000
       - AEROFLEET_JWT_SECRET=${AEROFLEET_JWT_SECRET:?AEROFLEET_JWT_SECRET is required (>=32 chars)}
+      # JWT 非对称密钥对（prod 自 2026-12-02 起显式 jwt.algorithm=RS256；后端在 prod 下
+      # 不再允许"没密钥对就静默退回 HS256"）。两个变量都**无默认值** ⇒ 缺失即启动失败。
+      # 私钥 PKCS#8（openssl genpkey），公钥 X.509 SPKI（openssl rsa -pubout）。
+      - AEROFLEET_JWT_PRIVATE_KEY=${AEROFLEET_JWT_PRIVATE_KEY:?AEROFLEET_JWT_PRIVATE_KEY is required (PKCS#8 PEM)}
+      - AEROFLEET_JWT_PUBLIC_KEY=${AEROFLEET_JWT_PUBLIC_KEY:?AEROFLEET_JWT_PUBLIC_KEY is required (X.509 SPKI PEM)}
       - AEROFLEET_USERS=${AEROFLEET_USERS:?AEROFLEET_USERS is required (username:password[:ROLE])}
       # DB 模式（本编排用 postgres）登录走 UserRepository，AEROFLEET_USERS 只是"无库降级"；
       # 库里种子 admin 已被 V20 停用，**不配本项则 admin 无法登录**（2026-10-28 试用机冒烟
@@ -112,23 +121,24 @@ services:
       - SPRING_JPA_HIBERNATE_DDL_AUTO=validate
       # ===== MAVLink v2 链路签名（C5）=====
       # 本栈是 prod 口径（SPRING_PROFILES_ACTIVE=prod），所以三个开关的缺省值
-      # 与 application-prod.properties 的出厂值一致：签名关、严格模式默认开。
-      # 打开方式：export MAVLINK_SIGNING_ENABLED=true MAVLINK_SIGNING_SECRET_KEY=...
+      # 与 application-prod.properties 保持一致。
+      # 2026-12-02：prod 签名默认**开启**（第 1 步 permissive：只签不砍，未签名帧放行但记账），
+      # 因此这里的缺省值同步为 true / false；口令**必填**（prod profile 无默认值 ⇒
+      # 未注入即启动失败，"以为开了其实没开"必须不可能发生）。
       # 并让 drone-sim 的 --signing-key 与之**完全一致**，否则 sim 的签名帧会被
       # UdpGateway 全部按验签失败丢弃。
       #
       # ⚠️ 两个坑，都踩过就白搭一次部署：
       #  1) 开关**给了具名缺省而不是留空**。@Value("${mavlink.signing.enabled:false}")
       #     遇到空字符串是**绑定失败**、不是回落默认值，后端会直接启动失败。
-      #  2) 改了 SPRING_PROFILES_ACTIVE=staging 的同学注意：这里显式的 false 会
-      #     **覆盖** staging profile 自带的 enabled=true（env 优先级高于 properties
-      #     文件，实测 systemEnvironment > Config resource）。届时须一并把
-      #     MAVLINK_SIGNING_ENABLED 设成 true。
+      #  2) 改了 SPRING_PROFILES_ACTIVE=staging 的同学注意：这里显式的值会
+      #     **覆盖** staging profile 自带的 enabled=true / reject-unsigned=true
+      #     （env 优先级高于 properties 文件，实测 systemEnvironment > Config resource）。
       # 打开前必读的三步：cloud-backend/src/main/resources/application-prod.properties
       # 的「打开前必须做什么」（MAVLink v2 签名块无 key id ⇒ 打开即硬切换、无宽限期）。
-      - MAVLINK_SIGNING_ENABLED=${MAVLINK_SIGNING_ENABLED:-false}
-      - MAVLINK_SIGNING_REJECT_UNSIGNED=${MAVLINK_SIGNING_REJECT_UNSIGNED:-true}
-      - MAVLINK_SIGNING_SECRET_KEY=${MAVLINK_SIGNING_SECRET_KEY:-}
+      - MAVLINK_SIGNING_ENABLED=${MAVLINK_SIGNING_ENABLED:-true}
+      - MAVLINK_SIGNING_REJECT_UNSIGNED=${MAVLINK_SIGNING_REJECT_UNSIGNED:-false}
+      - MAVLINK_SIGNING_SECRET_KEY=${MAVLINK_SIGNING_SECRET_KEY:?MAVLINK_SIGNING_SECRET_KEY is required (prod 签名默认开启且无缺省)}
       # 监管上报通道：prod 未显式选择时启动失败（fail-closed），须显式 sink-type=sim（模拟监管平台）。
       - AEROFLEET_REGULATOR_SINK_TYPE=${AEROFLEET_REGULATOR_SINK_TYPE:-sim}
       # UOM 真对端（sinkType=uom 时生效）：地址可留空用代码默认，凭据只走环境变量。
@@ -193,7 +203,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.sim
-    image: nexussky/drone-sim:1.0.0
+    image: nexussky/drone-sim:${NEXUSSKY_IMAGE_TAG:-latest}
     # 整串覆盖 entrypoint（镜像 ENTRYPOINT 是 sh -c，command 传参会成位置参数被吞）；
     # --http-port 开 truth HTTP，--truth-bind=0.0.0.0 让后端跨容器访问 truth。
     entrypoint: ["sh", "-c", "exec java $$JAVA_OPTS -jar app.jar --sysid=1 --port=14540 --http-port=18080 --truth-bind=0.0.0.0"]
@@ -220,7 +230,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.web
-    image: nexussky/gcs-web:1.0.0
+    image: nexussky/gcs-web:${NEXUSSKY_IMAGE_TAG:-latest}
     ports:
       # nginx 容器内监听 8080（非 root 不能绑 80）；宿主机仍暴露 23000
       - "23000:8080"

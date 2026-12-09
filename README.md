@@ -24,7 +24,7 @@
 
 | 模块 | 技术 | 职责 | 替换为真硬件时 |
 |---|---|---|---|
-| `mavlink-core` | 纯 Java 17 | MAVLink v1/v2 二进制协议栈（帧/CRC/消息编解码/UDP 传输，标准消息 + M0a–P2 扩展消息 30000–30064，共 52 条），**529 个单测，CRC 与官方逐字节一致** | 不需要换——PX4 原生说 MAVLink |
+| `mavlink-core` | 纯 Java 17 | MAVLink v1/v2 二进制协议栈（帧/CRC/消息编解码/UDP 传输，标准消息 + M0a–P2 扩展消息 30000–30064，共 52 条），**534 个单测，CRC 与官方逐字节一致** | 不需要换——PX4 原生说 MAVLink |
 | `orchestration-core` | 纯 Java 17（仅 JDK） | 应急任务编排引擎（M9）：五阶段计划器（灾情测绘→覆盖规划→组网部署→持续服务→自愈）+ 覆盖优化 + 优先级/重规划，与仿真/云端解耦，宿主经端口接入 | 不需要换——真机执行由 cloud-backend 端口注入 |
 | `drone-sim` | 纯 Java 17 | 虚拟四轴：任务上传(Mission Protocol)、ARM/起飞/航点飞行/RTL 状态机、遥测 1-5Hz 广播 | 换成真飞控，UDP 端口不变 |
 | `cloud-backend` | Spring Boot 3.5 | MAVLink 设备网关、机队注册表、任务上传客户端、REST API（434 端点）、WebSocket 推送、JWT 安全认证、多租户隔离、应急编排引擎 | 不需要换 |
@@ -726,7 +726,7 @@ NexusSky/
 ├── gcs-web/             React GCS（61 个 .jsx 组件文件，其中 61 个已有直测）
 ├── sdk-java/            Java 客户端 SDK
 ├── sdk-python/          Python 客户端 SDK
-├── scripts/             start-all.cmd / e2e-smoke.sh / 122 个脚本（其中 49 个 e2e-*）
+├── scripts/             start-all.cmd / e2e-smoke.sh / 128 个脚本（其中 49 个 e2e-*）
 ├── docker-compose.yml   Linux 下一键编排
 ├── docs/                59 篇文档
 └── .github/workflows/   CI（单测矩阵 + 前端 + E2E + 集成 + 安全扫描 + 镜像 + 文档口径门禁）
@@ -743,15 +743,14 @@ NexusSky/
 
 | 模块 | 单测数 |
 |---|---|
-| `mavlink-core` | 529 |
+| `mavlink-core` | 534 |
 | `orchestration-core` | 126 |
 | `drone-sim` | 1365 |
 | `link-sim` | 139 |
-| `cloud-backend` | 4120 |
+| `cloud-backend` | 4165 |
 | `sdk-java` | 60 |
 | `regulator-sim` | 41 |
-| **总计** | **6380** |
-bc1081bc (feat(mavlink): 参数服务族落地——PARAM_REQUEST_READ/REQUEST_LIST/VALUE/SET（+6 例）)
+| **总计** | **6430** |
 这张表由 `scripts/check-test-count-docs.py` 在 CI 里逐格核对 surefire 实测值——
 **加测试而不改文档会直接让 CI 变红**。此前本仓的这个数字过期了两年多（长期写
 3230），根因不是"忘了改"而是没有任何信号会变红：加测试不会让文档过期这件事变红。

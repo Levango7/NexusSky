@@ -6,6 +6,7 @@
 set -u
 Base="http://localhost:8080/api/v1"
 Fail=0
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 step()  { echo "== $1"; }
 check() {
@@ -17,7 +18,12 @@ curl -sf "$Base/drones" >/dev/null || { echo "backend not running, abort"; exit 
 
 # 1. fault drone on 14541 (backend default discovery includes it)
 step "start fault drone (sysid=9, link-loss@60s:45s)"
-java -jar drone-sim/target/aerofleet-drone-sim-0.1.0-SNAPSHOT-shaded.jar \
+SIM_JAR="$(bash "$ROOT/scripts/ci-jars.sh" | sed -n 's/^DRONE_SIM_JAR=//p' || true)"
+if [ -z "$SIM_JAR" ]; then
+    echo "找不到 drone-sim 产物 jar（drone-sim/target 下没有 aerofleet-drone-sim-*.jar），先构建" >&2
+    exit 1
+fi
+java -jar "$SIM_JAR" \
     --port 14541 --sysid 9 --name AF-FAILSAFE-01 --scenario link-loss:60:45 &
 SIM_PID=$!
 

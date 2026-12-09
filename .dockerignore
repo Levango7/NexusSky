@@ -1,0 +1,55 @@
+# NexusSky Docker 构建上下文忽略清单
+# 减小上下文体积、避免缓存失效与敏感文件入镜像
+#
+# 【位置】必须在**仓库根**（Docker 只读构建上下文根目录的 .dockerignore）。
+# 此前它放在 deploy/docker/ 下 ⇒ 构建上下文是仓库根（ci.yml 的 docker build ... .，
+# 以及 deploy/docker/docker-compose.yml 的 context: ../..）⇒ **这份清单从未生效**：
+# 每次构建都把 gcs-web/node_modules（170MB）+ .git（62MB）+ 各模块 target/（≈190MB）
+# 整个传上去，单次上下文 ≥250MB、三个镜像各传一次。
+#
+# 【不要在这里排除 deploy】三个 Dockerfile 都要从 deploy/docker/ 取文件：
+#   COPY deploy/docker/maven-settings.xml   （maven 镜像配置）
+#   COPY deploy/docker/nginx.conf           （web 镜像的 nginx 模板）
+# 早先的清单里有条 `deploy` 规则，正是因为它放在 deploy/docker/ 下、从不生效才没炸；
+# 一旦挪到根目录生效，那条规则会让上面两个 COPY 直接失败。
+
+# Git / CI
+.git
+.github
+.codeartsdoer
+
+# 本地 agent 协作态（17MB，本机产物，不入库但**在构建上下文里**）
+.coord
+
+# 构建产物（容器内重新构建）
+**/target
+**/node_modules
+gcs-web/dist
+sdk-python/dist
+**/*.egg-info
+
+# 日志与飞行记录
+flight-logs
+**/*.log
+**/data
+**/test-results
+**/.e2e-logs
+**/shots
+**/playwright-report
+
+# Python 缓存
+**/__pycache__
+**/.pytest_cache
+**/.venv
+
+# IDE
+.idea
+.vscode
+**/*.iml
+
+# 文档（1.1MB 的 CHANGELOG 也不需要进镜像）
+docs
+README.md
+ROADMAP.md
+CHANGELOG.md
+COORDINATION.md

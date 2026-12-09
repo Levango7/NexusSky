@@ -31,7 +31,6 @@ cd "$ROOT"
 
 BACKEND_PORT="${BACKEND_PORT:-18099}"
 FRAME_PORT="${FRAME_PORT:-18077}"
-JAR="cloud-backend/target/aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar"
 E2E_USER="${E2E_USER:-e2e-mjpeg-admin}"
 E2E_PASSWORD="${E2E_PASSWORD:-e2e-mjpeg-Passw0rd!}"
 JWT_SECRET="${JWT_SECRET:-e2e-mjpeg-local-only-jwt-secret-0123456789}"
@@ -112,6 +111,9 @@ if [ "$BUILD" = "1" ]; then
   echo "== 0/5 编 jar =="
   mvn -B -pl cloud-backend -am package -DskipTests || { echo "编译失败" >&2; exit 1; }
 fi
+# 产物 jar 按**前缀**定位（版本无关）：版本号只写在 poms 里，脚本不写死。
+JAR="$(bash "$ROOT/scripts/ci-jars.sh" | sed -n 's/^BACKEND_JAR=//p' || true)"
+[ -n "$JAR" ] || { echo "找不到 cloud-backend 产物 jar（cloud-backend/target 下没有 aerofleet-cloud-backend-*.jar，先 --build 或先跑 mvn package）" >&2; exit 2; }
 [ -f "$JAR" ] || { echo "找不到 $JAR（先 --build 或先跑 mvn package）" >&2; exit 2; }
 
 # 干净起步：删掉旧的 H2 文件库，免得用上一轮的残留状态（用户是上一轮建的）

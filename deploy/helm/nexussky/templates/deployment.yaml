@@ -33,6 +33,9 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: cloud-backend
     spec:
+      # 宽限期：preStop(Ns) + Spring 优雅停机 phase timeout(20s) 之内完成退出；
+      # 超过该值才被 SIGKILL——那意味着有东西卡住了，值得看日志而不是默默重启。
+      terminationGracePeriodSeconds: {{ .Values.cloudBackend.terminationGracePeriodSeconds }}
       # 与 deploy/k8s/cloud-backend.yaml 保持同一套加固口径
       securityContext:
         runAsNonRoot: true
@@ -84,6 +87,13 @@ spec:
               port: http
             periodSeconds: 10
             failureThreshold: 12
+          # 优雅退出：先睡 N 秒让 Service endpoint 摘除传播（这期间不再有新请求进来），
+          # 随后 k8s 发 SIGTERM → 应用侧 server.shutdown=graceful 收尾在途请求
+          # （REST 不截断、WebSocket 有序断开、飞行日志 JSONL 不丢尾行）。
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep {{ .Values.cloudBackend.preStopSleepSeconds }}"]
           resources:
             {{- toYaml .Values.cloudBackend.resources | nindent 12 }}
           # 飞行日志（JSONL）持久化卷：挂载路径必须与 AEROFLEET_FLIGHTLOG_DIR 一致
@@ -135,6 +145,8 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: drone-sim
     spec:
+      # 宽限期：preStop(Ns) 之后 SIGTERM，让在途 UDP 帧发完再退出
+      terminationGracePeriodSeconds: {{ .Values.droneSim.terminationGracePeriodSeconds }}
       containers:
         - name: drone-sim
           image: "{{ .Values.imageRegistry }}{{ .Values.droneSim.image }}:{{ .Values.imageTag }}"
@@ -147,6 +159,38 @@ spec:
             - name: truth-http
               containerPort: {{ .Values.droneSim.httpPort }}
               protocol: TCP
+          # 探针打 truth HTTP 的 /health（TargetStateServer 提供，恒 200）。
+          # 为什么必须有：drone-sim 是后端**做设备发现**的依赖（它发 HEARTBEAT，
+          # 后端据此学到路由）。没有探针 ⇒ 它挂了/半挂了，后端仍显示"在线"，
+          # 故障表现为"机列表空、状态不更新"，**没有任何自动摘除或重启**。
+          # httpGet 由 kubelet 直接发起，容器内不需要装 curl/wget。
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.droneSim.readinessPath }}
+              port: truth-http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.droneSim.livenessPath }}
+              port: truth-http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          startupProbe:
+            httpGet:
+              path: {{ .Values.droneSim.startupPath }}
+              port: truth-http
+            periodSeconds: 5
+            failureThreshold: 12
+          # 优雅退出：先睡 N 秒让在途 UDP 帧发完（飞控侧对帧丢失敏感）
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep {{ .Values.droneSim.preStopSleepSeconds }}"]
           resources:
             {{- toYaml .Values.droneSim.resources | nindent 12 }}
 ---
@@ -178,6 +222,8 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: gcs-web
     spec:
+      # 宽限期：preStop(nginx -s quit + Ns) 之内完成退出
+      terminationGracePeriodSeconds: {{ .Values.gcsWeb.terminationGracePeriodSeconds }}
       # 与 deploy/k8s/gcs-web.yaml 保持同一套加固口径
       securityContext:
         runAsNonRoot: true
@@ -220,6 +266,12 @@ spec:
               port: http
             initialDelaySeconds: 10
             periodSeconds: 15
+          # 优雅退出：nginx -s quit 让 nginx 把在途请求做完再退（默认 SIGTERM 直接掐连接）。
+          # 失败也不阻塞退出（`|| true`），否则 preStop 报错会让容器卡到宽限期结束才被 SIGKILL。
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "nginx -s quit 2>/dev/null || true; sleep {{ .Values.gcsWeb.preStopSleepSeconds }}"]
           resources:
             {{- toYaml .Values.gcsWeb.resources | nindent 12 }}
           # readOnlyRootFilesystem 下 nginx 需可写的 pid、临时目录与配置目录：
