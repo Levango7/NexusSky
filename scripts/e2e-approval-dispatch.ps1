@@ -132,7 +132,12 @@ try {
         "--aerofleet.security.bootstrap-admin-username=$AdminUser",
         "--aerofleet.security.bootstrap-admin-password=$AdminPass",
         "--aerofleet.drone-port=$SimPort",
-        '--aerofleet.auto-command.require-approval=true'
+        '--aerofleet.auto-command.require-approval=true',
+        # 整栈预演共用临时 Redis 时，前面 suite 的流量会消耗 tenant 限流窗口
+        # （默认 100/min），让「重复批准」还没进 Controller 就被 429 挡住，
+        # 409 一次性授权断言因此假红（2026-12-10 实测）。只放大本测试进程额度，
+        # 不改生产默认值，也不放宽 409 语义。
+        '--aerofleet.tenant.rate-limit=100000'
     ) -PassThru -RedirectStandardOutput $backendLog
     Stop-Proc $backend
 
