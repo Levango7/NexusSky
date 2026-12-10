@@ -1,5 +1,7 @@
 package io.aerofleet.cloud.report;
 
+import io.aerofleet.cloud.defect.DefectEntity;
+import io.aerofleet.cloud.defect.DefectRepository;
 import io.aerofleet.cloud.flightlog.FlightLogEntity;
 import io.aerofleet.cloud.flightlog.FlightLogRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,14 +25,18 @@ import static org.mockito.Mockito.when;
 class OperationsReportServiceTest {
 
     private FlightLogRepository flightLog;
+    private DefectRepository defectRepo;
     private OperationsReportService svc;
 
     @BeforeEach
     void setUp() {
         flightLog = mock(FlightLogRepository.class);
-        svc = new OperationsReportService(flightLog, 60.0);   // 60 元/小时，成本可断言
+        defectRepo = mock(DefectRepository.class);
+        svc = new OperationsReportService(flightLog, defectRepo, 60.0);   // 60 元/小时，成本可断言
         when(flightLog.findByTypeAndTimestampBetweenOrderByTimestampAscIdAsc(
                 any(), any(), any())).thenReturn(new ArrayList<>());
+        when(defectRepo.findByCreatedAtBetweenOrderByCreatedAtDesc(
+                ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong())).thenReturn(new ArrayList<>());
     }
 
     // ------------------------------------------------------------------
@@ -201,6 +207,65 @@ class OperationsReportServiceTest {
     }
 
     // ------------------------------------------------------------------
+    // 缺陷计数（计费维度）
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("缺陷计数：summary 总数 + tenant 分组按租户键对齐")
+    void defectCounting() {
+        List<FlightLogEntity> frames = new ArrayList<>();
+        // 租户 7 一个架次
+        frames.add(frame(0, 22.59, 113.93, 90, true, "MISSION", 7));
+        frames.add(frame(1000, 22.5905, 113.93, 80, true, "MISSION", 7));
+        frames.add(frame(2000, 22.5905, 113.93, 80, false, "STANDBY", 7));
+        // 未归属一个架次
+        frames.add(frame(0, 22.61, 113.95, 90, true, "MISSION", null));
+        frames.add(frame(1000, 22.6105, 113.95, 80, true, "MISSION", null));
+        frames.add(frame(2000, 22.6105, 113.95, 80, false, "STANDBY", null));
+        when(flightLog.findByTypeAndTimestampBetweenOrderByTimestampAscIdAsc(
+                ArgumentMatchers.eq("telemetry"), any(), any())).thenReturn(frames);
+        when(defectRepo.findByCreatedAtBetweenOrderByCreatedAtDesc(
+                ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong()))
+                .thenReturn(List.of(defect("7"), defect("7"), defect(null)));
+
+        Map<String, Object> out = svc.report(Instant.ofEpochMilli(0),
+                Instant.ofEpochMilli(200_000), "tenant");
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = (Map<String, Object>) out.get("summary");
+        assertThat(summary.get("defects")).isEqualTo(3);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> groups = (List<Map<String, Object>>) out.get("groups");
+        Map<String, Map<String, Object>> byKey = new java.util.HashMap<>();
+        for (Map<String, Object> g : groups) {
+            byKey.put(String.valueOf(g.get("key")), g);
+        }
+        assertThat(((Number) byKey.get("7").get("defects")).intValue()).isEqualTo(2);
+        assertThat(((Number) byKey.get("unassigned").get("defects")).intValue()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("缺陷计数不进入 day/drone 分组（缺陷属租户维度）")
+    void defectNotInDayDroneGroups() {
+        when(defectRepo.findByCreatedAtBetweenOrderByCreatedAtDesc(
+                ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong()))
+                .thenReturn(List.of(defect("7")));
+
+        Map<String, Object> out = svc.report(Instant.ofEpochMilli(0),
+                Instant.ofEpochMilli(200_000), "day");
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> groups = (List<Map<String, Object>>) out.get("groups");
+        for (Map<String, Object> g : groups) {
+            assertThat(g).doesNotContainKey("defects");
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = (Map<String, Object>) out.get("summary");
+        assertThat(summary.get("defects")).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------
 
     /** 造一帧 telemetry（epochMs 起）。 */
     private static FlightLogEntity frame(long epochMs, double lat, double lon,
@@ -224,5 +289,12 @@ class OperationsReportServiceTest {
         f.setOnline(true);
         f.setTenantId(tenantId);
         return f;
+    }
+
+    /** 造一个缺陷（tenantId 为字符串形态租户号）。 */
+    private static DefectEntity defect(String tenantId) {
+        DefectEntity d = new DefectEntity();
+        d.tenantId = tenantId;
+        return d;
     }
 }
