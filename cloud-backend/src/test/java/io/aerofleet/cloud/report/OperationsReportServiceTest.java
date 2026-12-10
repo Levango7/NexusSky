@@ -149,10 +149,69 @@ class OperationsReportServiceTest {
     }
 
     // ------------------------------------------------------------------
+    // 租户归属（计费前置：groupByTenant 关闭 PoC 桩）
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("Sortie 携带帧上 tenantId")
+    void sortieCarriesTenantId() {
+        List<FlightLogEntity> frames = List.of(
+                frame(0, 22.59, 113.93, 90, true, "MISSION", 7),
+                frame(1000, 22.5905, 113.93, 80, true, "MISSION", 7),
+                frame(2000, 22.5905, 113.93, 80, false, "STANDBY", 7));
+
+        List<OperationsReportService.Sortie> out = OperationsReportService.splitSorties(9, frames);
+        assertThat(out).hasSize(1);
+        assertThat(out.get(0).tenantId()).isEqualTo(7);
+    }
+
+    @Test
+    @DisplayName("groupBy=tenant：按租户分组，null 归 unassigned")
+    void groupByTenant() {
+        List<FlightLogEntity> frames = new ArrayList<>();
+        // 租户 7 一个架次
+        frames.add(frame(0, 22.59, 113.93, 90, true, "MISSION", 7));
+        frames.add(frame(1000, 22.5905, 113.93, 80, true, "MISSION", 7));
+        frames.add(frame(2000, 22.5905, 113.93, 80, false, "STANDBY", 7));
+        // 租户 8 一个架次
+        frames.add(frame(0, 22.60, 113.94, 90, true, "MISSION", 8));
+        frames.add(frame(1000, 22.6005, 113.94, 80, true, "MISSION", 8));
+        frames.add(frame(2000, 22.6005, 113.94, 80, false, "STANDBY", 8));
+        // 未归属一个架次
+        frames.add(frame(0, 22.61, 113.95, 90, true, "MISSION", null));
+        frames.add(frame(1000, 22.6105, 113.95, 80, true, "MISSION", null));
+        frames.add(frame(2000, 22.6105, 113.95, 80, false, "STANDBY", null));
+        when(flightLog.findByTypeAndTimestampBetweenOrderByTimestampAscIdAsc(
+                ArgumentMatchers.eq("telemetry"), any(), any())).thenReturn(frames);
+
+        Map<String, Object> out = svc.report(Instant.ofEpochMilli(0),
+                Instant.ofEpochMilli(200_000), "tenant");
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> groups = (List<Map<String, Object>>) out.get("groups");
+        assertThat(groups).hasSize(3);
+        Map<String, Map<String, Object>> byKey = new java.util.HashMap<>();
+        for (Map<String, Object> g : groups) {
+            byKey.put(String.valueOf(g.get("key")), g);
+        }
+        assertThat(byKey.keySet()).containsExactlyInAnyOrder("7", "8", "unassigned");
+        assertThat(((Number) byKey.get("7").get("sorties")).intValue()).isEqualTo(1);
+        assertThat(((Number) byKey.get("8").get("sorties")).intValue()).isEqualTo(1);
+        assertThat(((Number) byKey.get("unassigned").get("sorties")).intValue()).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------
 
     /** 造一帧 telemetry（epochMs 起）。 */
     private static FlightLogEntity frame(long epochMs, double lat, double lon,
                                          int battery, boolean armed, String mode) {
+        return frame(epochMs, lat, lon, battery, armed, mode, null);
+    }
+
+    /** 造一帧 telemetry（epochMs 起，带租户标记）。 */
+    private static FlightLogEntity frame(long epochMs, double lat, double lon,
+                                         int battery, boolean armed, String mode,
+                                         Integer tenantId) {
         FlightLogEntity f = new FlightLogEntity();
         f.setTimestamp(Instant.ofEpochMilli(epochMs));
         f.setType("telemetry");
@@ -163,6 +222,7 @@ class OperationsReportServiceTest {
         f.setArmed(armed);
         f.setMode(mode);
         f.setOnline(true);
+        f.setTenantId(tenantId);
         return f;
     }
 }
