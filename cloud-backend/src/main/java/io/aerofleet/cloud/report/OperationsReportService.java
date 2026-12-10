@@ -49,7 +49,7 @@ public class OperationsReportService {
     }
 
     /** 一个架次（armed 连续帧段）的聚合结果。tenantId 取自帧上租户标记。 */
-    record Sortie(int sysid, Integer tenantId, long startMs, long endMs, double minutes,
+    public record Sortie(int sysid, Integer tenantId, long startMs, long endMs, double minutes,
                   double distanceKm, Integer batteryStart, Integer batteryEnd,
                   int batteryUsed, String mainMode) {
     }
@@ -59,7 +59,7 @@ public class OperationsReportService {
     // ------------------------------------------------------------------
 
     /** 窗口内全部架次（按机分组后逐机分割）。 */
-    List<Sortie> sortiesOf(Instant from, Instant to) {
+    public List<Sortie> sortiesOf(Instant from, Instant to) {
         List<FlightLogEntity> frames = flightLog
                 .findByTypeAndTimestampBetweenOrderByTimestampAscIdAsc("telemetry", from, to);
         Map<Integer, List<FlightLogEntity>> bySysid = new LinkedHashMap<>();
@@ -230,7 +230,7 @@ public class OperationsReportService {
      *
      * <p>全局读（不带租户条件）——与报表的 flight_log 全局读同域，属全局管理员视图。
      */
-    Map<String, Integer> defectsByTenant(Instant from, Instant to) {
+    public Map<String, Integer> defectsByTenant(Instant from, Instant to) {
         Map<String, Integer> out = new LinkedHashMap<>();
         for (DefectEntity d : defectRepo.findByCreatedAtBetweenOrderByCreatedAtDesc(
                 from.toEpochMilli(), to.toEpochMilli())) {

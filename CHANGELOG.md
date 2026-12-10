@@ -1,5 +1,22 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(usage): 持久化计量台账（计费前置）
+
+E6 运营报表是 31 天窗口的内存聚合，重启/窗口外不可查。计费需要
+账单级历史：新增 `usage_metering` 表（V46）+ `UsageMeteringEntity`
+/ `Repository` / `Service` / `UsageController`。
+
+- `UsageMeteringService` 每日 03:15 对前一自然日做幂等 upsert 快照
+  （复用 E6 报表的架次分割与缺陷计数，按租户聚合架次/飞行秒/
+  里程米/能耗电量%/缺陷数）。未归属（tenantId null）不进台账——
+  计费只对真实租户。
+- `GET /api/v1/usage`（OBSERVER）按租户读计量历史（全局管理员
+  返回全部租户）。
+- `check-statefulness` 登记域 14；端点计数 434→435（控制器 82→83）。
+
+测试 +6（`UsageMeteringServiceTest` 4、`UsageControllerTest` 2）；
+cloud-backend 4169→4175、全仓 6434→6440。
+
 ## [Unreleased] — feat(report): 运营报表缺陷计数（计费维度）
 
 E6 运营报表此前只聚合架次/时长/里程/能耗。计费维度需要缺陷数：
@@ -4074,7 +4091,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-10 共有 349 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-10 共有 350 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4566,7 +4583,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 349 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 350 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
