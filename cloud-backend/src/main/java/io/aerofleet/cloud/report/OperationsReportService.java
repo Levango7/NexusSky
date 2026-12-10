@@ -1,5 +1,7 @@
 package io.aerofleet.cloud.report;
 
+import io.aerofleet.cloud.defect.DefectEntity;
+import io.aerofleet.cloud.defect.DefectRepository;
 import io.aerofleet.cloud.flightlog.FlightLogEntity;
 import io.aerofleet.cloud.flightlog.FlightLogRepository;
 import org.slf4j.Logger;
@@ -35,11 +37,14 @@ public class OperationsReportService {
     static final long GAP_MS = 30_000;
 
     private final FlightLogRepository flightLog;
+    private final DefectRepository defectRepo;
     private final double costPerHour;
 
     public OperationsReportService(FlightLogRepository flightLog,
+                                   DefectRepository defectRepo,
                                    @Value("${aerofleet.report.cost-per-hour:0}") double costPerHour) {
         this.flightLog = flightLog;
+        this.defectRepo = defectRepo;
         this.costPerHour = costPerHour;
     }
 
@@ -133,6 +138,9 @@ public class OperationsReportService {
         double totalKm = sorties.stream().mapToDouble(Sortie::distanceKm).sum();
         int totalBattery = sorties.stream().mapToInt(Sortie::batteryUsed).sum();
         double cost = Math.round(totalMin / 60.0 * costPerHour * 100) / 100.0;
+        boolean byTenant = "tenant".equals(groupBy == null ? "day" : groupBy);
+        Map<String, Integer> defectsByTenant = defectsByTenant(from, to);
+        int totalDefects = defectsByTenant.values().stream().mapToInt(Integer::intValue).sum();
 
         Map<String, List<Sortie>> groups = switch (groupBy == null ? "day" : groupBy) {
             case "drone" -> groupByDrone(sorties);
@@ -150,16 +158,24 @@ public class OperationsReportService {
         summary.put("flightMinutes", Math.round(totalMin * 100) / 100.0);
         summary.put("distanceKm", Math.round(totalKm * 100) / 100.0);
         summary.put("batteryUsedPct", totalBattery);
+        summary.put("defects", totalDefects);
         summary.put("cost", cost);
         out.put("summary", summary);
-        out.put("groups", groups.entrySet().stream()
-                .map(e -> Map.of("key", e.getKey(),
-                        "sorties", e.getValue().size(),
-                        "flightMinutes", Math.round(e.getValue().stream()
-                                .mapToDouble(Sortie::minutes).sum() * 100) / 100.0,
-                        "distanceKm", Math.round(e.getValue().stream()
-                                .mapToDouble(Sortie::distanceKm).sum() * 100) / 100.0))
-                .toList());
+        List<Map<String, Object>> groupViews = new ArrayList<>();
+        for (Map.Entry<String, List<Sortie>> e : groups.entrySet()) {
+            Map<String, Object> g = new LinkedHashMap<>();
+            g.put("key", e.getKey());
+            g.put("sorties", e.getValue().size());
+            g.put("flightMinutes", Math.round(e.getValue().stream()
+                    .mapToDouble(Sortie::minutes).sum() * 100) / 100.0);
+            g.put("distanceKm", Math.round(e.getValue().stream()
+                    .mapToDouble(Sortie::distanceKm).sum() * 100) / 100.0);
+            if (byTenant) {
+                g.put("defects", defectsByTenant.getOrDefault(e.getKey(), 0));
+            }
+            groupViews.add(g);
+        }
+        out.put("groups", groupViews);
         out.put("topSorties", sorties.stream()
                 .sorted(Comparator.comparingDouble(Sortie::minutes).reversed())
                 .limit(20)
@@ -199,6 +215,27 @@ public class OperationsReportService {
         for (Sortie s : sorties) {
             String key = s.tenantId() == null ? "unassigned" : String.valueOf(s.tenantId());
             out.computeIfAbsent(key, k -> new ArrayList<>()).add(s);
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------
+    // 缺陷计数（计费维度，与租户键对齐）
+    // ------------------------------------------------------------------
+
+    /**
+     * 窗口内缺陷按租户计数。defect 域 tenantId 为字符串形态的租户号
+     * （{@code DefectService.scopeOf} 把 Integer 租户映射成 {@code String.valueOf}），
+     * 与 flight_log 租户键同口径，可直接按字符串键对齐；null 归 unassigned。
+     *
+     * <p>全局读（不带租户条件）——与报表的 flight_log 全局读同域，属全局管理员视图。
+     */
+    Map<String, Integer> defectsByTenant(Instant from, Instant to) {
+        Map<String, Integer> out = new LinkedHashMap<>();
+        for (DefectEntity d : defectRepo.findByCreatedAtBetweenOrderByCreatedAtDesc(
+                from.toEpochMilli(), to.toEpochMilli())) {
+            String key = d.tenantId == null ? "unassigned" : d.tenantId;
+            out.merge(key, 1, Integer::sum);
         }
         return out;
     }
