@@ -50,7 +50,7 @@ MIN_SITES=18
 
 # 在给定目录里扫全部 yml，输出 (sites, mismatch, restore_total, restore_bad)
 check_dir() {
-  local dir="$1" total=0 mismatch=0 rtotal=0 rbad=0 raw body value rel
+  local dir="$1" total=0 mismatch=0 rtotal=0 rbad=0 shadow=0 raw body value rel
   if [ ! -d "$dir" ]; then
     echo "  ::error::目录不存在：$dir"
     return 3
@@ -88,6 +88,18 @@ check_dir() {
             ;;
         esac
         ;;
+      cache:*maven*)
+        # ── ③ 影子缓存：setup-java 的 `cache: maven`。
+        # 它**没有 key 行**，走 setup-java 自己的键空间
+        # （setup-java-<distribution>-<java-version>-<hash>），与 maven-warm 保存的
+        # `mvn-${os}-${pomHash}-v5` 永不可能命中 ⇒ 该 job 每次冷下载整个 reactor，
+        # 在共享 runner IP 上长期暴露于 429。
+        # 2026-12-09 的 compose-smoke 正是栽在这里（master push run 48301555751 红，
+        # 日志两次打印 `maven cache is not found`），而本守卫当时报「21 处同源」——
+        # 因为旧实现只按 key 行识别站点，影子缓存根本不在扫描面内。补上这一支。
+        shadow=$((shadow + 1))
+        printf '  ✗ %s\n      写法: %s\n      问题: setup-java 内置缓存不写 key 行 ⇒ 与 %s 永不可能命中；改用 actions/cache/restore@v4 + 同源 key\n' "$rel" "$body" "$CANON"
+        ;;
       *)
         # ── ① 站点识别靠**语义标记**：值里带 hashFiles('**/pom.xml') ⇒ 在缓存 maven 本地仓库。
         # 不认前缀——2026-10-29 漏掉的正是 `${{ runner.os }}-m2-…` 这种不以 mvn- 开头的写法。
@@ -106,7 +118,7 @@ check_dir() {
         ;;
     esac
   done < <(cd "$dir" && grep -rn --include='*.yml' --include='*.yaml' \
-             -E '^[[:space:]]*(-[[:space:]]+)?(key|restore-keys):|^[[:space:]]+mvn-' . 2>/dev/null | tr -d '\r' || true)
+             -E '^[[:space:]]*(-[[:space:]]+)?(key|restore-keys):|^[[:space:]]+mvn-|^[[:space:]]+cache:[[:space:]]*maven[[:space:]]*$' . 2>/dev/null | tr -d '\r' || true)
 
   # 工具链只在**判红时**才留痕：`mvn -version` 会拉起一个 JVM（本机实测单次 ~22s），
   # 挂在每次成功路径上纯属浪费。诊断只需要在出事时具备。
@@ -121,7 +133,7 @@ check_dir() {
       TOOLCHAIN="(本环境无 mvn，跳过工具链留痕)"
     fi
   fi
-  echo "maven cache key dir=$dir sites=$total mismatch=$mismatch restore=$rtotal/$rbad min=$MIN_SITES toolchain=$TOOLCHAIN"
+  echo "maven cache key dir=$dir sites=$total mismatch=$mismatch restore=$rtotal/$rbad shadow=$shadow min=$MIN_SITES toolchain=$TOOLCHAIN"
 
   if [ "$total" -eq 0 ]; then
     echo "::error::没找到任何 maven 缓存键（门禁自己失明 = 假绿）：要么 workflow 被改坏，要么本脚本的匹配式过期"
@@ -133,6 +145,10 @@ check_dir() {
   fi
   if [ "$rbad" -ne 0 ]; then
     echo "::error::maven restore-keys 代次不同源（$rbad/$rtotal 处）⇒ 键抬了但 restore 还指向上一个代次"
+    return 1
+  fi
+  if [ "$shadow" -ne 0 ]; then
+    echo "::error::发现 $shadow 处 setup-java 的 \`cache: maven\`（影子缓存）⇒ 它不写 key 行、与 maven-warm 的键永不同源，该 job 每次冷下载撞 429；改用 actions/cache/restore@v4 + 同源 key"
     return 1
   fi
   if [ "$total" -lt "$MIN_SITES" ]; then
@@ -207,6 +223,25 @@ self_test() {
   bash "$SELF" "$tmp/e" >/dev/null 2>&1; rc=$?
   if [ "$rc" -eq 1 ]; then echo "  ✓ E restore 代次漂移被抓"; else echo "  ✗ E restore 代次漂移：期望 rc=1，实得 $rc"; fail=1; fi
 
+  # F 影子缓存：setup-java 的 `cache: maven` 不写 key 行 ⇒ 必须被抓，不能"看不见就放行"
+  #   （2026-12-09 的真实盲区：compose-smoke 挂着 `cache: maven`，守卫仍报"21 处同源"）
+  gen "$tmp/f" "$MIN_SITES"
+  {
+    printf '  shadow-job:\n'
+    printf '    steps:\n'
+    printf '      - uses: actions/setup-java@v5\n'
+    printf '        with:\n'
+    printf '          distribution: temurin\n'
+    printf '          java-version: 17\n'
+    printf '          cache: maven\n'
+  } >>"$tmp/f/ci.yml"
+  out="$(bash "$SELF" "$tmp/f" 2>&1)"; rc=$?
+  if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q '影子缓存'; then
+    echo "  ✓ F 影子缓存 cache: maven 被抓"
+  else
+    echo "  ✗ F 影子缓存：期望 rc=1 且点名影子缓存，实得 rc=$rc"; fail=1
+  fi
+
   # 清理：本机沙箱会拦 `rm`（[safe-delete] 报 "embedded drive prefix"）并把整个进程杀掉，
   # 所以 Windows 路径（带盘符冒号）下**不清理**，只打印位置；Linux/CI 正常清理。
   case "$tmp" in
@@ -221,7 +256,7 @@ self_test() {
     echo "自测失败：守卫自身的判定不可信，别拿它的绿当证据"
     return 1
   fi
-  echo "自测通过：5/5"
+  echo "自测通过：6/6"
   return 0
 }
 

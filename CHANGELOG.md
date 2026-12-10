@@ -1,5 +1,33 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(ci): 消除 setup-java 影子缓存，compose-smoke/release 改用同源 m2 缓存
+
+### 问题
+
+- `compose-smoke` 与 `release` 两个 job 用 `actions/setup-java` 的 `cache: maven`。
+  它**不写 key 行**，走 setup-java 自己的键空间
+  （`setup-java-<distribution>-<java-version>-<hash>`），与 `maven-warm` 保存的
+  `mvn-${os}-${pomHash}-v5` **永不可能命中** ⇒ 两者每次都从中央仓实时下载整个 reactor，
+  在共享 runner IP 上长期暴露于 429。
+- 实证：2026-12-09 master push run `48301555751` 的 `Compose smoke` 红在
+  `Build jars for volume mounts`——`spring-boot-dependencies:pom:3.5.16` 与
+  `junit-bom:pom:5.11.4` 连续 `HTTP Status: 429`，终以 `Non-resolvable import POM` 失败；
+  该 job 日志打印 `maven cache is not found`。同内容在 PR run `48264091799` 为绿，
+  故与合并无关，是取件韧性缺口。重跑即恢复（41 success / 1 skipped）。
+- 守卫 `ci-maven-cache-key.sh` 当时报「21 处同源、mismatch=0」却漏掉这一处：
+  旧实现按 `key:` 行识别站点，`cache: maven` 根本没有 key 行 ⇒ **盲区**。
+
+### 改
+
+- `compose-smoke` / `release`：`setup-java` 去掉 `cache: maven`，补
+  `actions/cache/restore@v4` + 同源 key（`mvn-${os}-${hashFiles('**/pom.xml')}-v5`）
+  与 `restore-keys: mvn-${os}-`，与其余消费者一致；保存者仍是 `maven-warm`。
+  顺带把两处 `setup-java@v4` 升到 `@v5`（v4 已 deprecated）。
+- `ci-maven-cache-key.sh` 新增**影子缓存检测**：扫 `^[[:space:]]+cache:[[:space:]]*maven$`
+  并判红，报错文案点名「不写 key 行 ⇒ 与规范键永不可能命中」。新增自测用例 F
+  （夹具挂 `cache: maven`，要求 rc=1 且点名），自测 5/5 → **6/6**。
+- 站点数 21 → **23**（compose-smoke + release 各 +1），`MIN_SITES` 下限 18 不变。
+- 无代码/测试变更（测试计数不变）。
 ## [Unreleased] — feat(health): 无人机状态历史采样落库（计费第 5 刀）
 
 `HealthMonitorService` 每 5s 计算各在线无人机健康评分
@@ -4144,7 +4172,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-11 共有 352 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-12 共有 353 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4636,7 +4664,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 352 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 353 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
