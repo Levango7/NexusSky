@@ -28,7 +28,7 @@ $script:CleanupActions = @()
 $BackendPort = if ($env:AF_BACKEND_PORT) { [int]$env:AF_BACKEND_PORT } else { 18099 }
 $DronePort = 14552
 $DroneSysid = 9
-$TruthPort = 18080
+$TruthPort = if ($env:AF_TRUTH_PORT) { [int]$env:AF_TRUTH_PORT } else { 18080 }
 $Base = "http://localhost:$BackendPort/api/v1"
 
 function Assert-True($cond, $msg) {
@@ -95,7 +95,8 @@ try {
         # 编队/任务会被 restore 复活并干扰本轮断言（同一 JVM 生命周期内不重启，mem 足够）。
         '--spring.datasource.url=jdbc:h2:mem:route-templates-e2e;DB_CLOSE_DELAY=-1',
         '--aerofleet.security.jwt-secret=e2e-test-secret-0123456789abcdef0123456789abcdef',
-        "--aerofleet.drone-port=$DronePort"
+        "--aerofleet.drone-port=$DronePort",
+        "--aerofleet.sim-truth-base=http://127.0.0.1:$TruthPort"
     ) -PassThru -RedirectStandardOutput (Join-Path $TempDir 'af-route-backend.log')
     Stop-Proc $backend
 
