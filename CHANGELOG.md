@@ -1,5 +1,30 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(commadapt): 连接质量历史采样落库（计费第 4 刀）
+
+`LinkQualityMonitor` 每 5s 采集三链路（MESH/SATELLITE/CELLULAR）
+质量，但仅内存存最新值、重启即失、无历史。计费需要连接质量维度的
+账单级历史：新增 `link_quality_daily` 表（V47）+
+`LinkQualityLedgerEntity` / `Repository` / `Service` /
+`LinkQualityLedgerController`。
+
+- `LinkQualityLedgerService` 每 5 分钟采样监控器当前最新机队质量，
+  按 `DeviceRegistry.tenantOf(sysid)` 解析归属租户，逐日逐租户
+  在内存累加；每日 03:15 对前一自然日做幂等 upsert 快照（均值/
+  等级分布/最优链路）。不触碰监控器热路径。未归属（tenantOf
+  null）不进台账——计费只对真实租户。
+- 连接质量分级：日均分 ≥80 良好 / 60–79 不稳定 / <60 断联
+  （复用监控器评分口径）。
+- `GET /api/v1/link-quality`（OBSERVER）按租户读连接质量历史
+  （全局管理员返回全部租户）。
+- `LicenseModuleMap` 登记 `/api/v1/link-quality` → network；
+  `check-statefulness` 登记域 15；端点计数 435→436（控制器
+  83→84）。
+
+测试 +6（`LinkQualityLedgerServiceTest` 4、
+`LinkQualityLedgerControllerTest` 2）；cloud-backend 4175→4181、
+全仓 6440→6446。
+
 ## [Unreleased] — feat(usage): 持久化计量台账（计费前置）
 
 E6 运营报表是 31 天窗口的内存聚合，重启/窗口外不可查。计费需要

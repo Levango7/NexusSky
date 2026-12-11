@@ -189,6 +189,9 @@ final class LicenseModuleMap {
         m.put("/api/v1/celltowers", NETWORK);
         m.put("/api/v1/sat-link", NETWORK);
         m.put("/api/v1/comm-adapt", NETWORK);
+        // 连接质量历史台账（计费第 4 刀）：链路质量日快照的账单级
+        // 历史，与 comm-adapt 同属通信链路域——归 network 档。
+        m.put("/api/v1/link-quality", NETWORK);
         m.put("/api/v1/loRa", NETWORK);
         m.put("/api/v1/edge", NETWORK);
         // link-sim 运行时损伤控制（P2 #20）：链路仿真属于通信组网域的能力，
