@@ -63,3 +63,6 @@ gcs-web/shots/
 .env
 .env.*
 !.env.example
+
+# 试点预演证据包（日志/JSON/Markdown）是运行产物，不入库
+artifacts/pilot-rehearsal/

@@ -223,10 +223,26 @@ powershell -ExecutionPolicy Bypass -File scripts/e2e-regulator.ps1 -SkipBuild -S
 powershell -ExecutionPolicy Bypass -File scripts/e2e-dock-mqtt.ps1 -SkipBuild
 ```
 
-已实测口径（2026-12-07）：
+整栈预演（8 条链一次跑完并生成证据包）：
+
+```bash
+powershell -ExecutionPolicy Bypass -File scripts/e2e-pilot-rehearsal.ps1 -SkipBuild
+# 产物：artifacts/pilot-rehearsal/<timestamp>/report.{json,md} + 各 suite 日志
+```
+
+覆盖：签名、UOM `uom-sink`、机巢 mTLS、航线模板、缺陷工单、审批分派、Mesh、RID。
+报告会把每项映射到 G4，并明确标注 `mechanism` / `partial` / `not-covered`：
+**仿真预演不能替代 G4 现场实测**（G4-5/9/10 无覆盖，G4-1/2/4/6/7/8 只有机制证据）。
+
+2026-12-10 本机整栈预演：**8 个 suite 全 PASS，合计 176 条断言**
+（signing 43 / regulator-uom 37 / dock-mTLS 16 / route 16 / defect 25 /
+approval 17 / mesh 8 / rid 14）。产物在 gitignored 的
+`artifacts/pilot-rehearsal/<timestamp>/`。
+
+已实测口径（2026-12-09）：
 - 签名：6 场景 43 PASS / 0 FAIL；
 - UOM uom-sink：FR-31~40 共 37 PASS / 0 FAIL（对 regulator-sim）；
-- 机巢 MQTT：带认证 broker + 真后端 + 设备侧对端 15 PASS / 0 FAIL。
+- 机巢 MQTT：mTLS + 真后端 + 设备侧对端 16 PASS / 0 FAIL。
 
 这些套件证明**本仓装配链与协议形状**，不证明厂商真机互通。
 
