@@ -6,7 +6,8 @@
 > （飞手 / 调度 / 指挥 / 分析），滩头（电力/能源巡检）只保留 **15 个核心视图**；
 > 冻结项不进入客户导航，其余能力按角色放进「更多」。
 >
-> **关联**：[试点准入清单](pilot-admission-checklist.md) ·
+> **关联**：[产品能力地图](product-capability-map.md) ·
+> [试点准入清单](pilot-admission-checklist.md) ·
 > [产品定位](PRODUCT-POSITIONING.md) · [客户接入指南](customer-onboarding-guide.md)
 
 ---
