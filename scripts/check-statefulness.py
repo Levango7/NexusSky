@@ -188,6 +188,19 @@ DOMAINS = [
              r"(?i)create table\s+(if not exists\s+)?approval_tickets\b"),
         ],
     },
+    {
+        "name": "14 计量台账 UsageMeteringService",
+        "checks": [
+            ("cloud-backend/src/main/java/io/aerofleet/cloud/usage/UsageMeteringService.java",
+             r"UsageMeteringRepository"),
+            ("cloud-backend/src/main/java/io/aerofleet/cloud/usage/UsageMeteringEntity.java",
+             r"@Entity"),
+            ("cloud-backend/src/main/java/io/aerofleet/cloud/usage/UsageMeteringRepository.java",
+             r"interface\s+UsageMeteringRepository"),
+            ("cloud-backend/src/main/resources/db/migration/V*.sql",
+             r"(?i)create table\s+(if not exists\s+)?usage_metering\b"),
+        ],
+    },
 ]
 
 # 豁免账。每条都要能回答"为什么现在没有证据、什么时候补"。

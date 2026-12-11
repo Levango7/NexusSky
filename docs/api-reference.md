@@ -1,6 +1,6 @@
 # NexusSky API 参考
 
-> 更新至 2026-12-01，共 82 个 `@RestController`、3 个 `@Service` 辅助类、434 个 REST API 端点
+> 更新至 2026-12-01，共 83 个 `@RestController`、3 个 `@Service` 辅助类、435 个 REST API 端点
 >
 > 基础设施：Spring Boot + MAVLink 协议 + JWT 认证 + OpenAPI 3.0: 注解
 >
@@ -2803,6 +2803,7 @@ es.onerror = (e) => {
 | 链路仿真 | LinkSimControlController | /api/v1/link-sim | 2 |
 | 场景注册表 | ScenarioRegistryController | /api/v1/scenarios | 6 |
 | 自动命令审批 | ApprovalController | /api/v1/approvals | 4 |
-| **合计** | **82 个 @RestController** | | **431** |
+| 计量台账 | UsageController | /api/v1/usage | 1 |
+| **合计** | **83 个 @RestController** | | **432** |
 
-> **注**: 项目共 82 个 Controller 源文件：78 个为 `@RestController`，`vision/RadarController`、`vision/RotorController`、`vision/ObstacleAvoidanceController` 为 `@Service` 内部组件（不暴露 REST 端点），其能力通过 `HardwareDataController` 和 `ObstacleController` 对外提供。`ApiExceptionHandler` 为 `@RestControllerAdvice`（全局异常处理，非端点 Controller）。不算 actuator，`@RestController` 类共 82 个（另有 `LicenseModuleMap` 与 `OpenApiConfig` 两个非 Controller 命名的类也标注 `@RestController`，但不含任何方法级映射注解、不暴露 API）—— 共 434 个端点（227 GET / 169 POST / 18 PUT / 19 DELETE / 1 PATCH）。因此下表列 79 行（+链接仿真的 `LinkSimControlController`），端点列之和 432 = 434 − 2（差额来自 `LicenseModuleMap` 与 `OpenApiConfig` 两个非 Controller 命名的 `@RestController`）。
+> **注**: 项目共 83 个 Controller 源文件：78 个为 `@RestController`，`vision/RadarController`、`vision/RotorController`、`vision/ObstacleAvoidanceController` 为 `@Service` 内部组件（不暴露 REST 端点），其能力通过 `HardwareDataController` 和 `ObstacleController` 对外提供。`ApiExceptionHandler` 为 `@RestControllerAdvice`（全局异常处理，非端点 Controller）。不算 actuator，`@RestController` 类共 82 个（另有 `LicenseModuleMap` 与 `OpenApiConfig` 两个非 Controller 命名的类也标注 `@RestController`，但不含任何方法级映射注解、不暴露 API）—— 共 435 个端点（228 GET / 169 POST / 18 PUT / 19 DELETE / 1 PATCH）。因此下表列 80 行（+链接仿真的 `LinkSimControlController`），端点列之和 433 = 435 − 2（差额来自 `LicenseModuleMap` 与 `OpenApiConfig` 两个非 Controller 命名的 `@RestController`）。
