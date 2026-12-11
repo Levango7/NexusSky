@@ -6,7 +6,8 @@
 > PX4 或 ArduPilot 真机 / 1 个真实机巢 / 1 套真实 Mesh 或卫星链路 / UOM 测试账号）。
 > 不适用于地方亿级低空平台、纯 SaaS、单机飞控/整机项目。
 >
-> **关联**：[产品定位](PRODUCT-POSITIONING.md) · [角色工作台 IA](workbench-ia.md) ·
+> **关联**：[产品能力地图](product-capability-map.md) ·
+> [产品定位](PRODUCT-POSITIONING.md) · [角色工作台 IA](workbench-ia.md) ·
 > [客户接入指南](customer-onboarding-guide.md) · [阶段事实](stage-facts.json)
 
 ---
