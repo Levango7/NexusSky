@@ -141,6 +141,9 @@ final class LicenseModuleMap {
         // 持久化计量台账（计费前置）：按租户的用量快照读取，是运营报表
         // （E6）的账单级历史，与 operations 同属机队运营账面——归 fleet 档。
         m.put("/api/v1/usage", FLEET);
+        // 无人机状态历史台账（计费第 5 刀）：机队健康状态日快照的
+        // 账单级历史，与 usage/operations 同属机队运营账面——归 fleet 档。
+        m.put("/api/v1/drone-status", FLEET);
         // 机巢管控（F2）：无人值守定时作业是调度作业域的延伸（定时巡检 = scheduling
         // 的无人化），机巢是作业基础设施而非应急/重资产链路——归 fleet 档。
         // 定价文档未单列机巢，此为按语义的首个归类，档位调整属产品决策。
