@@ -1,5 +1,33 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(health): 无人机状态历史采样落库（计费第 5 刀）
+
+`HealthMonitorService` 每 5s 计算各在线无人机健康评分
+（总体 0-100、等级 A/B/C/D/F），但仅内存缓存最新值与每机
+200 条有界历史，重启即失、无账单级历史。计费需要无人机
+状态维度（良好/不良/无法工作）的账单级历史：新增
+`drone_status_daily` 表（V48）+ `DroneStatusLedgerEntity` /
+`Repository` / `Service` / `DroneStatusLedgerController`。
+
+- `DroneStatusLedgerService` 每 5 分钟采样监控器当前机队
+  最新评分，按 `DeviceRegistry.tenantOf(sysid)` 解析归属
+  租户，逐日逐租户在内存累加；每日 03:20 对前一自然日做
+  幂等 upsert 快照（均值/等级分布/三分法状态计数/主导
+  等级/去重机数）。不触碰监控器热路径。未归属（tenantOf
+  null）不进台账——计费只对真实租户。
+- 无人机状态分级：日均分 ≥80 良好 / 60–79 不良 / <60
+  无法工作（与计费维度「无人机状态（良好/不良/无法工作）」
+  对应）。
+- `GET /api/v1/drone-status`（OBSERVER）按租户读无人机
+  状态历史（全局管理员返回全部租户）。
+- `LicenseModuleMap` 登记 `/api/v1/drone-status` → fleet；
+  `check-statefulness` 登记域 16；端点计数 436→437（控制器
+  84→85）。
+
+测试 +6（`DroneStatusLedgerServiceTest` 4、
+`DroneStatusLedgerControllerTest` 2）；cloud-backend
+4181→4187、全仓 6446→6452。
+
 ## [Unreleased] — feat(commadapt): 连接质量历史采样落库（计费第 4 刀）
 
 `LinkQualityMonitor` 每 5s 采集三链路（MESH/SATELLITE/CELLULAR）
@@ -4116,7 +4144,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-11 共有 351 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-11 共有 352 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4608,7 +4636,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 351 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 352 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

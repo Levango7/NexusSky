@@ -1,6 +1,6 @@
 # NexusSky API 参考
 
-> 更新至 2026-12-11，共 84 个 `@RestController`、3 个 `@Service` 辅助类、436 个 REST API 端点
+> 更新至 2026-12-11，共 85 个 `@RestController`、3 个 `@Service` 辅助类、437 个 REST API 端点
 >
 > 基础设施：Spring Boot + MAVLink 协议 + JWT 认证 + OpenAPI 3.0: 注解
 >
@@ -1587,6 +1587,27 @@ curl -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/link-qualit
 
 ---
 
+### 基础路径 `/api/v1/drone-status`
+
+**Controller**: `health/DroneStatusLedgerController` | **Tag**: DroneStatusLedger - 无人机状态历史台账 REST API：按租户读取无人机状态日快照（计费第 5 刀）
+
+| 方法 | 路径 | 说明 | 请求体 | 响应 |
+|------|------|------|--------|------|
+| GET | `` | 查询本租户无人机状态历史（全局管理员返回全部租户） | - | 200 {tenantId,droneStatus} |
+
+#### 端点详情
+
+**GET /api/v1/drone-status**
+- 响应: 200 - `{tenantId, droneStatus:[{tenantId,periodDay,sampleCount,droneCount,avgScore,gradeA,gradeB,gradeC,gradeD,gradeF,statusHealthy,statusWarning,statusCritical,dominantGrade,statusLabel,computedAt}]}`；statusLabel 为日均分映射的无人机状态分级（良好 ≥80 / 不良 60–79 / 无法工作 <60）
+
+**curl 示例**:
+```bash
+# 查询本租户无人机状态历史
+curl -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/drone-status
+```
+
+---
+
 ## 灾害通信
 
 ### 基础路径 `/api/v1/disaster`
@@ -2826,6 +2847,7 @@ es.onerror = (e) => {
 | 自动命令审批 | ApprovalController | /api/v1/approvals | 4 |
 | 计量台账 | UsageController | /api/v1/usage | 1 |
 | 连接质量历史 | LinkQualityLedgerController | /api/v1/link-quality | 1 |
-| **合计** | **84 个 @RestController** | | **433** |
+| 无人机状态历史 | DroneStatusLedgerController | /api/v1/drone-status | 1 |
+| **合计** | **85 个 @RestController** | | **434** |
 
-> **注**: 项目共 84 个 Controller 源文件：79 个为 `@RestController`，`vision/RadarController`、`vision/RotorController`、`vision/ObstacleAvoidanceController` 为 `@Service` 内部组件（不暴露 REST 端点），其能力通过 `HardwareDataController` 和 `ObstacleController` 对外提供。`ApiExceptionHandler` 为 `@RestControllerAdvice`（全局异常处理，非端点 Controller）。不算 actuator，`@RestController` 类共 83 个（另有 `LicenseModuleMap` 与 `OpenApiConfig` 两个非 Controller 命名的类也标注 `@RestController`，但不含任何方法级映射注解、不暴露 API）—— 共 436 个端点（229 GET / 169 POST / 18 PUT / 19 DELETE / 1 PATCH）。因此下表列 81 行（+链接仿真的 `LinkSimControlController`），端点列之和 434 = 436 − 2（差额来自 `LicenseModuleMap` 与 `OpenApiConfig` 两个非 Controller 命名的 `@RestController`）。
+> **注**: 项目共 85 个 Controller 源文件：80 个为 `@RestController`，`vision/RadarController`、`vision/RotorController`、`vision/ObstacleAvoidanceController` 为 `@Service` 内部组件（不暴露 REST 端点），其能力通过 `HardwareDataController` 和 `ObstacleController` 对外提供。`ApiExceptionHandler` 为 `@RestControllerAdvice`（全局异常处理，非端点 Controller）。不算 actuator，`@RestController` 类共 84 个（另有 `LicenseModuleMap` 与 `OpenApiConfig` 两个非 Controller 命名的类也标注 `@RestController`，但不含任何方法级映射注解、不暴露 API）—— 共 437 个端点（230 GET / 169 POST / 18 PUT / 19 DELETE / 1 PATCH）。因此下表列 82 行（+链接仿真的 `LinkSimControlController`），端点列之和 435 = 437 − 2（差额来自 `LicenseModuleMap` 与 `OpenApiConfig` 两个非 Controller 命名的 `@RestController`）。
