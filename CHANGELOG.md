@@ -1,5 +1,32 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(env): 环境气象条件历史采样落库（计费第 6 刀）
+
+`TelemetrySnapshotListener` 把每帧 ENVIRONMENT_STATUS
+（温度/湿度/风速/风向/阵风/天气码 0-4/能见度/雨率）写进
+`DroneSnapshot` 内存快照，但仅保留最新值、重启即失、无账单级
+历史。计费需要天气/雾霾/风沙等飞行条件维度的账单级历史：新增
+`env_weather_daily` 表（V49）+ `EnvWeatherLedgerEntity` /
+`Repository` / `Service` / `EnvWeatherLedgerController`。
+
+- `EnvWeatherLedgerService` 每 5 分钟采样机队当前环境快照，按
+  `DeviceRegistry.tenantOf(sysid)` 解析归属租户，逐日逐租户在
+  内存累加；每日 03:25 对前一自然日做幂等 upsert 快照（均值/天气码
+  分布/主导天气/去重机数）。不触碰摄入热路径。未归属（tenantOf
+  null）不进台账——计费只对真实租户；尚未上报 ENVIRONMENT_STATUS
+  的机（温度 NaN）跳过。
+- 天气码语义：0 晴朗 / 1 多云 / 2 雨 / 3 雪 / 4 雾（与 drone-sim
+  Weather 枚举一致）。
+- `GET /api/v1/env-weather`（OBSERVER）按租户读环境气象历史
+  （全局管理员返回全部租户）。
+- `LicenseModuleMap` 登记 `/api/v1/env-weather` → fleet；
+  `check-statefulness` 登记域 17；端点计数 437→438（控制器
+  85→86）。
+
+测试 +6（`EnvWeatherLedgerServiceTest` 4、
+`EnvWeatherLedgerControllerTest` 2）；cloud-backend
+4187→4193、全仓 6452→6458。
+
 ## [Unreleased] — fix(ci): 焐热 install 插件并抬缓存键至 v6，消除 Mutation gate 的 429 暴露面
 
 ### 问题
@@ -4209,7 +4236,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-12 共有 354 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-12 共有 355 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4701,7 +4728,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 354 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 355 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
