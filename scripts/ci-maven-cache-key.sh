@@ -41,7 +41,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 SELF="$SCRIPT_DIR/$(basename "$0")"
 
-CANON="mvn-\${{ runner.os }}-\${{ hashFiles('**/pom.xml') }}-v5"
+CANON="mvn-\${{ runner.os }}-\${{ hashFiles('**/pom.xml') }}-v6"
 RESTORE="mvn-\${{ runner.os }}-"
 # 站点数下限：2026-10-29 实测 18 处（ci.yml 的 18 个 job 各一处）。
 # 这是一个**下限**不是目标值——新增 job 只加分；要减必须先想清楚减掉的那个 job 靠什么
@@ -92,7 +92,7 @@ check_dir() {
         # ── ③ 影子缓存：setup-java 的 `cache: maven`。
         # 它**没有 key 行**，走 setup-java 自己的键空间
         # （setup-java-<distribution>-<java-version>-<hash>），与 maven-warm 保存的
-        # `mvn-${os}-${pomHash}-v5` 永不可能命中 ⇒ 该 job 每次冷下载整个 reactor，
+        # `mvn-${os}-${pomHash}-v6` 永不可能命中 ⇒ 该 job 每次冷下载整个 reactor，
         # 在共享 runner IP 上长期暴露于 429。
         # 2026-12-09 的 compose-smoke 正是栽在这里（master push run 48301555751 红，
         # 日志两次打印 `maven cache is not found`），而本守卫当时报「21 处同源」——
