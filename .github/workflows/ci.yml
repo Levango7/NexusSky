@@ -310,7 +310,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Compile with JDK 26
@@ -356,7 +356,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Compile all modules
@@ -399,7 +399,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Populate local repository (cold cache)
@@ -427,6 +427,14 @@ jobs:
           # provider 本体进去了，但离线跑测试仍缺 `org.junit.platform:junit-platform-commons:1.9.3`
           # ——闭包由 Maven 自己决定才靠谱，所以这里就让最小模块真跑一次测试。
           bash scripts/ci-mvn-retry.sh -B -pl mavlink-core -am test
+          # install 阶段在 verify **之后**，所以上面两条腿永远不会解析 maven-install-plugin。
+          # 下游 Mutation baseline gate 要跑 `-pl cloud-backend -am install`（PIT 需要兄弟模块的
+          # jar 在本地 m2），于是该插件每次运行都要现拉：2026-12-10 run 48548986633 实测
+          # 缓存命中（144MB）却仍在 `maven-install-plugin:pom:3.2.0` 上撞 429，两次失败
+          # 相隔 67s；ci-mvn-retry.sh 的预算是 2 次、间隔 5s，窗口以分钟计的限流必然打穿。
+          # 这里只解析插件本身（help goal），**不跑项目 install**——否则项目 SNAPSHOT jar
+          # 会进缓存，下游不带 -am 的 job 会静默用上过期兄弟模块（原注释的取舍仍然成立）。
+          bash scripts/ci-mvn-retry.sh -B org.apache.maven.plugins:maven-install-plugin:3.2.0:help -Ddetail=false
       # 命中缓存时的完整性自检。原形态「-o 一缺就判红」的代价：runner 自带的 Maven 一换默认
       # 插件版本集合（本仓从不显式钉 maven-resources-plugin 这类），缓存里就没有那一版，离线
       # 自检必挂；而 actions/cache 对已存在的同键不再保存 ⇒ master 与所有 PR 一起冻在红上。
@@ -445,12 +453,15 @@ jobs:
         if: steps.mvn-cache.outputs.cache-hit == 'true'
         run: |
           echo "toolchain: $(mvn -version | head -1)"
-          if mvn -B -o clean verify -DskipTests && mvn -B -o -pl mavlink-core -am test; then
-            echo "m2 缓存对当前工具链完整（含 clean 插件与 surefire provider 闭包）"
+          if mvn -B -o clean verify -DskipTests \
+             && mvn -B -o -pl mavlink-core -am test \
+             && mvn -B -o org.apache.maven.plugins:maven-install-plugin:3.2.0:help -Ddetail=false; then
+            echo "m2 缓存对当前工具链完整（含 clean 插件、surefire provider 闭包与 install 插件）"
           else
-            echo "::warning::离线自检失败（runner 的 Maven 代次换了默认插件版本，或缓存缺 clean 插件/surefire provider 闭包）⇒ 本次在线补齐；请抬 ci.yml 键尾 v 号重开一代缓存"
+            echo "::warning::离线自检失败（runner 的 Maven 代次换了默认插件版本，或缓存缺 clean 插件/surefire provider 闭包/install 插件）⇒ 本次在线补齐；请抬 ci.yml 键尾 v 号重开一代缓存"
             bash scripts/ci-mvn-retry.sh -B clean verify -DskipTests
             bash scripts/ci-mvn-retry.sh -B -pl mavlink-core -am test
+            bash scripts/ci-mvn-retry.sh -B org.apache.maven.plugins:maven-install-plugin:3.2.0:help -Ddetail=false
           fi
 
   java:
@@ -472,7 +483,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Build & test
@@ -677,7 +688,7 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: mvn-${{ runner.os }}-
       - name: Build backend + drone-sim jars
         # 覆盖 job 级 defaults.run.working-directory（gcs-web）：本步必须在仓库根跑 Maven，
@@ -777,7 +788,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Build all
@@ -851,7 +862,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Build backend + sim
@@ -984,7 +995,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Run integration tests
@@ -1042,7 +1053,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Build all
@@ -1191,7 +1202,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Build all
@@ -1252,7 +1263,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Build all
@@ -1333,7 +1344,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Build all
@@ -1426,7 +1437,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Build all
@@ -1484,7 +1495,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Build all
@@ -1651,7 +1662,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Build all
@@ -1853,7 +1864,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       # 先自证合成帧源：它吐的必须是**真 JPEG** 且会轮换。
@@ -1910,7 +1921,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Compile and install cloud-backend (install ⇒ 兄弟模块进本地 m2)
@@ -2030,7 +2041,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Install PostgreSQL client (psql / pg_dump / pg_restore)
@@ -2133,7 +2144,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - name: Pre-populate local Maven repository (Trivy offline dependency resolution)
@@ -2228,7 +2239,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
       - uses: github/codeql-action/init@v3
@@ -2386,7 +2397,7 @@ jobs:
       #           … HTTP Status: 429
       # 根因是本 job 曾用 setup-java 的 `cache: maven`，它走自己的键空间
       # （setup-java-<distribution>-<java-version>-<hash>），与 maven-warm 保存的
-      # `mvn-${os}-${pomHash}-v5` **永不可能命中**。日志两次实证
+      # `mvn-${os}-${pomHash}-v6` **永不可能命中**。日志两次实证
       # `maven cache is not found`（13:24:10Z / 14:38:11Z）—— 即本 job 每次都从
       # 中央仓实时下载整个 reactor，在共享 runner IP 上长期暴露于 429。
       # 守卫 ci-maven-cache-key.sh 也看不见它：该脚本按 `key:` 行的 hashFiles 语义
@@ -2396,7 +2407,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v6
           restore-keys: |
             mvn-${{ runner.os }}-
 

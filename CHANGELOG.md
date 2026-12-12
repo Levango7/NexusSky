@@ -1,5 +1,31 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(ci): 焐热 install 插件并抬缓存键至 v6，消除 Mutation gate 的 429 暴露面
+
+### 问题
+
+- `maven-warm` 的冷缓存只跑到 `clean verify` 与 `-pl mavlink-core -am test`；`install`
+  阶段在 `verify` **之后**，`maven-install-plugin:3.2.0` 因此从未进过 m2 缓存。
+- 下游 `Mutation baseline gate` 必须跑 `-pl cloud-backend -am install`（PIT 单独一次
+  mvn 调用时，兄弟模块 jar 只能从本地 m2 解析），于是该插件**每次运行**都要现拉。
+- 实证（2026-12-10 PR #401 run `48548986633`）：缓存 **命中**（`mvn-Linux-…-v5`，
+  144 MB），仍在 `maven-install-plugin:pom:3.2.0` 上撞 HTTP 429；两次 `BUILD FAILURE`
+  相隔 67 秒（14:22:49Z / 14:23:56Z）。兜底 `ci-mvn-retry.sh` 的预算是 **2 次尝试、
+  间隔 5 秒**，对以分钟计的限流窗口必然打穿。该检查在 master 分支保护必需清单内，
+  红即阻塞合并；同轮重跑后 45 分钟通过（含排队约 30 分钟）。
+
+### 改
+
+- `maven-warm` 冷缓存**只解析插件本身**（`maven-install-plugin:3.2.0:help`），
+  不跑项目 `install` —— 保留原设计取舍：项目 SNAPSHOT jar 若进缓存，下游不带 `-am`
+  的 job 会静默用上过期兄弟模块。
+- 命中缓存时的离线自检增加第三条腿（离线 `help`），失败时用同一命令在线补齐，
+  保证该缺口日后不会再次静默退化。
+- 缓存键 `v5` → `v6`，强制重开一代缓存以让新内容真正落盘；23 处站点
+  （ci.yml 21 / release.yml 1 / capacity-smoke.yml 1）与守卫 `CANON` 同步抬升，
+  守卫自测 6/6、`sites=23 mismatch=0 restore=23/0 shadow=0` 不变。
+- 无代码/测试变更（测试计数不变）。
+
 ## [Unreleased] — fix(ci): 消除 setup-java 影子缓存，compose-smoke/release 改用同源 m2 缓存
 
 ### 问题
@@ -4172,7 +4198,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-12 共有 353 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-12 共有 354 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4664,7 +4690,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 353 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 354 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
