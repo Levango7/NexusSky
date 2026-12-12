@@ -26,6 +26,17 @@
   守卫自测 6/6、`sites=23 mismatch=0 restore=23/0 shadow=0` 不变。
 - 无代码/测试变更（测试计数不变）。
 
+### 运维注记
+
+- **GitHub Actions 缓存是分支作用域的**：默认分支只能命中默认分支自己保存的缓存，
+  看不到 PR 分支保存的。因此抬键后 master 侧首次 `maven-warm` 必须自行引导一次 ——
+  本次 master 推送 run `48940979474` 首轮即因此红（`restore-key …-v5` 命中后重新
+  populate，同一插件再撞 429），重跑后才 `Cache saved with key: …-v6` 生效。
+  以后每次抬缓存键，都要预留这一步。
+
+> 勘误（2026-12-12）：本条的合并提交 `44c96a0d` 因操作失误，提交正文误用了上一条
+> （#401 setup-java 影子缓存）的说明。代码与 CHANGELOG 内容均无误，本条即该提交的准确说明。
+
 ## [Unreleased] — fix(ci): 消除 setup-java 影子缓存，compose-smoke/release 改用同源 m2 缓存
 
 ### 问题
