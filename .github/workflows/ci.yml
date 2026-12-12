@@ -2376,11 +2376,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 17
-          cache: maven
+          java-version: '17'
+
+      # 2026-12-09 master push run 48301555751 红在这里（非代码问题）：
+      #   [ERROR] Non-resolvable import POM: spring-boot-dependencies:pom:3.5.16
+      #           … HTTP Status: 429
+      # 根因是本 job 曾用 setup-java 的 `cache: maven`，它走自己的键空间
+      # （setup-java-<distribution>-<java-version>-<hash>），与 maven-warm 保存的
+      # `mvn-${os}-${pomHash}-v5` **永不可能命中**。日志两次实证
+      # `maven cache is not found`（13:24:10Z / 14:38:11Z）—— 即本 job 每次都从
+      # 中央仓实时下载整个 reactor，在共享 runner IP 上长期暴露于 429。
+      # 守卫 ci-maven-cache-key.sh 也看不见它：该脚本按 `key:` 行的 hashFiles 语义
+      # 识别站点，`cache: maven` 根本没有 key 行 ⇒ 报「21 处同源」却漏掉这一处。
+      # 现改为与其余 19 处消费者同源的只读恢复（保存者仍是 maven-warm）。
+      - name: Restore Maven local repository (warmed by maven-warm)
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          restore-keys: |
+            mvn-${{ runner.os }}-
 
       # compose 把 <module>/target 下的 jar 挂载进容器——先在 runner 上构建
       - name: Build jars for volume mounts

@@ -52,11 +52,24 @@ jobs:
         with:
           fetch-depth: 0        # 需要完整历史（生成 release notes 与取 tag）
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
+
+      # 与 ci.yml 同源（守卫 scripts/ci-maven-cache-key.sh 会核对）。
+      # 原先用 setup-java 的 `cache: maven`：它不写 key 行，走 setup-java 自己的键空间
+      # （setup-java-<distribution>-<java-version>-<hash>），与 maven-warm 保存的
+      # `mvn-${os}-${pomHash}-v5` 永不可能命中 ⇒ 发布时若撞 Central 429，
+      # `mvn deploy -P release` 会直接失败在取件上，而那是**只能重发 tag** 的时刻。
+      # 该盲区 2026-12-09 由 ci-maven-cache-key.sh 新增的影子缓存检测抓出。
+      - name: Restore Maven local repository (warmed by maven-warm)
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository
+          key: mvn-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-v5
+          restore-keys: |
+            mvn-${{ runner.os }}-
 
       # ===== 1. 版本统一 + 校验：tag 与代码版本必须一致 =====
       # 放在**构建之前**：不一致就立刻失败，别把产物构建出来再发现版本对不上。
