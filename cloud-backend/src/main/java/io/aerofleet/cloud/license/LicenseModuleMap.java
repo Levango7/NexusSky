@@ -148,6 +148,10 @@ final class LicenseModuleMap {
         // 飞行条件日快照的账单级历史，与 usage/operations 同属机队
         // 运营账面——归 fleet 档。
         m.put("/api/v1/env-weather", FLEET);
+        // 遥感设备环境源历史台账（计费第 7 刀）：机队遥感载荷设备
+        // 温湿度/风阻日快照的账单级历史，与 usage/operations 同属
+        // 机队运营账面——归 fleet 档。
+        m.put("/api/v1/payload-env", FLEET);
         // 机巢管控（F2）：无人值守定时作业是调度作业域的延伸（定时巡检 = scheduling
         // 的无人化），机巢是作业基础设施而非应急/重资产链路——归 fleet 档。
         // 定价文档未单列机巢，此为按语义的首个归类，档位调整属产品决策。

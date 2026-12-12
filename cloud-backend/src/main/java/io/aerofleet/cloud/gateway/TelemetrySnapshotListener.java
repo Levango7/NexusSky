@@ -6,6 +6,7 @@ import io.aerofleet.mavlink.messages.Attitude;
 import io.aerofleet.mavlink.messages.AutopilotVersion;
 import io.aerofleet.mavlink.messages.EnvironmentAlert;
 import io.aerofleet.mavlink.messages.EnvironmentStatus;
+import io.aerofleet.mavlink.messages.PayloadEnvStatus;
 import io.aerofleet.mavlink.messages.ExtendedSysState;
 import io.aerofleet.mavlink.messages.GlobalPositionInt;
 import io.aerofleet.mavlink.messages.GpsRawInt;
@@ -332,6 +333,21 @@ public class TelemetrySnapshotListener {
         s.envWeather = msg.weather;
         s.envVisibility = msg.visibility;
         s.envRainRate = msg.rainRate;
+    }
+
+    /**
+     * 遥感载荷设备环境读数接入（计费第 7 刀）：更新 DroneSnapshot 载荷环境字段。
+     * 单位还原：deviceTempC 0.01℃→℃ / windResistance 0.01N→N。
+     */
+    @EventListener(condition = "#event.msgId == T(io.aerofleet.mavlink.messages.PayloadEnvStatus).ID")
+    public void onPayloadEnvStatus(MavlinkMessageEvent event) {
+        int sysid = event.getSysid();
+        PayloadEnvStatus msg = (PayloadEnvStatus) event.getMessage();
+        DroneSnapshot s = registry.registerIfAbsent(sysid);
+        s.payloadDeviceTempC = msg.deviceTempC / 100.0;
+        s.payloadDeviceHumidity = msg.deviceHumidity;
+        s.payloadWindResistance = msg.windResistance / 100.0;
+        s.payloadType = msg.payloadType;
     }
 
     /**
