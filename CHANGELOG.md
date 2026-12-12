@@ -1,5 +1,47 @@
 # NexusSky 变更日志
 
+## [Unreleased] — feat(env): 遥感设备环境源采样落库（计费第 7 刀）
+
+`TelemetrySnapshotListener` 把每帧 ENVIRONMENT_STATUS
+（外界气象）写进 `DroneSnapshot`，但遥感**载荷设备自身**
+的环境读数（设备温度 / 湿度 / 风阻）此前完全没有数据源。
+计费需要遥感设备温湿度 / 风阻维度的账单级历史：新增
+`PAYLOAD_ENV_STATUS`(msgId=30065) + `env_payload_daily` 表
+（V50）+ `EnvPayloadLedgerEntity` / `Repository` / `Service` /
+`EnvPayloadLedgerController`。
+
+- `PayloadEnvStatus`(30065, LEN=10)：deviceTempC I16(×100℃)@0 /
+  deviceHumidity U8%@2 / windResistance U16(×0.01N)@3 /
+  payloadType U8@5 / reserved U8[4]@6；CRC_EXTRA=79 由
+  scripts/mavlink-crc-extra-gen.py 按官方 message_checksum
+  算法对消息名+字段签名重算（非人工序数）。
+- `TelemetrySnapshotListener.onPayloadEnvStatus` 把每帧
+  30065 的载荷设备环境字段写进 `DroneSnapshot`（内存快照，
+  单位还原 deviceTempC ×100→℃ / windResistance ×100→N）。
+- `drone-sim` `VirtualDrone` 1Hz 周期下传（envModel 启用时），
+  风阻按口径 A 机载计算 `0.5·ρ·v²·Cd·A`（v 取环境风速），
+  设备温度 = 环境气温 + 设备自热温升；后端只 ingest+persist+
+  aggregate，不重算风阻。
+- `EnvPayloadLedgerService` 每 5 分钟采样机队当前载荷设备
+  环境快照，按 `DeviceRegistry.tenantOf(sysid)` 解析归属
+  租户，逐日逐租户在内存累加；每日 03:35 对前一自然日做幂等
+  upsert 快照（均值/峰值/载荷类型分布/主导载荷类型）。不触碰
+  摄入热路径。未归属（tenantOf null）不进台账——计费只对真实
+  租户；尚未上报 PAYLOAD_ENV_STATUS 的机（温度 NaN）跳过。
+  调度错开 03:15 计量台账/连接质量、03:20 无人机状态、03:25
+  环境气象、03:30 保留清理（Boot 默认调度器单线程）。
+- `GET /api/v1/payload-env`（OBSERVER）按租户读遥感设备环境
+  历史（全局管理员返回全部租户）。
+- `LicenseModuleMap` 登记 `/api/v1/payload-env` → fleet；
+  `check-statefulness` 登记域 18；端点计数 438→439（控制器
+  86→87）。
+
+测试 +8（`MavlinkCrcExtraTest` 参数化 +2：30065 行同时覆盖
+「常量表 CRC_EXTRA == 字段签名重算值」与「消息类常量 == 常量表」
+两例；`EnvPayloadLedgerServiceTest` 4、`EnvPayloadLedgerControllerTest`
+2）；mavlink-core 534→536、cloud-backend 4193→4199、全仓
+6458→6466。
+
 ## [Unreleased] — feat(env): 环境气象条件历史采样落库（计费第 6 刀）
 
 `TelemetrySnapshotListener` 把每帧 ENVIRONMENT_STATUS
@@ -4236,7 +4278,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-12 共有 355 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-13 共有 356 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4728,7 +4770,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 355 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 356 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

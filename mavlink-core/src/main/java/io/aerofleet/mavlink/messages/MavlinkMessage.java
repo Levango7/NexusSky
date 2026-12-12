@@ -128,6 +128,9 @@ public abstract class MavlinkMessage {
                 return ThermalDataMsg.decode(frame);
             case ThermalHotspotMsg.ID:
                 return ThermalHotspotMsg.decode(frame);
+            // ---- NexusSky 自定义扩展消息（遥感载荷设备自身环境读数，msgId=30065）----
+            case PayloadEnvStatus.ID:
+                return PayloadEnvStatus.decode(frame);
             case DepthDataMsg.ID:
                 return DepthDataMsg.decode(frame);
             case VisionDetectionMsg.ID:
