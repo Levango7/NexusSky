@@ -924,12 +924,12 @@ NexusSky/
   （`MavlinkSigningVectorTest`，向量生成器 `scripts/mavlink-signing-vectors.py`）。
   此前是 15 字节（HMAC-SHA256 取 8 字节 + 大端时间戳），与 PX4/pymavlink 混流既验不过签名
   又会因帧长差 2 字节错帧
-- 签名**出厂仍是明文，但不再"无配置"**：`mavlink.signing.enabled` 出厂默认 `false`，
-  四个 profile 均已显式声明；其中 **staging 已开到 `enabled=true` + `reject-unsigned=true`
-  （strict / fail-closed，2026-10-11 完成 C5 第二步）**，prod 仍为 `false`——打开 prod 是
-  机队范围的行为变更，需单独拍板。部署侧注入链路（helm / k8s / docker-compose 的
-  `MAVLINK_SIGNING_*`）与占位凭据门禁见 `deploy/helm/nexussky/values.yaml` 的
-  `mavlinkSigning` 块。
+- 签名**密钥仍是明文存储，但不再"无配置"**：`mavlink.signing.enabled` 四个 profile 均已显式声明；
+  **staging 已开到 `enabled=true` + `reject-unsigned=true`（strict / fail-closed，2026-10-11
+  完成 C5 第二步）**；**prod 自 2026-12-02 起默认 `enabled=true` + `reject-unsigned=false`
+  （permissive，第 1 步）**——打开 strict 是机队范围的行为变更，需单独拍板。部署侧注入链路
+  （helm / k8s / docker-compose 的 `MAVLINK_SIGNING_*`）与占位凭据门禁见
+  `deploy/helm/nexussky/values.yaml` 的 `mavlinkSigning` 块。
   接线此前是断的——backend 的四个签名注入点全是 `@Autowired(required=false)`，
   而裸 `@SpringBootApplication` 不扫 `io.aerofleet.mavlink.*` 包，故四个字段恒为 null、
   `UdpGateway.isSigningEnabled()` 恒 false，把开关打开也不签名（现在由
