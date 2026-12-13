@@ -1,5 +1,84 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(ci): 焐热 pitest 插件、扩取件退避并抬缓存键至 v7，堵住 Mutation gate 的 429 缺口
+
+### 问题
+
+- `#407` 修掉的是 `maven-install-plugin` 这一半缺口，**pitest 那一半当时被明确记录却未修**
+  （`ci.yml` 原注释：「pitest 插件只在 profile 里，`verify` 不会触发其下载，故同样不在暖缓存内，
+  与上面 install 插件是同一类取件风险」）。
+- `pitest-maven` 与 `pitest-junit5-plugin` 只声明在根 `pom.xml` 的 `mutation` /
+  `mutation-surveillance` profile 里，默认 profile 不启用 ⇒ `maven-warm` 的三条预热腿
+  （`clean verify -DskipTests` / `-pl mavlink-core -am test` / `maven-install-plugin:help`）
+  全都不解析它，缓存里没有这两个件。
+- 下游 `Mutation baseline gate` 的两步 `pitest:mutationCoverage` 于是**每次运行都现拉**。
+  实证（2026-12-12 PR #411 run `48991865291`，该 PR 只改 2 个文档文件）：
+  `org.pitest:pitest-maven:pom:1.15.0` 撞 HTTP 429，job 日志严格匹配
+  `HTTP Status: 429|due to status 429` 共 **78 行**；`ci-mvn-retry.sh` 带 `-U` 重试一次
+  仍 429，最终 `BUILD FAILURE` 于 `No plugin found for prefix 'pitest'` —— 红与改动内容无关。
+- 该 job 是近期唯一的失败来源：2026-12-11 至 12-12 的 3 次 CI 失败**全部**落在
+  `Mutation baseline gate`（`48711421879` master push / `48724304936` / `48991865291`），
+  其中 2 次为取件类 429（install 插件 1 次、pitest 插件 1 次），1 次为变异分数真实回退。
+
+### 首版修复的回归（自我推翻，2026-12-13 同日）
+
+首版本条 PR 只做了「加预热腿 + 抬缓存键」，CI 首轮即证伪：
+
+- run `49092839281`（PR #414）：`Populate local repository (cold cache)` **失败**，
+  失败的正是**新加的 pitest 预热腿本身** —— 前三条腿（`clean verify` / `test` /
+  `install-plugin:help`）全部成功，第四条紧接其后撞
+  `org.pitest:pitest-maven:pom:1.15.0` HTTP 429，`ci-mvn-retry.sh` 5 s 后重试仍 429。
+- **后果被放大**：`maven-warm` 是 20+ 个 job 的 `needs` 前置，它红 ⇒ 该轮 **21 个 job
+  全部 skipped**。原本只是叶子 job `mutation-gate` 会红，首版把它放大成整条流水线红。
+- 两处判断错误，均已修正：
+  1. **预热腿不该承担门禁职责**。它是「尽力而为」，失败应降级为 warning，
+     判定权留给真正需要该插件的 `mutation-gate`。
+  2. **「2 次尝试 / 间隔 5 s」的重试预算对当前 429 窗口无效**。这条在 `#407` 的注释里
+     就写过，却只当作说明、没当作要修的东西 —— 于是新加的一条腿同样被打穿。
+
+### 改
+
+- `maven-warm` 冷缓存增加第四条预热腿：
+  `-Pmutation org.pitest:pitest-maven:1.15.0:help`。带 profile 时 Maven 会连带解析该插件
+  在 profile 里声明的 `<dependencies>`，故 `pitest-junit5-plugin` 一并落地，不需要再单独
+  `dependency:get`（那条路只拉本体、不拉闭包，2026-11-06 已踩过）。
+  仍然**只解析插件本身**，不跑 `mutationCoverage`（不产生项目产物、不占 15 分钟 ×2）。
+- 离线自检增加第四条腿（离线 `-Pmutation …:help`），失败时用同一命令在线补齐，
+  保证该缺口日后不会静默退化。
+- 缓存键 `v6` → `v7`，强制重开一代缓存以让新内容真正落盘；23 处站点
+  （ci.yml 21 / release.yml 1 / capacity-smoke.yml 1）与守卫 `CANON` 同步抬升，
+  守卫自测 6/6、`sites=23 mismatch=0 restore=23/0 shadow=0` 不变。
+- `scripts/ci-mvn-retry.sh` 的重试从「固定 5 s、共 2 次」改为**退避重试 5 / 30 / 60 s
+  （累计 95 s）**，每轮仍带 `-U`；若某轮失败性质已不再是取件类（变成编译/测试红）
+  立即停止重试。这是针对「限流窗口以分钟计、固定 5 s 必然打穿」的通用修正，
+  对所有 mvn 调用生效。
+- **两条预热腿（install / pitest）一律容错**：失败只打 `::warning::` 不判红。
+  离线自检的补齐分支里同样只让「构建/测试」算硬失败。理由：预热不产生正确性保证，
+  它红只会把爆炸半径从 1 个叶子 job 放大到整条流水线。
+- 无代码/测试变更（测试计数不变）。
+
+### 验证（本机实测 + CI 实证）
+
+- 冷仓前提：`E:\dev-data\maven\repository` 原先**完全没有** `org/pitest` 目录。
+- 在线 `mvn -B -Pmutation org.pitest:pitest-maven:1.15.0:help -Ddetail=false`：52 s，
+  `BUILD SUCCESS`，落地 7 个 `org/pitest` 子目录（`pitest` / `pitest-aggregator` /
+  `pitest-entry` / `pitest-html-report` / `pitest-junit5-plugin` / `pitest-maven` /
+  `pitest-parent`），含 `pitest-junit5-plugin-1.2.2.jar` 与 pom。
+- 离线 `mvn -B -o -Pmutation …:help`：19.4 s，`BUILD SUCCESS` ⇒ 缓存含 pitest 时
+  离线自检**不会**误红，新加的第四条腿不会把 job 冻在红上。
+- 改后的 `ci-mvn-retry.sh` 正常路径：`bash scripts/ci-mvn-retry.sh -B -Pmutation
+  org.pitest:pitest-maven:1.15.0:help -Ddetail=false` 15 s、`BUILD SUCCESS`、退出码 0
+  —— 退避逻辑只在取件类失败时进入，不影响正常路径。
+- **CI 实证（回归）**：run `49092839281` 的 `maven-warm` 3 m 27 s 失败，
+  失败 step 为 `Populate local repository (cold cache)`，下游 21 个 job 全部 skipped。
+  这是首版缺陷的直接证据，也是本条「预热腿容错 + 退避 95 s」改动的来源。
+
+### 运维注记
+
+- 抬键后 master 侧首次 `maven-warm` 需自行引导一次（GitHub Actions 缓存是分支作用域的，
+  默认分支看不到 PR 分支保存的缓存）—— 与 `#407` 抬 v6 时同一情形，首轮可能仍撞 429，
+  重跑一次即落盘 `Cache saved with key: …-v7`。
+
 ## [Unreleased] — feat(env): 遥感设备环境源采样落库（计费第 7 刀）
 
 `TelemetrySnapshotListener` 把每帧 ENVIRONMENT_STATUS
@@ -4278,7 +4357,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-13 共有 356 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-13 共有 357 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4770,7 +4849,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 356 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 357 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

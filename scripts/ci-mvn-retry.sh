@@ -64,13 +64,29 @@ rc=0
 run_mvn "$@" || rc=$?
 
 if [ "$rc" -ne 0 ] && is_resolution_failure "$LOG"; then
-  echo "⚠️ 依赖解析失败（rc=${rc}），判定为取件类而非代码类 ⇒ 取证后重试一次"
+  echo "⚠️ 依赖解析失败（rc=${rc}），判定为取件类而非代码类 ⇒ 取证后按退避重试"
   diagnose "$LOG"
-  sleep 5
-  rc=0
-  # -U：首次失败常把 "absent" 缓存在恢复下来的 ~/.m2（.lastUpdated），
-  # 不带 -U 的"重试"会直接读缓存再次失败（2026-12-01 clean-plugin:3.5.0 实测）
-  run_mvn "$@" -U || rc=$?
+  # 退避表（2026-12-13 补）：固定 5s 的单次重试必然打穿以分钟计的限流窗口。
+  # 实证 PR #414 run 49092839281 的 maven-warm：pitest 预热腿首败后 5s 重试仍 429，
+  # 而 maven-warm 是 20+ 个 job 的 needs 前置 ⇒ 整条流水线全 skipped。
+  # 累计等待 5+30+60=95s；每次重试都带 -U（首次失败会把 absent 缓存在 .lastUpdated，
+  # 不带 -U 的"重试"直接读缓存再次失败，2026-12-01 clean-plugin:3.5.0 实测）。
+  for wait in 5 30 60; do
+    echo "⏳ ${wait}s 后重试（-U）…"
+    sleep "$wait"
+    rc=0
+    run_mvn "$@" -U || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "✅ 重试成功（等待 ${wait}s 后）"
+      break
+    fi
+    if ! is_resolution_failure "$LOG"; then
+      # 已经变成非取件类失败（编译/测试红）⇒ 继续重试没有意义
+      echo "⏹ 失败性质已不是取件类，停止重试"
+      break
+    fi
+    echo "   … 仍为取件类失败，继续退避"
+  done
   if [ "$rc" -ne 0 ]; then
     echo "❌ 重试仍失败（rc=${rc}）。再看一遍上面的 probe 状态码："
     echo "   · probe 200 ⇒ 中央仓有这个件，坏的是这个 runner 的通路或恢复下来的 ~/.m2 ⇒ 重跑或抬缓存键尾 v 号"
