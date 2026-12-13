@@ -26,6 +26,7 @@ import io.aerofleet.mavlink.messages.SystemTimeMsg;
 import io.aerofleet.mavlink.messages.VfrHud;
 import io.aerofleet.mavlink.transport.UdpMavlinkTransport;
 import io.aerofleet.mavlink.messages.EnvironmentStatus;
+import io.aerofleet.mavlink.messages.PayloadEnvStatus;
 import io.aerofleet.mavlink.messages.ThermalDataMsg;
 import io.aerofleet.mavlink.messages.ThermalHotspotMsg;
 import io.aerofleet.mavlink.messages.ObstacleReportMsg;
@@ -77,6 +78,16 @@ public final class VirtualDrone implements AutoCloseable {
     public static final int GCS_SYSID = 255;        // MAV_SYSTEM_GCS
     /** 默认无人机质量（kg，气动模型用）。 */
     private static final double DRONE_MASS_KG = 1.5;
+
+    /**
+     * 遥感载荷设备环境读数（PAYLOAD_ENV_STATUS，计费第 7 刀）风阻估算常量
+     * （口径 A：机载按 0.5·ρ·v²·Cd·A 计算后上报，后端只 ingest+persist+aggregate）。
+     * Cd / A 为默认值，待产品口径确认（见 docs/payload-env-source-proposal.md §4）。
+     */
+    private static final double AIR_DENSITY_KG_M3 = 1.225;      // ρ 海平面标准空气密度 kg/m³
+    private static final double PAYLOAD_DRAG_CD = 1.0;          // 阻力系数
+    private static final double PAYLOAD_FRONTAL_AREA_M2 = 0.5;  // 迎风面积 m²
+    private static final double DEVICE_SELF_HEAT_C = 8.0;       // 设备自热相对环境气温的温升 ℃
 
     private final SimConfig config;
     private final UdpMavlinkTransport transport;
@@ -1766,6 +1777,10 @@ public final class VirtualDrone implements AutoCloseable {
             if (actuatorsEnabled) {
                 sendPayloadStatus();
             }
+            // 遥感载荷设备环境读数（计费第 7 刀，1Hz）：envModel 启用时下传 PAYLOAD_ENV_STATUS
+            if (envModel != null && envEnabled) {
+                sendPayloadEnvStatus();
+            }
             // M4 LiDAR 数据 1Hz（FR-21）：lidarSource 注入时下传 LidarDataMsg(30020)
             if (lidarSource != null) {
                 sendLidarData();
@@ -2292,6 +2307,30 @@ public final class VirtualDrone implements AutoCloseable {
                 0,  // remainingSites（配送站点数由 cloud-backend DeliverySequence 管理，sim 侧不持有）
                 0,  // currentSiteIndex
                 0));  // dropAccuracyCm
+    }
+
+    /**
+     * 遥感载荷设备环境读数上报（计费第 7 刀，1Hz）：下传 PAYLOAD_ENV_STATUS(30065)。
+     * 由 telemetryRates 1Hz 分频块调用，envModel 启用时生效。
+     * 风阻口径 A（机载计算）：0.5·ρ·v²·Cd·A，v 取环境风速 m/s。
+     */
+    private void sendPayloadEnvStatus() throws IOException {
+        EnvironmentState s = envModel.snapshot();
+        double windSpeed = s.windSpeed();
+        double windResistance = 0.5 * AIR_DENSITY_KG_M3 * windSpeed * windSpeed
+                * PAYLOAD_DRAG_CD * PAYLOAD_FRONTAL_AREA_M2;
+        send(new PayloadEnvStatus(
+                (int) Math.round((s.temperature() + DEVICE_SELF_HEAT_C) * 100), // 0.01℃
+                (int) Math.round(s.humidity()),                                 // %
+                (int) Math.round(windResistance * 100),                         // 0.01N
+                payloadTypeCode()));
+    }
+
+    /** 载荷类型枚举码（0=热成像/1=多光谱/2=激光雷达/3=RGB），按已装配的遥感源推断。 */
+    private int payloadTypeCode() {
+        if (lidarSource != null) return 2;
+        if (thermalSource != null) return 0;
+        return 3;
     }
 
     /**

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""持久化状态性守卫：审计 §2.1 起登记的十七个域，必须要么真有持久化证据、要么在豁免账里写明理由与到期日。
+"""持久化状态性守卫：审计 §2.1 起登记的十八个域，必须要么真有持久化证据、要么在豁免账里写明理由与到期日。
 
 **为什么需要它**
 ----------------
@@ -24,7 +24,7 @@
 
 **口径与局限（别把它当"全仓内存态覆盖"）**
 ------------------------------------------
-- 它盯审计已定性并登记的十七个域；**新增业务域需要手动登记**（登记本身就是一次声明）。
+- 它盯审计已定性并登记的十八个域；**新增业务域需要手动登记**（登记本身就是一次声明）。
 - "证据齐全"只证明持久化通路存在（实体/仓库/迁移表/水合方法），**不证明行为正确**——
   行为由各域自己的"重启恢复"测试钉（第一批三条约 13 例是模板）。
 - 判据锚点是文本级（正则命中），不是编译级；改包名/改方法名后锚点失配会红，跟着修即可。
@@ -45,7 +45,7 @@ import re
 import sys
 import tempfile
 
-# 当前登记的十七个域。加一条是深思熟虑的动作：它意味着"这个域必须有持久化证据或豁免"。
+# 当前登记的十八个域。加一条是深思熟虑的动作：它意味着"这个域必须有持久化证据或豁免"。
 # 锚点写法：("相对仓库根的 glob", "正则")；glob 用 / 分隔，Windows 侧会转成系统分隔符。
 DOMAINS = [
     {
@@ -238,6 +238,19 @@ DOMAINS = [
              r"interface\s+EnvWeatherLedgerRepository"),
             ("cloud-backend/src/main/resources/db/migration/V*.sql",
              r"(?i)create table\s+(if not exists\s+)?env_weather_daily\b"),
+        ],
+    },
+    {
+        "name": "18 遥感设备环境源历史 EnvPayloadLedgerService",
+        "checks": [
+            ("cloud-backend/src/main/java/io/aerofleet/cloud/env/EnvPayloadLedgerService.java",
+             r"EnvPayloadLedgerRepository"),
+            ("cloud-backend/src/main/java/io/aerofleet/cloud/env/EnvPayloadLedgerEntity.java",
+             r"@Entity"),
+            ("cloud-backend/src/main/java/io/aerofleet/cloud/env/EnvPayloadLedgerRepository.java",
+             r"interface\s+EnvPayloadLedgerRepository"),
+            ("cloud-backend/src/main/resources/db/migration/V*.sql",
+             r"(?i)create table\s+(if not exists\s+)?env_payload_daily\b"),
         ],
     },
 ]

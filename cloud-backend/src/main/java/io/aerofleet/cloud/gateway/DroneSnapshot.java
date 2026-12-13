@@ -152,6 +152,16 @@ public final class DroneSnapshot {
     /** 最近一帧 30064 的 truncated 标志：false 时 cloud 侧热点数应与 30012 的 hotspotCount 一致。 */
     public volatile boolean thermalHotspotsTruncated;
 
+    // --- 遥感载荷设备环境读数（PAYLOAD_ENV_STATUS 30065，2026-12-12，计费第 7 刀）---
+    /** 载荷设备温度 ℃；NaN before the first PAYLOAD_ENV_STATUS。 */
+    public volatile double payloadDeviceTempC = Double.NaN;
+    /** 载荷设备湿度 %；NaN before the first PAYLOAD_ENV_STATUS。 */
+    public volatile double payloadDeviceHumidity = Double.NaN;
+    /** 风阻 N；NaN before the first PAYLOAD_ENV_STATUS。 */
+    public volatile double payloadWindResistance = Double.NaN;
+    /** 载荷类型枚举 code（0=热成像/1=多光谱/2=激光雷达/3=RGB）；-1 = 从未上报。 */
+    public volatile int payloadType = -1;
+
     /**
      * 单个热点的解算结果（P2 #19 条件③）。
      *
