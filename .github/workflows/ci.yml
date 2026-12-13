@@ -434,7 +434,8 @@ jobs:
           # 相隔 67s；ci-mvn-retry.sh 的预算是 2 次、间隔 5s，窗口以分钟计的限流必然打穿。
           # 这里只解析插件本身（help goal），**不跑项目 install**——否则项目 SNAPSHOT jar
           # 会进缓存，下游不带 -am 的 job 会静默用上过期兄弟模块（原注释的取舍仍然成立）。
-          bash scripts/ci-mvn-retry.sh -B org.apache.maven.plugins:maven-install-plugin:3.2.0:help -Ddetail=false
+          bash scripts/ci-mvn-retry.sh -B org.apache.maven.plugins:maven-install-plugin:3.2.0:help -Ddetail=false \
+            || echo "::warning::install 插件未能焐入缓存（中央仓限流）——本次不阻塞；mutation-gate 会自行取件，其重试预算已扩至 95s"
           # pitest 插件与上一条**同源同结构**：`pitest-maven` 与 `pitest-junit5-plugin` 只声明在
           # 根 pom 的 `mutation` / `mutation-surveillance` profile 里，默认 profile 不启用 ⇒
           # 上面三条腿（clean verify / test / install-plugin help）全都不解析它，缓存里没有。
@@ -448,7 +449,16 @@ jobs:
           # （本机冷仓实测：m2 原先完全没有 org/pitest 目录，跑完落地 7 个子目录，
           #  含 pitest-junit5-plugin-1.2.2.jar 与 pom），故不需要再单独 dependency:get 拉
           # junit5 插件（那条路只拉本体、不拉闭包，2026-11-06 已踩过）。52s，不产生项目产物。
-          bash scripts/ci-mvn-retry.sh -B -Pmutation org.pitest:pitest-maven:1.15.0:help -Ddetail=false
+          #
+          # **这一腿允许失败**（2026-12-13 补，本条 PR 的首轮实测教训）：
+          # run 49092839281 上本腿首败、5s 重试仍 429 —— 前三条腿跑完后 runner 出口 IP
+          # 的配额已被耗尽。而 maven-warm 是 20+ 个 job 的 needs 前置，它红 ⇒ 整条流水线
+          # 全 skipped（该轮 21 个 job 全部 skipped）。把"叶子 job 会红"放大成"全流水线红"，
+          # 是本 PR 第一版引入的回归，必须修掉。
+          # 原则：**预热腿一律尽力而为，不承担门禁职责**。真正需要该插件的是 mutation-gate，
+          # 它的取件失败现在由 ci-mvn-retry.sh 的 95s 退避重试兜底；预热只是让它少赌一次。
+          bash scripts/ci-mvn-retry.sh -B -Pmutation org.pitest:pitest-maven:1.15.0:help -Ddetail=false \
+            || echo "::warning::pitest 插件未能焐入缓存（中央仓限流）——本次不阻塞；mutation-gate 会自行取件，其重试预算已扩至 95s"
       # 命中缓存时的完整性自检。原形态「-o 一缺就判红」的代价：runner 自带的 Maven 一换默认
       # 插件版本集合（本仓从不显式钉 maven-resources-plugin 这类），缓存里就没有那一版，离线
       # 自检必挂；而 actions/cache 对已存在的同键不再保存 ⇒ master 与所有 PR 一起冻在红上。
@@ -476,8 +486,11 @@ jobs:
             echo "::warning::离线自检失败（runner 的 Maven 代次换了默认插件版本，或缓存缺 clean 插件/surefire provider 闭包/install 插件/pitest 插件）⇒ 本次在线补齐；请抬 ci.yml 键尾 v 号重开一代缓存"
             bash scripts/ci-mvn-retry.sh -B clean verify -DskipTests
             bash scripts/ci-mvn-retry.sh -B -pl mavlink-core -am test
-            bash scripts/ci-mvn-retry.sh -B org.apache.maven.plugins:maven-install-plugin:3.2.0:help -Ddetail=false
-            bash scripts/ci-mvn-retry.sh -B -Pmutation org.pitest:pitest-maven:1.15.0:help -Ddetail=false
+            # 补齐动作里只有"构建/测试"算硬失败（缓存真坏了）；两条插件腿仍尽力而为。
+            bash scripts/ci-mvn-retry.sh -B org.apache.maven.plugins:maven-install-plugin:3.2.0:help -Ddetail=false \
+              || echo "::warning::install 插件补齐失败（限流）——不阻塞"
+            bash scripts/ci-mvn-retry.sh -B -Pmutation org.pitest:pitest-maven:1.15.0:help -Ddetail=false \
+              || echo "::warning::pitest 插件补齐失败（限流）——不阻塞；mutation-gate 自行取件"
           fi
 
   java:
