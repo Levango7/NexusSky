@@ -38,6 +38,35 @@
 按 `formation_id` 聚合 1.33 s；每机最后一条 1.11 s。`ANALYZE` 前同一聚合曾耗时 8.2 s——
 **大批量灌入后必须 ANALYZE**，否则统计信息陈旧导致全表扫描。
 
+## 3.1 存储成本与冷热分层（500 GB/年预算，2026-12-13 实测）
+
+**口径**：200 万行（5 个月分区 × 40 万行），lat/lon 有变化的合成遥测，专用 PG 15.19 容器，
+同一份数据三态对比。`flight_log` 一行 17 列；索引指主键之外的 3 个二级索引。
+
+| 形态 | heap | 索引 | 总计 | B/行 | 500 GB 可存 |
+|---|---|---|---|---|---|
+| 现状（全索引，热窗口） | 284 MB | 309 MB | 593 MB | **311** | 17.3 亿行 |
+| 冷分区默认降级（留 task 索引） | 284 MB | 172 MB | 456 MB | **239** | 22.4 亿行 |
+| 冷分区只留主键（纯归档） | 284 MB | 110 MB | 394 MB | **207** | 26.0 亿行 |
+| 窄列 + 默认降级（①+②，估算） | ~234 MB | 172 MB | ~406 MB | **~203** | ~26.4 亿行 |
+
+- **索引占一半以上体积**（309 / 593 MB）：这是最大的一块可压缩空间，也是唯一不需要
+  改表结构、不需要停机的部分。
+- **冷热分层的实现**：分区索引建在分区自己身上（PG15 父表索引的子索引无法 detach / 单 drop，
+  实测报 `cannot drop index ... because index <父索引> requires it`），
+  `demote_flight_log_partition()` 逐分区删索引，`promote_flight_log_partition()` 回补。
+  详见 `deploy/postgres/flight_log_partitioning.sql` §3b。
+- **代价**：冷分区按 sysid 点查 3.5 ms → 19 ms（顺序扫描）；整月汇总类查询（本就走顺序扫描）
+  不变；默认保留 `(tenant_id,task_id,timestamp)`，所以「按任务倒序取最近 N 行」仍是 0.3 ms，
+  只有 `keep_task_time=false` 时才变成 63 ms。
+- **窄列（定点化）收益**：lat/lon/relative_alt 转 int4（×1e7 / ×100）、groundspeed/battery/voltage
+  转 smallint，同数据集 heap 148.5 → 116.8 B/行（**-21%**）。但 `ALTER COLUMN TYPE` 会重写整表
+  并持 ACCESS EXCLUSIVE 锁，500 GB 上要小时级停机——只能搭分区切换的顺风车，不能做成自动迁移。
+
+**冷数据外置（未实施，仅有压缩比实测）**：把过期分区导出成文本再压，
+zlib-6 约 **3.9×**（更真实的 baseline 数据 30.6 B/行）、zlib-9 4.2×；lzma 23.8× 属于
+高重复合成数据偏乐观，不要照搬。对象存储冷层可作为分区 `DROP` 前的最后一步。
+
 ## 4. 分库分表设计
 
 1. **先分区，再分片**：`flight_log` 按 `timestamp` RANGE 月分区（蓝图见
