@@ -345,10 +345,11 @@
      恢复值**最多滞后一个节流周期**。已知局限：kill -9/OOM 不经历离线转换，
      最近一次 mode/armed 会丢。
 
-  ② **C5 签名出厂默认关闭（有意决策，非遗漏）；staging 已收紧为 strict，prod 仍关闭**：
+  ② **C5 签名 staging 已 strict；prod 默认开启但 permissive（strict 未切）**：
      `mavlink.signing.enabled` 四个 profile 均已显式声明；**staging 自 2026-10-11 起为
-     `true` + `reject-unsigned=true`（第二步已完成）**，prod 保持 `false`（第三步，需单独拍板）。
-     打开 prod 是**机队范围的行为变更**——
+     `true` + `reject-unsigned=true`（第二步已完成）**；**prod 自 2026-12-02 起为
+     `true` + `reject-unsigned=false`（permissive，第 1 步），strict 未切（需单独拍板）**。
+     打开 strict 是**机队范围的行为变更**——
      MAVLink v2 签名块 `linkId(1)|timestamp(6)|signature(6)` **没有 key id 字段**，
      打开即硬切换、无宽限期，未换密钥设备的帧会被整体拒绝。验签能力**本就
      fail-closed**：`MavlinkParser` 完整解析 13 字节签名块，
@@ -359,11 +360,11 @@
      正确顺序的三步现状：**①** drone-sim 侧签名（CI 每次 flight e2e 都走签名帧通路）
      ✅ → **②** staging 观察 `signingStats`（实测 `verified=1259 rejected=0`，且先修掉了
      timestamp 非单调造成的 635 条误拒）✅ → **③** staging 收紧 `reject-unsigned`
-     ✅（2026-10-11）→ **④** 动 prod ✅ **已拍板：保持出厂关闭**（2026-10-26，决策记录见
-     `docs/decisions-2026-10-26.md` 决策一——prod 无机队，收益 0 风险面为整机队拒帧；
-     重开条件四条已登记，`prodProfileStaysDisabled` 测试不改、继续钉住现状）。
+     ✅（2026-10-11）→ **④** prod 第 1 步 ✅ **2026-12-02 起默认开启（permissive）**；
+     strict（第 2 步）尚未拍板。2026-10-26 曾决定保持关闭，现按后续决策更新为
+     permissive 开启；`prodProfileIsPermissive` 测试钉住当前姿态。
      这三步的姿态被 `MavlinkSigningConfigurationTest` 的两个用例钉死
-     （`stagingProfileAssemblesStrict` / `prodProfileStaysDisabled`），改动会被 CI 拦下。
+     （`stagingProfileAssemblesStrict` / `prodProfileIsPermissive`），改动会被 CI 拦下。
 
   ③ **C1/C2 的对端都是模拟器**（`regulator-sim` / drone-sim），未与真实 UOM 平台联调。
      **2026-10-26 起立项为外部依赖主线**：真实 UOM 联调就绪清单五项见
