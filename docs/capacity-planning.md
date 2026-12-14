@@ -6,7 +6,8 @@
 
 ## 1. 实测环境与口径
 
-- 表结构与生产同构（`flight_log`，含 V42 新增 `task_id/formation_id/seq` 及 3 个索引）。
+- 表结构与生产同构（`flight_log`，含 V42 新增 `task_id/formation_id/seq` 及 3 个二级索引：
+  去重 `(tenant_id,sysid,seq)`、租户时间窗 `(tenant_id,timestamp)`（V51 起）、单机 `(sysid,timestamp)`）。
 - 轨迹模型：每机 `10 Hz × 900 s = 9000` 行，24 组 × 50 架 = 1200 架，共 **10,800,000 行**。
 - 写入方式：`COPY ... FROM STDIN` 流式灌入（自动化程序实际应走 JDBC batch，见 §5）。
 
@@ -38,27 +39,35 @@
 按 `formation_id` 聚合 1.33 s；每机最后一条 1.11 s。`ANALYZE` 前同一聚合曾耗时 8.2 s——
 **大批量灌入后必须 ANALYZE**，否则统计信息陈旧导致全表扫描。
 
-## 3.1 存储成本与冷热分层（500 GB/年预算，2026-12-13 实测）
+## 3.1 存储成本与冷热分层（500 GB/年预算，2026-12-15 复测）
 
-**口径**：200 万行（5 个月分区 × 40 万行），lat/lon 有变化的合成遥测，专用 PG 15.19 容器，
-同一份数据三态对比。`flight_log` 一行 17 列；索引指主键之外的 3 个二级索引。
+**口径**：320 万行单表（租户 5 个、单机 200 架、30 天、20% 行有 task_id），专用 PG 15.19 容器，
+同一份数据三态对比；查询用会话内 `\timing` 中位数（不含 psql/docker 启动开销）。
+`flight_log` 一行 19 列；索引指主键之外的 3 个二级索引（去重 `(tenant_id,sysid,seq)`、
+租户 `(tenant_id,timestamp)`、单机 `(sysid,timestamp)`）。
 
 | 形态 | heap | 索引 | 总计 | B/行 | 500 GB 可存 |
 |---|---|---|---|---|---|
-| 现状（全索引，热窗口） | 284 MB | 309 MB | 593 MB | **311** | 17.3 亿行 |
-| 冷分区默认降级（留 task 索引） | 284 MB | 172 MB | 456 MB | **239** | 22.4 亿行 |
-| 冷分区只留主键（纯归档） | 284 MB | 110 MB | 394 MB | **207** | 26.0 亿行 |
-| 窄列 + 默认降级（①+②，估算） | ~234 MB | 172 MB | ~406 MB | **~203** | ~26.4 亿行 |
+| 现状（全索引，热窗口） | 455 MB | 261 MB | 716 MB | **235** | 22.8 亿行 |
+| 冷分区默认降级（留租户索引） | 454 MB | 117 MB | 571 MB | **187** | 28.7 亿行 |
+| 冷分区只留主键（纯归档） | 454 MB | 69 MB | 523 MB | **171** | 31.4 亿行 |
+| 窄列 + 默认降级（①+②，按 −21% 估算） | ~359 MB | 117 MB | ~476 MB | **~149** | ~36 亿行 |
 
-- **索引占一半以上体积**（309 / 593 MB）：这是最大的一块可压缩空间，也是唯一不需要
-  改表结构、不需要停机的部分。
+- **租户索引改列顺序（V51）**：原来的 `(tenant_id, task_id, timestamp)` 在 `FlightLogRepository`
+  里没有任何读取路径（task_id 只写不读）。1000 万行实测，租户「最新 500 条」：
+  `(tenant_id,task_id,timestamp)` 1h **43 ms** / 24h **62 ms** / 7d **515 ms**；
+  `(tenant_id,timestamp)` 三者都 **1 ms**（Index Scan Backward + LIMIT 提前终止）。
+  管理台全租户 1d（不带 tenant）与单机点查两者相同（分别走 seq scan / sysid 索引）。
+  若将来实现任务回放，加部分索引 `(task_id, timestamp) WHERE task_id IS NOT NULL`，
+  不要把 task_id 塞回全量索引。
+- **索引占约 36% 体积**（261 / 716 MB）：不需要改表结构、不需要停机，靠删/建索引就能压缩。
 - **冷热分层的实现**：分区索引建在分区自己身上（PG15 父表索引的子索引无法 detach / 单 drop，
   实测报 `cannot drop index ... because index <父索引> requires it`），
   `demote_flight_log_partition()` 逐分区删索引，`promote_flight_log_partition()` 回补。
   详见 `deploy/postgres/flight_log_partitioning.sql` §3b。
-- **代价**：冷分区按 sysid 点查 3.5 ms → 19 ms（顺序扫描）；整月汇总类查询（本就走顺序扫描）
-  不变；默认保留 `(tenant_id,task_id,timestamp)`，所以「按任务倒序取最近 N 行」仍是 0.3 ms，
-  只有 `keep_task_time=false` 时才变成 63 ms。
+- **代价（实测）**：冷分区按 sysid 点查 0.9 ms → 120 ms（顺序扫描）；整月汇总类查询（本就走
+  顺序扫描）不变；默认保留 `(tenant_id,timestamp)`，所以租户时间窗「最新 500 条」仍是
+  0.4–0.8 ms，只有 `keep_tenant_time=false` 时才变成 132–185 ms。
 - **窄列（定点化）收益**：lat/lon/relative_alt 转 int4（×1e7 / ×100）、groundspeed/battery/voltage
   转 smallint，同数据集 heap 148.5 → 116.8 B/行（**-21%**）。但 `ALTER COLUMN TYPE` 会重写整表
   并持 ACCESS EXCLUSIVE 锁，500 GB 上要小时级停机——只能搭分区切换的顺风车，不能做成自动迁移。

@@ -112,7 +112,7 @@ def main():
             mode VARCHAR(50), armed BOOLEAN, online BOOLEAN, severity INTEGER,
             text VARCHAR(2000), tenant_id INTEGER,
             task_id VARCHAR(64), formation_id VARCHAR(64), seq BIGINT);
-            CREATE INDEX idx_flight_log_tenant_task_time ON flight_log (tenant_id, task_id, timestamp);
+            CREATE INDEX idx_flight_log_tenant_time ON flight_log (tenant_id, timestamp);
             CREATE UNIQUE INDEX uq_flight_log_tenant_sysid_seq ON flight_log (tenant_id, sysid, seq);"""
         r = psql(a.db, ddl)
         if r.returncode != 0:

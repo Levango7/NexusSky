@@ -25,14 +25,13 @@
 --     <父索引> requires it`）。所以本蓝图改为**每个分区各自建索引**——这是冷热分层
 --     （§3b）能工作的前提。切换时**不要改序列名**，否则与旧表的 IDENTITY 序列撞名。
 --
--- 存储实测（2026-12-13，200 万行 = 5 个月分区 × 40 万行，专用 PG 15.19 容器，
--- 同一份数据三态对比，lat/lon 有变化）：
---   * 全分区带 3 个二级索引：heap 284 MB + 索引 309 MB = 593 MB = **311 B/行**
---   * 冷分区降级（删去重 + sysid，保留 task 索引）：索引 309 → 172 MB，
---     总 **456 MB = 239 B/行（-23%）**
---   * 冷分区只留主键（纯归档）：索引 309 → 110 MB，总 **394 MB = 207 B/行（-34%）**
---   * 索引占总体积 52%（热窗口），是单项最大的可压缩空间
---   * 500 GB 预算：现状约 17.3 亿行；默认降级后约 **22.4 亿行**；纯归档 26 亿行
+-- 存储实测（2026-12-15 复测，320 万行单表，专用 PG 15.19 容器，同一份数据三态对比）：
+--   * 全索引：heap 455 MB + 索引 261 MB = 716 MB = **235 B/行**
+--   * 冷分区降级（删去重 + sysid，保留 tenant 索引）：索引 261 → 117 MB，
+--     总 **571 MB = 187 B/行（-20%）**
+--   * 冷分区只留主键（纯归档）：索引 261 → 69 MB，总 **523 MB = 171 B/行（-27%）**
+--   * 索引占总体积 36%（热窗口），是单项最大的可压缩空间
+--   * 500 GB 预算：现状约 22.8 亿行；默认降级后约 **28.7 亿行**；纯归档 31.4 亿行
 --
 -- 维护窗口步骤（建议逐条核对，不要一次粘贴）：
 --   1) pg_dump -Fc 备份；确认 dump 可 pg_restore --list。
@@ -117,10 +116,10 @@ BEGIN
         EXECUTE format(
             'CREATE UNIQUE INDEX %I ON %I (tenant_id, sysid, seq)',
             part_name || '_uq_seq', part_name);
-        -- 查询索引：任务回放裁剪、按机查询。
+        -- 查询索引：租户时间窗（最新 N 条）与按机查询。
         EXECUTE format(
-            'CREATE INDEX %I ON %I (tenant_id, task_id, timestamp)',
-            part_name || '_task_time', part_name);
+            'CREATE INDEX %I ON %I (tenant_id, timestamp)',
+            part_name || '_tenant_time', part_name);
         EXECUTE format(
             'CREATE INDEX %I ON %I (sysid, timestamp)',
             part_name || '_sysid_time', part_name);
@@ -151,25 +150,26 @@ FROM generate_series('2026-10-01'::date, '2027-03-01'::date, INTERVAL '1 month')
 -- 旧版本这里是 `CREATE INDEX ... ON flight_log_p (...)`。实测这个写法会让
 -- 冷分区降级无法执行（子索引不可 detach / 不可单 drop），已删除。
 -- 若库里已经存在父表索引，先删父索引再按 §3b 的 promote 函数逐分区重建：
---   DROP INDEX IF EXISTS idx_flight_log_tenant_task_time, idx_flight_log_sysid_time;
+--   DROP INDEX IF EXISTS idx_flight_log_tenant_time, idx_flight_log_sysid_time;
 --   SELECT promote_flight_log_partition(p.part_name) FROM flight_log_partitions() p;
 
 
 -- ===== 3b. 冷热分层：冷分区只留必要索引 =====
--- 索引占 flight_log 总体积 52%（实测 309 / 593 MB，200 万行）。冷分区（已停止写入的
+-- 索引占 flight_log 总体积 36%（实测 261 / 716 MB，320 万行单表）。冷分区（已停止写入的
 -- 历史月份）上的索引维护价值不同：
 --   * 去重索引 (tenant_id,sysid,seq)：只对"还在写入"的分区有意义，冷分区不会再有新行 → 必删；
---   * (sysid,timestamp)：点查用，冷数据点查很少见 → 删（实测点查 3.5ms → 19ms，
+--   * (sysid,timestamp)：点查用，冷数据点查很少见 → 删（实测点查 0.9ms → 120ms，
 --     整月扫描类查询不变）；
---   * (tenant_id,task_id,timestamp)：整任务回放要走它 → **默认保留**。
--- 两档降级实测（5 分区 × 40 万行，同一份数据）：
---   * 全索引              593 MB = 311 B/行
---   * 保留 task 索引       456 MB = 239 B/行   ← 默认；task 倒序 500 行仍走索引 0.3 ms
---   * 只留主键             394 MB = 207 B/行   ← keep_task_time=false；同一查询变 63 ms
+--   * (tenant_id,timestamp)：租户时间窗「最新 N 条」是回放/审计的主路径 → **默认保留**
+--     （实测保留时 0.4–0.8ms，删掉后 132–185ms，退回顺序扫描 + 排序）。
+-- 两档降级实测（320 万行单表、租户 5 个、单机 200 架、同一份数据，会话内 \timing 中位数）：
+--   * 全索引                        716 MB = 235 B/行   ← 热分区
+--   * 保留 tenant 索引              571 MB = 187 B/行   ← 默认；租户 1h 最新 500 仍 0.6ms
+--   * 只留主键                      523 MB = 171 B/行   ← keep_tenant_time=false；同一查询 185ms
 --
--- **代价（实测，必须知道）**：冷分区上按 sysid 点查从 3.5 ms 变成 19 ms（顺序扫描）；
--- 整月汇总类查询本来就走顺序扫描，没有变化；默认保留 task 索引，所以
--- 「按任务倒序取最近 N 行」仍是 0.3 ms。只有 keep_task_time=false 时它才变成 63 ms。
+-- **代价（实测，必须知道）**：冷分区上按 sysid 点查从 0.9ms 变成 120ms（顺序扫描）；
+-- 整月汇总类查询本来就走顺序扫描，没有变化。需要查冷分区时先
+-- promote_flight_log_partition() 把索引建回来（含去重索引），查完可再降级。
 
 -- 列出当前父表（切换前 flight_log_p / 切换后 flight_log）的所有月度分区
 CREATE OR REPLACE FUNCTION flight_log_partitions()
@@ -185,9 +185,9 @@ RETURNS TABLE (part_name TEXT, month_start DATE) LANGUAGE sql STABLE AS $$
     ORDER BY 2;
 $$;
 
--- 降级：默认删掉去重索引 + sysid 索引，**保留任务回放索引**
--- （整月回放是冷数据的主要用法；keep_task_time=false 则只留主键，适合纯归档）
-CREATE OR REPLACE FUNCTION demote_flight_log_partition(part_name TEXT, keep_task_time BOOLEAN DEFAULT TRUE)
+-- 降级：默认删掉去重索引 + sysid 索引，**保留租户时间窗索引**
+-- （最新 N 条回放/审计是冷数据的主要用法；keep_tenant_time=false 则只留主键，适合纯归档）
+CREATE OR REPLACE FUNCTION demote_flight_log_partition(part_name TEXT, keep_tenant_time BOOLEAN DEFAULT TRUE)
 RETURNS TEXT LANGUAGE plpgsql AS $$
 DECLARE
     pk_index OID;
@@ -201,8 +201,8 @@ BEGIN
     SELECT conindid INTO pk_index
     FROM pg_constraint
     WHERE conrelid = to_regclass(part_name) AND contype = 'p';
-    IF keep_task_time THEN
-        keep := keep || COALESCE(to_regclass(part_name || '_task_time')::oid, 0);
+    IF keep_tenant_time THEN
+        keep := keep || COALESCE(to_regclass(part_name || '_tenant_time')::oid, 0);
     END IF;
     FOR idx IN
         SELECT ci.relname AS idx_name
@@ -227,8 +227,8 @@ BEGIN
     END IF;
     EXECUTE format('CREATE UNIQUE INDEX IF NOT EXISTS %I ON %I (tenant_id, sysid, seq)',
                    part_name || '_uq_seq', part_name);
-    EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (tenant_id, task_id, timestamp)',
-                   part_name || '_task_time', part_name);
+    EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (tenant_id, timestamp)',
+                   part_name || '_tenant_time', part_name);
     EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (sysid, timestamp)',
                    part_name || '_sysid_time', part_name);
     RETURN part_name || ': secondary indexes ensured';
@@ -236,7 +236,7 @@ END $$;
 
 -- 批量降级：把早于 hot_months 个月的分区降级（默认保留 3 个月热数据）
 CREATE OR REPLACE FUNCTION demote_cold_flight_log_partitions(hot_months INT DEFAULT 3,
-                                                             keep_task_time BOOLEAN DEFAULT TRUE)
+                                                             keep_tenant_time BOOLEAN DEFAULT TRUE)
 RETURNS SETOF TEXT LANGUAGE plpgsql AS $$
 DECLARE
     cutoff DATE := (date_trunc('month', now()) - make_interval(months => hot_months))::date;
@@ -244,7 +244,7 @@ DECLARE
 BEGIN
     FOR p IN SELECT * FROM flight_log_partitions() WHERE month_start < cutoff
     LOOP
-        RETURN NEXT demote_flight_log_partition(p.part_name, keep_task_time);
+        RETURN NEXT demote_flight_log_partition(p.part_name, keep_tenant_time);
     END LOOP;
 END $$;
 

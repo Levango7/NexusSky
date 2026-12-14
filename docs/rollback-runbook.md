@@ -375,16 +375,19 @@ JSONL 兜底、接口仍返回 200，唯一可观测信号是 `aerofleet_flightl
 ## 11. flight_log 冷热分层（降级/回补）与回滚
 
 **状态：演练通过，生产未执行。** 目标是把「已停止写入的历史分区」上的索引降到必要集合，
-在不改表结构、不重启、不锁表的前提下省掉 23%（默认）或 34%（归档档）的体积。
+在不改表结构、不重启、不锁表的前提下省掉 20%（默认）或 27%（归档档）的体积。
 
 ### 11.1 为什么可以删冷分区的索引
 
 | 索引 | 冷分区还有用吗 | 处置 |
 |---|---|---|
 | `(tenant_id, sysid, seq)` UNIQUE | 去重只防"正在写入"的重复；冷分区不再写入，不会产生重复 | 删 |
-| `(sysid, timestamp)` | 冷数据按机点查很少见；实测 3.5 ms → 19 ms | 删 |
-| `(tenant_id, task_id, timestamp)` | 整任务回放/最近 N 行要它；实测保留时 0.3 ms | **默认保留** |
+| `(sysid, timestamp)` | 冷数据按机点查很少见；实测 0.9 ms → 120 ms | 删 |
+| `(tenant_id, timestamp)` | 租户时间窗「最新 N 条」回放/审计要它；实测保留时 0.4–0.8 ms，删掉 132–185 ms | **默认保留** |
 | 主键 `(id, timestamp)` | 行定位 | 保留 |
+
+（2026-12-15 复测：320 万行单表，全索引 716 MB → 571 MB → 523 MB，即 −20% / −27%；
+V51 起租户索引是 `(tenant_id, timestamp)`，不再有 `(tenant_id, task_id, timestamp)`。）
 
 ### 11.2 操作（可重复执行，幂等）
 
@@ -392,7 +395,7 @@ JSONL 兜底、接口仍返回 200，唯一可观测信号是 `aerofleet_flightl
 -- 列出分区
 SELECT * FROM flight_log_partitions();
 
--- 默认档：早于 3 个月的分区，删去重+sysid，保留 task 索引
+-- 默认档：早于 3 个月的分区，删去重+sysid，保留租户时间窗索引
 SELECT demote_cold_flight_log_partitions(3);
 
 -- 归档档：只留主键（用于确定不再查询的月份）
@@ -410,23 +413,25 @@ SELECT promote_flight_log_partition('flight_log_2026_05');
 `CREATE INDEX` 期间该分区可读可写（普通建索引只持 SHARE 锁），不会阻塞写入；
 分区大小 1 GB 量级时是秒级。**没有数据回滚需求**——`DROP INDEX` 不动行数据。
 
-### 11.4 演练实测（2026-12-13，专用 PG 15.19，200 万行 = 5 分区 × 40 万行）
+### 11.4 演练实测（2026-12-15 复测，专用 PG 15.19，320 万行单表；查询为会话内 `\timing` 中位数）
 
 | 形态 | heap | 索引 | 总计 | B/行 | 500 GB 可存 |
 |---|---|---|---|---|---|
-| 全索引 | 284 MB | 309 MB | 593 MB | 311 | 17.3 亿行 |
-| 默认降级（留 task） | 284 MB | 172 MB | 456 MB | **239（-23%）** | 22.4 亿行 |
-| 只留主键 | 284 MB | 110 MB | 394 MB | **207（-34%）** | 26.0 亿行 |
+| 全索引 | 455 MB | 261 MB | 716 MB | 235 | 22.8 亿行 |
+| 默认降级（留 tenant） | 454 MB | 117 MB | 571 MB | **187（-20%）** | 28.7 亿行 |
+| 只留主键 | 454 MB | 69 MB | 523 MB | **171（-27%）** | 31.4 亿行 |
 
-查询 A/B（同一形状，10 月分区有索引 vs 11 月已降级）：
+| 查询 | 全索引 | 默认降级 | 只留主键 |
+|---|---|---|---|
+| 租户 1h「最新 500」 | 1.2 ms | 0.6 ms | 185 ms（Seq Scan + Sort） |
+| 租户 7d「最新 500」 | 0.5 ms | 0.8 ms | 147 ms |
+| 按 sysid 点查一天 | 0.9 ms | 120 ms | 128 ms |
+| 整月 count 汇总（本来就走 Seq Scan） | 111 ms | 119 ms | 116 ms |
+| 假想任务回放（无代码路径） | 248 ms | 282 ms | 156 ms |
 
-| 查询 | 全索引 | 降级后 |
-|---|---|---|
-| 按 sysid 点查一天（272 行） | 3.5 ms（Bitmap Index Scan） | 19.2 ms（Parallel Seq Scan） |
-| 整月 count 汇总（40 万行） | 58 ms（本来就是 Seq Scan） | 39 ms |
-| 按任务倒序取 500 行 | 0.81 ms（Index Scan Backward） | 0.31 ms（默认档保留 task 索引） |
-| 同上，归档档（无 task 索引） | — | 63 ms |
-
-正确性：降级前后 `count=2,000,000`、`min/max(timestamp)` 不变；
-`demote` 重复执行返回 `dropped 0`（幂等）。
+函数级验证（`bp_check` 库，6 个月度分区 + 2 万行）：`ensure_flight_log_partition()` 建出
+`_uq_seq` / `_tenant_time` / `_sysid_time` 三个子索引；默认档 `demote` 删 2 留 `_tenant_time`，
+重复执行返回 `dropped 0`（幂等）；`keep_tenant_time=false` 删到只剩主键；
+`promote` 三个索引全部回补；降级前后 `count=20000` 不变。V51 在带 V42 索引的表上执行后，
+只剩 `flight_log_pkey` / `idx_flight_log_tenant_time` / `uq_flight_log_tenant_sysid_seq`。
 
