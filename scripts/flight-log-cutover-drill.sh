@@ -108,7 +108,7 @@ CREATE TABLE flight_log (
   armed BOOLEAN, online BOOLEAN, severity INTEGER, text VARCHAR(2000),
   tenant_id INTEGER, task_id VARCHAR(64), formation_id VARCHAR(64), seq BIGINT
 );
-CREATE INDEX idx_flight_log_tenant_task_time ON flight_log (tenant_id, task_id, timestamp);
+CREATE INDEX idx_flight_log_tenant_time ON flight_log (tenant_id, timestamp);
 CREATE UNIQUE INDEX uq_flight_log_tenant_sysid_seq ON flight_log (tenant_id, sysid, seq);
 INSERT INTO flight_log ($COLS)
 SELECT $SEED_TS + (g*10 || ' seconds')::interval,
@@ -147,7 +147,7 @@ BEGIN
 END \$\$;
 SELECT ensure_flight_log_partition(((date '$SEED_TS') + (i || ' month')::interval)::date)
 FROM generate_series(0, $((MONTHS-1))) i;
-CREATE INDEX idx_flight_log_tenant_task_time_p ON flight_log_p (tenant_id, task_id, timestamp);
+CREATE INDEX idx_flight_log_tenant_time_p ON flight_log_p (tenant_id, timestamp);
 CREATE INDEX idx_flight_log_sysid_time_p ON flight_log_p (sysid, timestamp);
 SQL
 }
