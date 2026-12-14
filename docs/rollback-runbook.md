@@ -275,8 +275,11 @@ kubectl -n nexussky exec "$POD" -- \
 1. `pg_dump -Fc` 全量备份，且 `pg_restore --list` 能列出内容；备份文件单独留存。
 2. 停写入或把应用切只读；记录切换前 `max(id)`、`count(*)`、`min/max(timestamp)`。
 3. **在演练库先完整跑一遍**（含切换 + 回滚）。蓝图见 `deploy/postgres/flight_log_partitioning.sql`。
-4. PG15 实测限制：分区父表上的 UNIQUE 索引必须包含全部分区键，因此 V42 的
-   `(tenant_id, sysid, seq)` 去重索引只能在**每个子分区**上建（蓝图里的建分区函数已处理）。
+4. PG15 实测限制：分区索引必须建在**分区自己身上**（父表索引的子索引既不能
+   `ALTER INDEX ... DETACH PARTITION`，也不能单 `DROP INDEX`，报
+   `cannot drop index ... because index <父索引> requires it`）。蓝图里的
+   `ensure_flight_log_partition()` 已改成逐分区建 3 个索引；若库里已有父表索引，
+   先 `DROP INDEX` 父索引再逐分区 `promote`。
 5. 切换时**不要重命名 IDENTITY 序列**：新表序列仍叫 `flight_log_p_id_seq`，与旧表并存；
    改名会和旧表的 `flight_log_id_seq` 撞名（演练实测报错 `relation already exists`）。
 
@@ -347,3 +350,64 @@ COMMIT;
 
 踩坑并修正：① 父表 UNIQUE 不含分区键 → PG 报错 `unique constraint on partitioned table must include all partitioning columns`；
 ② 切换时改序列名撞旧序列。两处都已修进蓝图 SQL 与本节。**生产体量未执行**，数字只是机制演练。
+
+---
+
+## 11. flight_log 冷热分层（降级/回补）与回滚
+
+**状态：演练通过，生产未执行。** 目标是把「已停止写入的历史分区」上的索引降到必要集合，
+在不改表结构、不重启、不锁表的前提下省掉 23%（默认）或 34%（归档档）的体积。
+
+### 11.1 为什么可以删冷分区的索引
+
+| 索引 | 冷分区还有用吗 | 处置 |
+|---|---|---|
+| `(tenant_id, sysid, seq)` UNIQUE | 去重只防"正在写入"的重复；冷分区不再写入，不会产生重复 | 删 |
+| `(sysid, timestamp)` | 冷数据按机点查很少见；实测 3.5 ms → 19 ms | 删 |
+| `(tenant_id, task_id, timestamp)` | 整任务回放/最近 N 行要它；实测保留时 0.3 ms | **默认保留** |
+| 主键 `(id, timestamp)` | 行定位 | 保留 |
+
+### 11.2 操作（可重复执行，幂等）
+
+```sql
+-- 列出分区
+SELECT * FROM flight_log_partitions();
+
+-- 默认档：早于 3 个月的分区，删去重+sysid，保留 task 索引
+SELECT demote_cold_flight_log_partitions(3);
+
+-- 归档档：只留主键（用于确定不再查询的月份）
+SELECT demote_flight_log_partition('flight_log_2026_05', false);
+
+-- 回补：那个月又要查了，把索引建回来
+SELECT promote_flight_log_partition('flight_log_2026_05');
+```
+
+建议用 pg_cron 每月执行一次，与建下月分区放在同一个维护任务里（蓝图文件 §10）。
+
+### 11.3 回滚
+
+这是纯索引变更，回滚 = `promote_flight_log_partition(<分区>)`。
+`CREATE INDEX` 期间该分区可读可写（普通建索引只持 SHARE 锁），不会阻塞写入；
+分区大小 1 GB 量级时是秒级。**没有数据回滚需求**——`DROP INDEX` 不动行数据。
+
+### 11.4 演练实测（2026-12-13，专用 PG 15.19，200 万行 = 5 分区 × 40 万行）
+
+| 形态 | heap | 索引 | 总计 | B/行 | 500 GB 可存 |
+|---|---|---|---|---|---|
+| 全索引 | 284 MB | 309 MB | 593 MB | 311 | 17.3 亿行 |
+| 默认降级（留 task） | 284 MB | 172 MB | 456 MB | **239（-23%）** | 22.4 亿行 |
+| 只留主键 | 284 MB | 110 MB | 394 MB | **207（-34%）** | 26.0 亿行 |
+
+查询 A/B（同一形状，10 月分区有索引 vs 11 月已降级）：
+
+| 查询 | 全索引 | 降级后 |
+|---|---|---|
+| 按 sysid 点查一天（272 行） | 3.5 ms（Bitmap Index Scan） | 19.2 ms（Parallel Seq Scan） |
+| 整月 count 汇总（40 万行） | 58 ms（本来就是 Seq Scan） | 39 ms |
+| 按任务倒序取 500 行 | 0.81 ms（Index Scan Backward） | 0.31 ms（默认档保留 task 索引） |
+| 同上，归档档（无 task 索引） | — | 63 ms |
+
+正确性：降级前后 `count=2,000,000`、`min/max(timestamp)` 不变；
+`demote` 重复执行返回 `dropped 0`（幂等）。
+

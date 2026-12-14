@@ -19,9 +19,20 @@
 --       生成 1M 行 5.9s；建分区表+索引 0.28s；回填 1M 行 9.2s；
 --       切换 0.20s、回滚 0.17s；切换后应用式 INSERT 返回 id=1000001（IDENTITY 正常）；
 --       分区裁剪 EXPLAIN 只扫命中月份；源表 244MB，分区子表合计 323MB。
---   * **PG15 限制（演练实测）**：分区父表上的 UNIQUE 索引必须包含全部分区键，
---     因此 V42 的 (tenant_id,sysid,seq) 去重索引只能建在**每个子分区**上；
---     新增分区时函数会自动创建。切换时**不要改序列名**，否则与旧表的 IDENTITY 序列撞名。
+--   * **PG15 限制（演练实测）**：分区父表上的 UNIQUE 索引必须包含全部分区键；
+--     更进一步，父表上建的**任何**索引，其子索引既不能 `ALTER INDEX ... DETACH PARTITION`
+--     （PG15 语法不存在），也不能单独 `DROP INDEX`（报 `cannot drop index ... because index
+--     <父索引> requires it`）。所以本蓝图改为**每个分区各自建索引**——这是冷热分层
+--     （§3b）能工作的前提。切换时**不要改序列名**，否则与旧表的 IDENTITY 序列撞名。
+--
+-- 存储实测（2026-12-13，200 万行 = 5 个月分区 × 40 万行，专用 PG 15.19 容器，
+-- 同一份数据三态对比，lat/lon 有变化）：
+--   * 全分区带 3 个二级索引：heap 284 MB + 索引 309 MB = 593 MB = **311 B/行**
+--   * 冷分区降级（删去重 + sysid，保留 task 索引）：索引 309 → 172 MB，
+--     总 **456 MB = 239 B/行（-23%）**
+--   * 冷分区只留主键（纯归档）：索引 309 → 110 MB，总 **394 MB = 207 B/行（-34%）**
+--   * 索引占总体积 52%（热窗口），是单项最大的可压缩空间
+--   * 500 GB 预算：现状约 17.3 亿行；默认降级后约 **22.4 亿行**；纯归档 26 亿行
 --
 -- 维护窗口步骤（建议逐条核对，不要一次粘贴）：
 --   1) pg_dump -Fc 备份；确认 dump 可 pg_restore --list。
@@ -66,7 +77,9 @@ CREATE TABLE IF NOT EXISTS flight_log_p (
     PRIMARY KEY (id, timestamp)
 ) PARTITION BY RANGE (timestamp);
 
--- ===== 2. 分区自动创建（按月） =====
+-- ===== 2. 分区自动创建（按月，索引建在分区自己身上） =====
+-- 注意：索引**不能**建在父表 flight_log_p 上。父表索引的子索引在 PG15 上无法 detach、
+-- 也无法单独 drop（见文件头实测），冷热分层就做不了。所以每个分区创建时自带 3 个索引。
 CREATE OR REPLACE FUNCTION ensure_flight_log_partition(month_start DATE)
 RETURNS TEXT LANGUAGE plpgsql AS $$
 DECLARE
@@ -77,10 +90,17 @@ BEGIN
         EXECUTE format(
             'CREATE TABLE %I PARTITION OF flight_log_p FOR VALUES FROM (%L) TO (%L)',
             part_name, month_start, next_month);
-        -- 去重索引必须在子分区上（父表 UNIQUE 必须含 partition key）。
+        -- 去重索引：PG15 要求在分区自己身上（父表 UNIQUE 必须含 partition key）。
         EXECUTE format(
             'CREATE UNIQUE INDEX %I ON %I (tenant_id, sysid, seq)',
             part_name || '_uq_seq', part_name);
+        -- 查询索引：任务回放裁剪、按机查询。
+        EXECUTE format(
+            'CREATE INDEX %I ON %I (tenant_id, task_id, timestamp)',
+            part_name || '_task_time', part_name);
+        EXECUTE format(
+            'CREATE INDEX %I ON %I (sysid, timestamp)',
+            part_name || '_sysid_time', part_name);
     END IF;
     RETURN part_name;
 END $$;
@@ -89,14 +109,113 @@ END $$;
 SELECT ensure_flight_log_partition(d::date)
 FROM generate_series('2026-10-01'::date, '2027-03-01'::date, INTERVAL '1 month') AS d;
 
--- ===== 3. 每个分区上的查询索引 =====
--- 普通索引建在父表上会自动下推到每个分区（含之后新建的分区）。
--- 去重 UNIQUE 索引例外：PG15 要求父表 UNIQUE 含全部分区键，所以由
--- ensure_flight_log_partition() 在每个子分区上创建（见第 2 节）。
-CREATE INDEX IF NOT EXISTS idx_flight_log_tenant_task_time
-    ON flight_log_p (tenant_id, task_id, timestamp);
-CREATE INDEX IF NOT EXISTS idx_flight_log_sysid_time
-    ON flight_log_p (sysid, timestamp);
+-- ===== 3. 不要再在父表上建索引 =====
+-- 旧版本这里是 `CREATE INDEX ... ON flight_log_p (...)`。实测这个写法会让
+-- 冷分区降级无法执行（子索引不可 detach / 不可单 drop），已删除。
+-- 若库里已经存在父表索引，先删父索引再按 §3b 的 promote 函数逐分区重建：
+--   DROP INDEX IF EXISTS idx_flight_log_tenant_task_time, idx_flight_log_sysid_time;
+--   SELECT promote_flight_log_partition(p.part_name) FROM flight_log_partitions() p;
+
+
+-- ===== 3b. 冷热分层：冷分区只留必要索引 =====
+-- 索引占 flight_log 总体积 52%（实测 309 / 593 MB，200 万行）。冷分区（已停止写入的
+-- 历史月份）上的索引维护价值不同：
+--   * 去重索引 (tenant_id,sysid,seq)：只对"还在写入"的分区有意义，冷分区不会再有新行 → 必删；
+--   * (sysid,timestamp)：点查用，冷数据点查很少见 → 删（实测点查 3.5ms → 19ms，
+--     整月扫描类查询不变）；
+--   * (tenant_id,task_id,timestamp)：整任务回放要走它 → **默认保留**。
+-- 两档降级实测（5 分区 × 40 万行，同一份数据）：
+--   * 全索引              593 MB = 311 B/行
+--   * 保留 task 索引       456 MB = 239 B/行   ← 默认；task 倒序 500 行仍走索引 0.3 ms
+--   * 只留主键             394 MB = 207 B/行   ← keep_task_time=false；同一查询变 63 ms
+--
+-- **代价（实测，必须知道）**：冷分区上按 sysid 点查从 3.5 ms 变成 19 ms（顺序扫描）；
+-- 整月汇总类查询本来就走顺序扫描，没有变化；默认保留 task 索引，所以
+-- 「按任务倒序取最近 N 行」仍是 0.3 ms。只有 keep_task_time=false 时它才变成 63 ms。
+
+-- 列出 flight_log_p 的所有月度分区
+CREATE OR REPLACE FUNCTION flight_log_partitions()
+RETURNS TABLE (part_name TEXT, month_start DATE) LANGUAGE sql STABLE AS $$
+    SELECT c.relname::text,
+           to_date(right(c.relname, 7), 'YYYY_MM')
+    FROM pg_inherits i
+    JOIN pg_class c ON c.oid = i.inhrelid
+    JOIN pg_class p ON p.oid = i.inhparent
+    WHERE p.relname = 'flight_log_p'
+      AND c.relkind = 'r'
+      AND c.relname ~ '^flight_log_[0-9]{4}_[0-9]{2}$'
+    ORDER BY 2;
+$$;
+
+-- 降级：默认删掉去重索引 + sysid 索引，**保留任务回放索引**
+-- （整月回放是冷数据的主要用法；keep_task_time=false 则只留主键，适合纯归档）
+CREATE OR REPLACE FUNCTION demote_flight_log_partition(part_name TEXT, keep_task_time BOOLEAN DEFAULT TRUE)
+RETURNS TEXT LANGUAGE plpgsql AS $$
+DECLARE
+    pk_index OID;
+    keep OID[] := ARRAY[]::OID[];
+    idx RECORD;
+    dropped INT := 0;
+BEGIN
+    IF to_regclass(part_name) IS NULL THEN
+        RAISE EXCEPTION 'partition % does not exist', part_name;
+    END IF;
+    SELECT conindid INTO pk_index
+    FROM pg_constraint
+    WHERE conrelid = to_regclass(part_name) AND contype = 'p';
+    IF keep_task_time THEN
+        keep := keep || COALESCE(to_regclass(part_name || '_task_time')::oid, 0);
+    END IF;
+    FOR idx IN
+        SELECT ci.relname AS idx_name
+        FROM pg_index x
+        JOIN pg_class ci ON ci.oid = x.indexrelid
+        WHERE x.indrelid = to_regclass(part_name)
+          AND x.indexrelid <> COALESCE(pk_index, 0)
+          AND NOT (x.indexrelid = ANY (keep))
+    LOOP
+        EXECUTE format('DROP INDEX %I', idx.idx_name);
+        dropped := dropped + 1;
+    END LOOP;
+    RETURN format('%s: dropped %s secondary index(es)', part_name, dropped);
+END $$;
+
+-- 升级（回补）：把该分区的 3 个二级索引按需建回来（幂等）
+CREATE OR REPLACE FUNCTION promote_flight_log_partition(part_name TEXT)
+RETURNS TEXT LANGUAGE plpgsql AS $$
+BEGIN
+    IF to_regclass(part_name) IS NULL THEN
+        RAISE EXCEPTION 'partition % does not exist', part_name;
+    END IF;
+    EXECUTE format('CREATE UNIQUE INDEX IF NOT EXISTS %I ON %I (tenant_id, sysid, seq)',
+                   part_name || '_uq_seq', part_name);
+    EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (tenant_id, task_id, timestamp)',
+                   part_name || '_task_time', part_name);
+    EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (sysid, timestamp)',
+                   part_name || '_sysid_time', part_name);
+    RETURN part_name || ': secondary indexes ensured';
+END $$;
+
+-- 批量降级：把早于 hot_months 个月的分区降级（默认保留 3 个月热数据）
+CREATE OR REPLACE FUNCTION demote_cold_flight_log_partitions(hot_months INT DEFAULT 3,
+                                                             keep_task_time BOOLEAN DEFAULT TRUE)
+RETURNS SETOF TEXT LANGUAGE plpgsql AS $$
+DECLARE
+    cutoff DATE := (date_trunc('month', now()) - make_interval(months => hot_months))::date;
+    p RECORD;
+BEGIN
+    FOR p IN SELECT * FROM flight_log_partitions() WHERE month_start < cutoff
+    LOOP
+        RETURN NEXT demote_flight_log_partition(p.part_name, keep_task_time);
+    END LOOP;
+END $$;
+
+-- 每月由 pg_cron 调用（示例，按实际 cron 名调整）：
+--   SELECT cron.schedule('flight-log-tiering', '15 3 1 * *',
+--                        'SELECT demote_cold_flight_log_partitions(3)');
+-- 手工执行：
+--   SELECT demote_cold_flight_log_partitions(3);
+--   SELECT promote_flight_log_partition('flight_log_2026_11');  -- 需要查那个月时
 
 -- ===== 4. 回填（维护窗口） =====
 -- INSERT INTO flight_log_p (timestamp, type, sysid, lat, lon, relative_alt, groundspeed,
@@ -135,3 +254,40 @@ CREATE INDEX IF NOT EXISTS idx_flight_log_sysid_time
 -- ===== 8. 权限（按实际角色调整） =====
 -- GRANT SELECT, INSERT ON flight_log TO aerofleet;
 -- GRANT USAGE, SELECT ON SEQUENCE flight_log_p_id_seq TO aerofleet;
+
+-- ===== 9. 窄列变体（① 定点化，必须与切换同窗口） =====
+-- 把 5 个浮点列换成定点整数，heap 实测 -21.4%（283.9 → 223.2 MB / 200 万行，约 30 B/行）：
+--   lat, lon            DOUBLE PRECISION → INTEGER   (×1e7，精度约 1.1 cm)
+--   relative_alt        DOUBLE PRECISION → INTEGER   (×100，精度 1 cm)
+--   groundspeed         DOUBLE PRECISION → SMALLINT  (×100，精度 0.01 m/s，上限 327.67)
+--   battery, voltage    INTEGER → SMALLINT
+--
+-- **为什么不能写成 Flyway 迁移**：PG 的 `ALTER COLUMN TYPE double → integer`
+-- 会重写整张表并持有 ACCESS EXCLUSIVE 锁。500 GB 上按实测回填速度（约 110 MB/s）
+-- 估算要 1 小时以上停机。所以只能在已经要全量拷贝的分区切换里顺手做（零额外停机）。
+--
+-- **应用侧必须同窗口发布**：FlightLogEntity 的字段类型/转换器要与列类型一致，
+-- 否则 Hibernate `ddl-auto=validate` 启动即失败。上线顺序：
+--   1) 停写入 → 建 flight_log_p（用下面的窄列定义）→ 拷贝 → 校验 → 改名；
+--   2) 同窗口发布带转换器的应用版本；
+--   3) 观察期后再删 legacy 表。
+--
+-- 窄列版父表定义（替换 §1 中的窄列对应行）：
+--   lat           INTEGER,
+--   lon           INTEGER,
+--   relative_alt  INTEGER,
+--   groundspeed   SMALLINT,
+--   battery       SMALLINT,
+--   voltage       SMALLINT,
+--
+-- 对应的回填表达式：
+--   round(lat * 1e7)::int, round(lon * 1e7)::int, round(relative_alt * 100)::int,
+--   round(groundspeed * 100)::smallint, battery::smallint, voltage::smallint
+-- 注意：groundspeed 超过 327.67 m/s 会溢出；无人机不现实，但导入前先查一次
+--   SELECT max(groundspeed) FROM flight_log;
+
+-- ===== 10. 日常运维（按月） =====
+--   1) 每月 1 日：ensure_flight_log_partition(下个月)  —— 空分区建表+索引是秒级。
+--   2) 每月 1 日：demote_cold_flight_log_partitions(3) —— 3 个月前的分区降级。
+--   3) 保留期到点：pg_dump 单分区 → DROP TABLE（0.176 s vs DELETE 11.9 s）。
+
