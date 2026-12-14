@@ -273,6 +273,20 @@ database:
     retentionDays: 7
     size: 5Gi
 
+  # flight_log 月度分区自动创建（切到分区表之后打开）。
+  # 每天幂等执行 ensure_flight_log_partitions(lookaheadMonths)：
+  # 缺分区时当月写入会**直接失败**（no partition of relation ... found for row），
+  # 所以这是正确性问题，不是性能优化。
+  partitioning:
+    enabled: false
+    schedule: "15 1 * * *"
+    lookaheadMonths: 3
+    # 与 builtin.image 一致；外部 PG 也可单独指定客户端镜像
+    image: "postgres:15-alpine"
+    # 外部 PG 必填（builtin.enabled=true 时留空即用内置 PG 服务名）
+    host: ""
+    database: ""
+
 # ---- Ingress ----
 ingress:
   enabled: true

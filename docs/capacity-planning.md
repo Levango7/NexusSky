@@ -142,4 +142,10 @@ Docker 默认 `/dev/shm` 64 MB 会让并行 VACUUM 失败
   （「运营 → 场景注册表」）：POST 新增 / GET 查询 / PUT 部分更新 / DELETE 删除。
   农资流水正常路径仍应 append-only，PUT/DELETE 只用于纠错。
 - 分区表蓝图未自动套用到生产表（需维护窗口），仓库门禁也会拦截含 DROP/RENAME 的自动迁移。
+  切换后分区维护已补齐（2026-12-15 实测）：`flight_log_partition_parent()` 自动识别父表名
+  （切换前 `flight_log_p` / 切换后 `flight_log`），`ensure_flight_log_partitions(3)` 幂等补建
+  缺失月份（advisory lock 串行化），Helm `CronJob` 每天 01:15 执行（`database.partitioning.enabled`）。
+  **漏建分区不是变慢而是写入失败**：`ERROR: no partition of relation "flight_log" found for row`，
+  应用整批降级写 JSONL 兜底（接口仍 200），因此同时新增
+  `aerofleet_flightlog_write_errors_total{reason}` 指标与 `FlightLogWriteFailing` 告警。
 - 生产 RTO 仍缺真实库规模输入；合成数据不能当生产数字。

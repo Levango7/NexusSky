@@ -7,6 +7,7 @@ import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.gateway.TrackPoint;
 import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.cloud.write.BatchedWriteQueue;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +31,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
 /**
@@ -91,6 +93,20 @@ public class FlightLogService {
     /** writer 线程空闲轮询间隔（毫秒），也决定关闭时的最长排空延迟。 */
     @Value("${aerofleet.flightlog.write-flush-ms:200}")
     private long writeFlushIntervalMs;
+
+    /**
+     * 写库失败计数（可选注入）。失败时整批降级写 JSONL——数据不丢，但**查询看不到**，
+     * 而过去这条路径只有一条 warn 日志。分区漏建（{@code no partition of relation}
+     * 会让当月写入 100% 失败并静默降级，必须能告警。
+     * 字段注入而非构造注入：现有单测直接 new FlightLogService。
+     */
+    @Autowired(required = false)
+    private MeterRegistry meterRegistry;
+
+    /** 上次打失败 warn 的 nanoTime，用于持续故障时节流到每 30s 一条。 */
+    private final AtomicLong lastWriteErrorLogAt = new AtomicLong();
+
+    private static final long WRITE_ERROR_LOG_INTERVAL_NANOS = 30_000_000_000L;
 
     /**
      * 设备注册表（可选注入）：写入侧据此取设备归属租户。
@@ -185,6 +201,7 @@ public class FlightLogService {
                         "flight-log", writeQueueCapacity, writeBatchSize, writeFlushIntervalMs,
                         this::writeBatch,
                         (batch, err) -> {
+                            recordWriteFailure(err);
                             for (PendingLog p : batch) {
                                 writeJsonl(p.jsonl());
                             }
@@ -192,6 +209,49 @@ public class FlightLogService {
             }
             return this.dbWriteQueue;
         }
+    }
+
+    /**
+     * 记录一次整批写库失败：计数 + 节流 warn。
+     * <p>
+     * 为什么要有指标：失败后整批落 JSONL，写入线程照常工作、接口照常返回 200，
+     * 唯一痕迹是一条 warn 日志。2027 年分区漏建演练里，当月写入 100% 失败，
+     * 从任何面板上都看不出来。
+     * <p>
+     * {@code reason} 是固定枚举（基数安全）：{@code no-partition} 表示分区缺失
+     * （见 {@code deploy/postgres/flight_log_partitioning.sql} §10 的自动建分区任务）、
+     * {@code connection} 表示连不上库、{@code unknown} 其余。
+     */
+    void recordWriteFailure(Exception err) {
+        String reason = classifyWriteFailure(err);
+        MeterRegistry registry = this.meterRegistry;
+        if (registry != null) {
+            registry.counter("aerofleet.flightlog.write_errors", "reason", reason).increment();
+        }
+        long now = System.nanoTime();
+        long last = lastWriteErrorLogAt.get();
+        if (now - last >= WRITE_ERROR_LOG_INTERVAL_NANOS
+                && lastWriteErrorLogAt.compareAndSet(last, now)) {
+            log.warn("flight_log 批量写库失败（reason={}），本批已降级写 JSONL 兜底：{}；"
+                    + "若持续出现请检查数据库与月度分区（见 deploy/postgres/flight_log_partitioning.sql §10）",
+                    reason, String.valueOf(err));
+        }
+    }
+
+    /** 把写库异常归到三个固定 reason 之一（标签值不能是异常原文，否则基数爆炸）。 */
+    static String classifyWriteFailure(Throwable err) {
+        String msg = err == null ? "" : String.valueOf(err.getMessage());
+        if (msg.contains("no partition of relation")) {
+            return "no-partition";
+        }
+        String lower = msg.toLowerCase(java.util.Locale.ROOT);
+        for (String needle : new String[]{"connection", "connect", "socket", "timeout",
+                "refused", "broken pipe", "no route to host"}) {
+            if (lower.contains(needle)) {
+                return "connection";
+            }
+        }
+        return "unknown";
     }
 
     /**

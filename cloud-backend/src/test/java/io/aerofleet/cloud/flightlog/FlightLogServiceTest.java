@@ -115,4 +115,46 @@ class FlightLogServiceTest {
         assertTrue(svc.query(LocalDate.of(2020, 1, 1), null, null, 0).isEmpty());
         assertTrue(svc.trackFor(LocalDate.of(2020, 1, 1), 1).isEmpty());
     }
+
+    @Test
+    void classifyWriteFailureMapsPartitionAndConnection() {
+        assertEquals("no-partition", FlightLogService.classifyWriteFailure(
+                new IllegalStateException("ERROR: no partition of relation \"flight_log\" found for row")));
+        assertEquals("connection", FlightLogService.classifyWriteFailure(
+                new IllegalStateException("Connection refused: connect")));
+        assertEquals("connection", FlightLogService.classifyWriteFailure(
+                new IllegalStateException("Socket closed")));
+        assertEquals("unknown", FlightLogService.classifyWriteFailure(
+                new IllegalStateException("duplicate key value violates unique constraint")));
+        assertEquals("unknown", FlightLogService.classifyWriteFailure(null));
+    }
+
+    @Test
+    void recordWriteFailureCountsByReasonTag() throws Exception {
+        io.micrometer.core.instrument.simple.SimpleMeterRegistry registry =
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        FlightLogService svc = new FlightLogService(tmp.toString(), 0, MAPPER);
+        var field = FlightLogService.class.getDeclaredField("meterRegistry");
+        field.setAccessible(true);
+        field.set(svc, registry);
+
+        svc.recordWriteFailure(new IllegalStateException(
+                "ERROR: no partition of relation \"flight_log\" found for row"));
+        svc.recordWriteFailure(new IllegalStateException(
+                "ERROR: no partition of relation \"flight_log\" found for row"));
+        svc.recordWriteFailure(new IllegalStateException("Connection refused"));
+
+        assertEquals(2.0, registry.get("aerofleet.flightlog.write_errors")
+                .tag("reason", "no-partition").counter().count(), 1e-9);
+        assertEquals(1.0, registry.get("aerofleet.flightlog.write_errors")
+                .tag("reason", "connection").counter().count(), 1e-9);
+        assertTrue(registry.getMeters().size() >= 2);
+    }
+
+    @Test
+    void recordWriteFailureWithoutRegistryStillSurvives() {
+        FlightLogService svc = new FlightLogService(tmp.toString(), 0, MAPPER);
+        // 未注入 MeterRegistry（单测/非 Spring 场景）：只打日志，不能抛
+        svc.recordWriteFailure(new IllegalStateException("boom"));
+    }
 }

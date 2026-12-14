@@ -46,7 +46,7 @@
 --   7) 观察一个写入周期；确认无报错后再 DROP TABLE flight_log_legacy。
 --
 -- 日常运维：
---   * 每月提前建下月分区（可用 pg_cron 调 ensure_flight_log_partition）。
+--   * 分区自动创建：Helm CronJob 每天 ensure_flight_log_partitions(3)（见 §10）。
 --   * 保留期到点用 DROP TABLE，不要 DELETE（11.9s + 膨胀 vs 0.176s）。
 --   * 归档：先 pg_dump 单分区，再 DROP。
 
@@ -80,16 +80,39 @@ CREATE TABLE IF NOT EXISTS flight_log_p (
 -- ===== 2. 分区自动创建（按月，索引建在分区自己身上） =====
 -- 注意：索引**不能**建在父表 flight_log_p 上。父表索引的子索引在 PG15 上无法 detach、
 -- 也无法单独 drop（见文件头实测），冷热分层就做不了。所以每个分区创建时自带 3 个索引。
+
+-- 父表解析：切换前叫 flight_log_p，切换后叫 flight_log。
+-- 写死名字会在切换后失效——2026-12-14 演练实测（父表改名后）：
+--   * flight_log_partitions() 返回 0 行；
+--   * ensure_flight_log_partition() 报 `relation "flight_log_p" does not exist`；
+--   * 于是「每月建下月分区」这条运维步骤在切换后直接不可用。
+CREATE OR REPLACE FUNCTION flight_log_partition_parent()
+RETURNS TEXT LANGUAGE sql STABLE AS $$
+    SELECT c.relname::text
+    FROM pg_class c
+    JOIN pg_partitioned_table pt ON pt.partrelid = c.oid
+    WHERE c.relname IN ('flight_log', 'flight_log_p')
+    ORDER BY (c.relname = 'flight_log') DESC
+    LIMIT 1;
+$$;
+
 CREATE OR REPLACE FUNCTION ensure_flight_log_partition(month_start DATE)
 RETURNS TEXT LANGUAGE plpgsql AS $$
 DECLARE
+    parent TEXT := flight_log_partition_parent();
     part_name TEXT := 'flight_log_' || to_char(month_start, 'YYYY_MM');
     next_month DATE := (month_start + INTERVAL '1 month')::date;
 BEGIN
+    IF parent IS NULL THEN
+        RAISE EXCEPTION 'no partitioned parent named flight_log or flight_log_p';
+    END IF;
     IF to_regclass(part_name) IS NULL THEN
+        -- 边界显式按 UTC 解释：不用裸 date 字面量，否则会话时区非 UTC 时整月会平移。
         EXECUTE format(
-            'CREATE TABLE %I PARTITION OF flight_log_p FOR VALUES FROM (%L) TO (%L)',
-            part_name, month_start, next_month);
+            'CREATE TABLE %I PARTITION OF %I FOR VALUES FROM (%L) TO (%L)',
+            part_name, parent,
+            (month_start::timestamp AT TIME ZONE 'UTC'),
+            (next_month::timestamp AT TIME ZONE 'UTC'));
         -- 去重索引：PG15 要求在分区自己身上（父表 UNIQUE 必须含 partition key）。
         EXECUTE format(
             'CREATE UNIQUE INDEX %I ON %I (tenant_id, sysid, seq)',
@@ -103,6 +126,21 @@ BEGIN
             part_name || '_sysid_time', part_name);
     END IF;
     RETURN part_name;
+END $$;
+
+-- 幂等保证「当前月 + 未来 N 个月」都有分区。并发调用（多副本 / CronJob 重叠）
+-- 用事务级 advisory lock 串行化，避免两个事务同时看到分区不存在而重复 CREATE。
+CREATE OR REPLACE FUNCTION ensure_flight_log_partitions(months_ahead INT DEFAULT 3)
+RETURNS TABLE (partition_name TEXT) LANGUAGE plpgsql AS $$
+DECLARE
+    base DATE := date_trunc('month', now() AT TIME ZONE 'UTC')::date;
+    i INT;
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtext('flight_log_partitions'));
+    FOR i IN 0..GREATEST(months_ahead, 0) LOOP
+        partition_name := ensure_flight_log_partition((base + (i || ' month')::interval)::date);
+        RETURN NEXT;
+    END LOOP;
 END $$;
 
 -- 建 2026-10 ~ 2027-03 六个月（按需改范围）
@@ -133,7 +171,7 @@ FROM generate_series('2026-10-01'::date, '2027-03-01'::date, INTERVAL '1 month')
 -- 整月汇总类查询本来就走顺序扫描，没有变化；默认保留 task 索引，所以
 -- 「按任务倒序取最近 N 行」仍是 0.3 ms。只有 keep_task_time=false 时它才变成 63 ms。
 
--- 列出 flight_log_p 的所有月度分区
+-- 列出当前父表（切换前 flight_log_p / 切换后 flight_log）的所有月度分区
 CREATE OR REPLACE FUNCTION flight_log_partitions()
 RETURNS TABLE (part_name TEXT, month_start DATE) LANGUAGE sql STABLE AS $$
     SELECT c.relname::text,
@@ -141,7 +179,7 @@ RETURNS TABLE (part_name TEXT, month_start DATE) LANGUAGE sql STABLE AS $$
     FROM pg_inherits i
     JOIN pg_class c ON c.oid = i.inhrelid
     JOIN pg_class p ON p.oid = i.inhparent
-    WHERE p.relname = 'flight_log_p'
+    WHERE p.relname = flight_log_partition_parent()
       AND c.relkind = 'r'
       AND c.relname ~ '^flight_log_[0-9]{4}_[0-9]{2}$'
     ORDER BY 2;
@@ -287,7 +325,15 @@ END $$;
 --   SELECT max(groundspeed) FROM flight_log;
 
 -- ===== 10. 日常运维（按月） =====
---   1) 每月 1 日：ensure_flight_log_partition(下个月)  —— 空分区建表+索引是秒级。
+--   0) 自动：Helm 的 flight-log-partitions CronJob（database.partitioning.enabled=true）
+--      每天跑 ensure_flight_log_partitions(3)，幂等 + advisory lock，多副本安全。
+--      手工兜底：SELECT ensure_flight_log_partitions(3);
+--      —— 不建分区不会"慢慢变差"，而是**当月写入直接失败**：
+--         ERROR: no partition of relation "flight_log" found for row（2026-12-14 实测）。
+--         应用侧整批降级写 JSONL 且接口仍 200，唯一信号是指标
+--         aerofleet_flightlog_write_errors_total{reason="no-partition"} 与
+--         FlightLogWriteFailing 告警（deploy/monitoring/alertmanager-rules.yaml）。
+--   1) 每月 1 日：ensure_flight_log_partitions(3) —— 空分区建表+索引是秒级（CronJob 已覆盖）。
 --   2) 每月 1 日：demote_cold_flight_log_partitions(3) —— 3 个月前的分区降级。
 --   3) 保留期到点：pg_dump 单分区 → DROP TABLE（0.176 s vs DELETE 11.9 s）。
 

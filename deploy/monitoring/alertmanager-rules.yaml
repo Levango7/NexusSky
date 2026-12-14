@@ -67,6 +67,19 @@ groups:
           summary: "All drones are offline"
           description: "No drones are online (aerofleet_drones_online == 0) for more than 2 minutes."
 
+      # 写库失败 = 本批已降级写 JSONL：数据不丢，但 REST/前端查询（走 DB）看不到。
+      # 最常见的系统性原因是 flight_log 月度分区漏建——那时当月写入 100% 失败，
+      # 而接口照常 200。生产查证见 deploy/postgres/flight_log_partitioning.sql §10。
+      - alert: FlightLogWriteFailing
+        expr: increase(aerofleet_flightlog_write_errors_total[15m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+          service: cloud-backend
+        annotations:
+          summary: "flight_log 写入失败，已在降级写本地 JSONL（reason={{ $labels.reason }}）"
+          description: "15 分钟内 {{ $value | humanize }} 批 flight_log 写库失败（reason={{ $labels.reason }}）。若 reason=no-partition，请补跑 ensure_flight_log_partitions()（Helm CronJob 每天 01:15）。"
+
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -142,3 +155,16 @@ spec:
           annotations:
             summary: "All drones are offline"
             description: "No drones are online (aerofleet_drones_online == 0) for more than 2 minutes."
+
+        # 写库失败 = 本批已降级写 JSONL：数据不丢，但 REST/前端查询（走 DB）看不到。
+        # 最常见的系统性原因是 flight_log 月度分区漏建——那时当月写入 100% 失败，
+        # 而接口照常 200。生产查证见 deploy/postgres/flight_log_partitioning.sql §10。
+        - alert: FlightLogWriteFailing
+          expr: increase(aerofleet_flightlog_write_errors_total[15m]) > 0
+          for: 10m
+          labels:
+            severity: warning
+            service: cloud-backend
+          annotations:
+            summary: "flight_log 写入失败，已在降级写本地 JSONL（reason={{ $labels.reason }}）"
+            description: "15 分钟内 {{ $value | humanize }} 批 flight_log 写库失败（reason={{ $labels.reason }}）。若 reason=no-partition，请补跑 ensure_flight_log_partitions()（Helm CronJob 每天 01:15）。"
