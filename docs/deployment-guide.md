@@ -350,6 +350,25 @@ kubectl -n nexussky create job --from=cronjob/<release>-pg-backup pg-backup-manu
 ```
 
 `database.backup` 出厂 `enabled=false`；用外部 PG / 云数据库 / Operator 时保持关闭，备份交给那层平台。
+
+**flight_log 月度分区自动创建（`database.partitioning`）**：切到分区表之后必须开启，
+否则漏建月份会让当月写入**全部失败**（`ERROR: no partition of relation "flight_log" found for row`），
+应用整批降级写 JSONL、接口仍 200，只能靠 `aerofleet_flightlog_write_errors_total{reason}`
+与 `FlightLogWriteFailing` 告警发现。
+
+```bash
+helm upgrade nexussky deploy/helm/nexussky -f my-values.yaml \
+  --set database.partitioning.enabled=true \
+  --set database.partitioning.host=pg-primary.db.svc \
+  --set database.partitioning.database=aerofleet_prod
+# 每天 01:15 跑 ensure_flight_log_partitions(3)（幂等 + advisory lock）：
+kubectl -n nexussky get cronjob nexussky-flight-log-partitions
+kubectl -n nexussky create job --from=cronjob/nexussky-flight-log-partitions manual-run-$(date +%s)
+```
+
+外部 PG 必须给 `host`（缺省时 chart 直接 fail，避免静默跳过建分区）；`builtin.enabled=true`
+时留空即用内置 PG 服务名。凭据复用 Secret 里的 `SPRING_DATASOURCE_USERNAME/PASSWORD`。
+procedure 与实测见 `docs/rollback-runbook.md` §10 与 `deploy/postgres/flight_log_partitioning.sql`。
 两种形态用的都是与库同大版本的 `pg_dump`（当前 PG 15）。
 
 **恢复步骤**（恢复到**新库**再核对，不要直接覆盖生产库）：

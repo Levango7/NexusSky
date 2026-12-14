@@ -1,0 +1,94 @@
+{{- if .Values.database.partitioning.enabled }}
+{{- if not .Values.database.partitioning.host }}
+{{- if not .Values.database.builtin.enabled }}
+{{- fail "database.partitioning.host is required when database.builtin.enabled=false" }}
+{{- end }}
+{{- end }}
+# flight_log 月度分区自动创建。幂等：每天执行 ensure_flight_log_partitions(N)，
+# 已有分区跳过、缺失分区补建（advisory lock 串行化，多副本/CronJob 重叠安全）。
+# 为什么必须有这个任务：漏建分区不是"写入变慢"，而是当月写入直接失败——
+#   ERROR: no partition of relation "flight_log" found for row
+# 应用侧只会整批落到 jsonl 兜底并计一次 aerofleet_flightlog_write_errors_total。
+# 蓝图与运维说明见 deploy/postgres/flight_log_partitioning.sql §2 / §10。
+{{- $host := .Values.database.partitioning.host }}
+{{- if not $host }}
+{{- $host = include "nexussky.postgresFullname" . }}
+{{- end }}
+{{- $dbname := .Values.database.partitioning.database }}
+{{- if not $dbname }}
+{{- $dbname = .Values.database.builtin.database }}
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ printf "%s-flight-log-partitions" (include "nexussky.fullname" .) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/name: nexussky
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: flight-log-partitions
+spec:
+  schedule: {{ .Values.database.partitioning.schedule | quote }}
+  concurrencyPolicy: Forbid
+  # 每天一次、窗口 1 小时；错过就等明天（幂等，补跑无副作用）
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: nexussky
+            app.kubernetes.io/instance: {{ .Release.Name }}
+            app.kubernetes.io/component: flight-log-partitions
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+          containers:
+            - name: ensure-partitions
+              image: {{ .Values.database.partitioning.image }}
+              imagePullPolicy: {{ .Values.imagePullPolicy }}
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 70
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              command:
+                - sh
+                - -c
+                - |
+                  psql -v ON_ERROR_STOP=1 -X \
+                    -h "$PGHOST" -U "$PGUSER" -d "$PGDATABASE" \
+                    -c "SELECT ensure_flight_log_partitions({{ .Values.database.partitioning.lookaheadMonths }});"
+              env:
+                - name: PGHOST
+                  value: {{ $host | quote }}
+                # 复用 Secret 里已有的数据库凭据键，不新造密钥名
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "nexussky.secretFullname" . }}
+                      key: SPRING_DATASOURCE_USERNAME
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "nexussky.secretFullname" . }}
+                      key: SPRING_DATASOURCE_PASSWORD
+                - name: PGDATABASE
+                  value: {{ $dbname | quote }}
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+{{- end }}

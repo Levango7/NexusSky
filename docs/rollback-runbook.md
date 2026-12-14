@@ -351,6 +351,25 @@ COMMIT;
 踩坑并修正：① 父表 UNIQUE 不含分区键 → PG 报错 `unique constraint on partitioned table must include all partitioning columns`；
 ② 切换时改序列名撞旧序列。两处都已修进蓝图 SQL 与本节。**生产体量未执行**，数字只是机制演练。
 
+### 10.5 切换后分区维护（2026-12-15 三处缺陷实测）
+
+切换后父表名从 `flight_log_p` 变成 `flight_log`，而蓝图里原来的维护函数写死了旧名字。
+在 PG 15.19 容器里按「整文件执行蓝图 → `ALTER TABLE flight_log_p RENAME TO flight_log`」实测：
+
+| 场景 | 修复前 | 修复后 |
+|---|---|---|
+| 写无分区月份 | `ERROR: no partition of relation "flight_log" found for row` | 同左（这是 PG 行为）；由 CronJob/ensure 提前补建规避 |
+| `flight_log_partitions()` | 0 行（`WHERE relname='flight_log_p'` 恒不匹配） | 6 行（自动识别当前父表） |
+| `ensure_flight_log_partition()` | `ERROR: relation "flight_log_p" does not exist` | 返回 `flight_log_2027_07`，重试写入成功 |
+| `ensure_flight_log_partitions(3)` | 不可用 | 返回未来 3 个月分区，幂等、advisory lock 串行化 |
+| 会话时区 `Asia/Shanghai` 下建分区 | 边界可能整体平移 | `FOR VALUES FROM ('2027-08-01 00:00:00+00')`（显式 UTC） |
+
+**为什么必须自动化**：漏建分区不是性能退化，而是当月**写入 100% 失败**；应用侧整批降级写
+JSONL 兜底、接口仍返回 200，唯一可观测信号是 `aerofleet_flightlog_write_errors_total{reason="no-partition"}`
+与 `FlightLogWriteFailing` 告警（本文件 §10.2 第 0 步）。Helm 值：`database.partitioning.enabled=true`、
+`host`（外部 PG 必填）、`lookaheadMonths: 3`、每天 01:15 执行。
+
+
 ---
 
 ## 11. flight_log 冷热分层（降级/回补）与回滚
