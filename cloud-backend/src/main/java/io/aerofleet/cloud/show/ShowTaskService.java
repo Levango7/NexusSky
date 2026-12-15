@@ -1,10 +1,13 @@
 package io.aerofleet.cloud.show;
 
+import io.aerofleet.cloud.api.ListLimits;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -88,10 +91,16 @@ public class ShowTaskService {
      * 而表演任务只增不减，那意味着每次列表请求都把整表拖进堆再逐行筛。
      */
     public List<ShowTask> listTasks(ShowStatus status) {
+        return listTasks(status, null);
+    }
+
+    /** HTTP 列表端点：统一 limit（缺省 200、上限 2000），避免整表读堆。 */
+    public List<ShowTask> listTasks(ShowStatus status, Integer limit) {
+        Pageable page = PageRequest.of(0, ListLimits.clamp(limit));
         if (status == null) {
-            return repository.findAll();
+            return repository.findAll(page).getContent();
         }
-        return repository.findByStatus(status);
+        return repository.findByStatus(status, page);
     }
 
     /** 获取任务详情。 */

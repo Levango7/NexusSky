@@ -50,8 +50,23 @@ class MappingControllerTest {
                 });
         Mockito.when(taskRepository.findAll())
                 .thenAnswer(inv -> new ArrayList<>(taskStore.values()));
+        Mockito.when(taskRepository.findAll(Mockito.any(org.springframework.data.domain.Pageable.class)))
+                .thenAnswer(inv -> new org.springframework.data.domain.PageImpl<>(
+                        new ArrayList<>(taskStore.values())));
         // 列表查询已下推 DB（租户/状态）,不再 findAll 后内存过滤 ⇒ 这里按同样口径打桩
         Mockito.when(taskRepository.findByStatus(Mockito.any(MappingTask.Status.class)))
+                .thenAnswer(inv -> {
+                    MappingTask.Status want = inv.getArgument(0);
+                    List<MappingTask> out = new ArrayList<>();
+                    for (MappingTask t : taskStore.values()) {
+                        if (t.getStatus() == want) {
+                            out.add(t);
+                        }
+                    }
+                    return out;
+                });
+        Mockito.when(taskRepository.findByStatus(Mockito.any(MappingTask.Status.class),
+                        Mockito.any(org.springframework.data.domain.Pageable.class)))
                 .thenAnswer(inv -> {
                     MappingTask.Status want = inv.getArgument(0);
                     List<MappingTask> out = new ArrayList<>();
@@ -73,8 +88,35 @@ class MappingControllerTest {
                     }
                     return out;
                 });
+        Mockito.when(taskRepository.findByTenantId(Mockito.anyInt(),
+                        Mockito.any(org.springframework.data.domain.Pageable.class)))
+                .thenAnswer(inv -> {
+                    Integer want = inv.getArgument(0);
+                    List<MappingTask> out = new ArrayList<>();
+                    for (MappingTask t : taskStore.values()) {
+                        if (want == null || want.equals(t.getTenantId())) {
+                            out.add(t);
+                        }
+                    }
+                    return out;
+                });
         Mockito.when(taskRepository.findByTenantIdAndStatus(Mockito.anyInt(),
                 Mockito.any(MappingTask.Status.class)))
+                .thenAnswer(inv -> {
+                    Integer wantTenant = inv.getArgument(0);
+                    MappingTask.Status wantStatus = inv.getArgument(1);
+                    List<MappingTask> out = new ArrayList<>();
+                    for (MappingTask t : taskStore.values()) {
+                        boolean tenantOk = wantTenant == null || wantTenant.equals(t.getTenantId());
+                        if (tenantOk && t.getStatus() == wantStatus) {
+                            out.add(t);
+                        }
+                    }
+                    return out;
+                });
+        Mockito.when(taskRepository.findByTenantIdAndStatus(Mockito.anyInt(),
+                        Mockito.any(MappingTask.Status.class),
+                        Mockito.any(org.springframework.data.domain.Pageable.class)))
                 .thenAnswer(inv -> {
                     Integer wantTenant = inv.getArgument(0);
                     MappingTask.Status wantStatus = inv.getArgument(1);
@@ -226,7 +268,7 @@ class MappingControllerTest {
         controller.createTask(createRequest("ORTHO_PHOTO"));
         controller.createTask(createRequest("DEM"));
 
-        List<Map<String, Object>> tasks = controller.listTasks(null);
+        List<Map<String, Object>> tasks = controller.listTasks(null, null);
         assertThat(tasks).hasSize(2);
     }
 
@@ -236,7 +278,7 @@ class MappingControllerTest {
         controller.createTask(createRequest("ORTHO_PHOTO"));
         controller.createTask(createRequest("DEM"));
 
-        List<Map<String, Object>> planning = controller.listTasks("PLANNING");
+        List<Map<String, Object>> planning = controller.listTasks("PLANNING", null);
         assertThat(planning).hasSize(2);
         for (Map<String, Object> t : planning) {
             assertThat(t.get("status")).isEqualTo("PLANNING");
@@ -246,7 +288,7 @@ class MappingControllerTest {
     @Test
     @DisplayName("GET /tasks?status=INVALID 非法状态抛 BadRequestException")
     void listTasksInvalidStatus() {
-        assertThatThrownBy(() -> controller.listTasks("INVALID"))
+        assertThatThrownBy(() -> controller.listTasks("INVALID", null))
                 .isInstanceOf(BadRequestException.class);
     }
 

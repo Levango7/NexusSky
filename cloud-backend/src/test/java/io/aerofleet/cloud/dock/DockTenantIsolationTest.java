@@ -95,9 +95,16 @@ class DockTenantIsolationTest {
         DockEntity mine = dock(1, "42");
         DockEntity others = dock(2, "43");
         DockEntity unassigned = dock(3, null);
-        when(docks.findAll()).thenReturn(List.of(mine, others, unassigned));
-        when(docks.findByTenantIdOrderById("42")).thenReturn(List.of(mine));
-        when(docks.findByTenantIdOrderById("43")).thenReturn(List.of(others));
+        when(docks.findAll(org.mockito.ArgumentMatchers.any(
+                org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(
+                        List.of(mine, others, unassigned)));
+        when(docks.findByTenantIdOrderById(org.mockito.ArgumentMatchers.eq("42"),
+                org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(List.of(mine));
+        when(docks.findByTenantIdOrderById(org.mockito.ArgumentMatchers.eq("43"),
+                org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(List.of(others));
 
         TenantContext.setTenantId(42);
         assertThat(service.list()).containsExactly(mine);
@@ -109,7 +116,10 @@ class DockTenantIsolationTest {
     @Test
     @DisplayName("全局管理员看全部（含未归属）")
     void listGlobalScopeSeesAll() {
-        when(docks.findAll()).thenReturn(List.of(dock(1, "42"), dock(2, null)));
+        when(docks.findAll(org.mockito.ArgumentMatchers.any(
+                org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(
+                        List.of(dock(1, "42"), dock(2, null))));
 
         TenantContext.setTenantId(null);
         assertThat(service.list()).hasSize(2);

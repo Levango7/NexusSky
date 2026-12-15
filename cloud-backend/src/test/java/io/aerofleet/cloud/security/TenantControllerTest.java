@@ -6,6 +6,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.data.domain.Pageable;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import java.time.Instant;
@@ -18,6 +19,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import org.mockito.ArgumentCaptor;
 
 /**
  * TenantController 租户管理 CRUD 单测（直接实例化，无 Spring 上下文）。
@@ -51,9 +53,10 @@ class TenantControllerTest {
     void listTenants_returnsAllTenants() {
         TenantEntity t1 = new TenantEntity(1, "租户A", "TENANT_A", true, Instant.now());
         TenantEntity t2 = new TenantEntity(2, "租户B", "TENANT_B", false, Instant.now());
-        when(tenantRepository.findAll()).thenReturn(List.of(t1, t2));
+        when(tenantRepository.findAll(any(Pageable.class))).thenReturn(
+                new org.springframework.data.domain.PageImpl<>(List.of(t1, t2)));
 
-        ResponseEntity<List<Map<String, Object>>> resp = controller.listTenants();
+        ResponseEntity<List<Map<String, Object>>> resp = controller.listTenants(null);
 
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
         assertThat(resp.getBody()).hasSize(2);
@@ -64,12 +67,27 @@ class TenantControllerTest {
     @Test
     @DisplayName("listTenants 无租户时返回空列表")
     void listTenants_emptyList() {
-        when(tenantRepository.findAll()).thenReturn(List.of());
+        when(tenantRepository.findAll(any(Pageable.class))).thenReturn(
+                new org.springframework.data.domain.PageImpl<>(List.of()));
 
-        ResponseEntity<List<Map<String, Object>>> resp = controller.listTenants();
+        ResponseEntity<List<Map<String, Object>>> resp = controller.listTenants(null);
 
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
         assertThat(resp.getBody()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("listTenants 的 limit 转成 PageRequest 页大小")
+    void listTenants_appliesLimitAsPageSize() {
+        when(tenantRepository.findAll(any(Pageable.class))).thenReturn(
+                new org.springframework.data.domain.PageImpl<>(List.of()));
+
+        controller.listTenants(7);
+
+        ArgumentCaptor<Pageable> page = ArgumentCaptor.forClass(Pageable.class);
+        verify(tenantRepository).findAll(page.capture());
+        assertThat(page.getValue().getPageNumber()).isZero();
+        assertThat(page.getValue().getPageSize()).isEqualTo(7);
     }
 
     // ===== getTenant =====

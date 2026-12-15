@@ -45,8 +45,23 @@ class ShowControllerTest {
                 });
         Mockito.when(showTaskRepository.findAll())
                 .thenAnswer(inv -> new ArrayList<>(taskStore.values()));
+        Mockito.when(showTaskRepository.findAll(Mockito.any(org.springframework.data.domain.Pageable.class)))
+                .thenAnswer(inv -> new org.springframework.data.domain.PageImpl<>(
+                        new ArrayList<>(taskStore.values())));
         // listTasks 状态下推 DB，不再 findAll 后 stream().filter ⇒ 按同口径打桩
         Mockito.when(showTaskRepository.findByStatus(Mockito.any(ShowStatus.class)))
+                .thenAnswer(inv -> {
+                    ShowStatus want = inv.getArgument(0);
+                    List<ShowTask> out = new ArrayList<>();
+                    for (ShowTask t : taskStore.values()) {
+                        if (t.getStatus() == want) {
+                            out.add(t);
+                        }
+                    }
+                    return out;
+                });
+        Mockito.when(showTaskRepository.findByStatus(Mockito.any(ShowStatus.class),
+                        Mockito.any(org.springframework.data.domain.Pageable.class)))
                 .thenAnswer(inv -> {
                     ShowStatus want = inv.getArgument(0);
                     List<ShowTask> out = new ArrayList<>();
@@ -246,7 +261,7 @@ class ShowControllerTest {
         createTask("表演1", formationId, List.of(1, 2, 3));
         createTask("表演2", formationId, List.of(4, 5, 6));
 
-        List<Map<String, Object>> tasks = controller.listTasks(null);
+        List<Map<String, Object>> tasks = controller.listTasks(null, null);
         assertThat(tasks).hasSize(2);
     }
 
@@ -257,7 +272,7 @@ class ShowControllerTest {
         String formationId = (String) formation.get("id");
         createTask("表演1", formationId, List.of(1, 2, 3));
 
-        List<Map<String, Object>> created = controller.listTasks("CREATED");
+        List<Map<String, Object>> created = controller.listTasks("CREATED", null);
         assertThat(created).hasSize(1);
         assertThat(created.get(0).get("status")).isEqualTo("CREATED");
     }
@@ -265,7 +280,7 @@ class ShowControllerTest {
     @Test
     @DisplayName("GET /tasks?status=INVALID 非法状态抛 BadRequestException")
     void listTasksInvalidStatus() {
-        assertThatThrownBy(() -> controller.listTasks("INVALID"))
+        assertThatThrownBy(() -> controller.listTasks("INVALID", null))
                 .isInstanceOf(BadRequestException.class);
     }
 

@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.mapping;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -28,4 +29,11 @@ public interface MappingTaskRepository extends JpaRepository<MappingTask, String
 
     /** 全局管理员视角：只按状态下推（无租户条件）。 */
     List<MappingTask> findByStatus(MappingTask.Status status);
+
+    List<MappingTask> findByTenantId(Integer tenantId, Pageable pageable);
+
+    List<MappingTask> findByTenantIdAndStatus(Integer tenantId, MappingTask.Status status,
+                                              Pageable pageable);
+
+    List<MappingTask> findByStatus(MappingTask.Status status, Pageable pageable);
 }

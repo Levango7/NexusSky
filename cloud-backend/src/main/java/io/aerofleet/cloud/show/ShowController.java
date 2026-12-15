@@ -215,10 +215,11 @@ public class ShowController {
         return taskSummary(task);
     }
 
-    @Operation(summary = "列出所有表演任务", description = "可按状态筛选")
+    @Operation(summary = "列出所有表演任务", description = "可按状态筛选（limit 缺省 200、上限 2000）")
     @GetMapping("/tasks")
     public List<Map<String, Object>> listTasks(
-            @RequestParam(value = "status", required = false) String status) {
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "limit", required = false) Integer limit) {
         ShowStatus filter = null;
         if (status != null && !status.isBlank()) {
             try {
@@ -227,7 +228,7 @@ public class ShowController {
                 throw new BadRequestException("invalid status: " + status);
             }
         }
-        List<ShowTask> tasks = taskService.listTasks(filter);
+        List<ShowTask> tasks = taskService.listTasks(filter, limit);
         List<Map<String, Object>> out = new ArrayList<>();
         for (ShowTask t : tasks) {
             out.add(taskSummary(t));

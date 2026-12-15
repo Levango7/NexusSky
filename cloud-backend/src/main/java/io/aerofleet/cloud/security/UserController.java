@@ -1,9 +1,11 @@
 package io.aerofleet.cloud.security;
 
+import io.aerofleet.cloud.api.ListLimits;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -16,6 +18,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
@@ -69,11 +72,13 @@ public class UserController {
      */
     @GetMapping
     @RequireRole(Role.ADMIN)
-    public ResponseEntity<List<Map<String, Object>>> listUsers() {
+    public ResponseEntity<List<Map<String, Object>>> listUsers(
+            @RequestParam(value = "limit", required = false) Integer limit) {
+        PageRequest page = PageRequest.of(0, ListLimits.clamp(limit));
         Integer tenantId = TenantContext.getEffectiveTenantId();
         List<UserEntity> users = (tenantId == null)
-                ? userRepository.findAll()
-                : userRepository.findByTenantId(tenantId);
+                ? userRepository.findAll(page).getContent()
+                : userRepository.findByTenantId(tenantId, page);
 
         List<Map<String, Object>> result = users.stream()
                 .map(this::toResponse)

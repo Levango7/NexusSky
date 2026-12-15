@@ -14,6 +14,7 @@ import io.aerofleet.cloud.orch.repository.ConditionTriggerRepository;
 import io.aerofleet.cloud.orch.repository.OrchestrationPlanRepository;
 import io.aerofleet.cloud.orch.repository.TaskStepRepository;
 import io.aerofleet.cloud.security.TenantContext;
+import io.aerofleet.cloud.api.ListLimits;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -25,6 +26,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -221,11 +224,23 @@ public class OrchestrationPlanService {
      */
     @Transactional(readOnly = true)
     public List<OrchestrationPlanEntity> listPlans() {
+        return listPlans(null);
+    }
+
+    /**
+     * 查询计划列表（HTTP 列表端点：limit 缺省 200、上限 2000）。
+     *
+     * @param limit 返回条数上限，null 走默认值
+     * @return 计划列表
+     */
+    @Transactional(readOnly = true)
+    public List<OrchestrationPlanEntity> listPlans(Integer limit) {
+        Pageable page = PageRequest.of(0, ListLimits.clamp(limit));
         Integer tenantId = TenantContext.getEffectiveTenantId();
         if (tenantId == null) {
-            return planRepository.findAll();
+            return planRepository.findAll(page).getContent();
         }
-        return planRepository.findByTenantId(tenantId);
+        return planRepository.findByTenantId(tenantId, page);
     }
 
     // ==================== 生命周期管理 ====================

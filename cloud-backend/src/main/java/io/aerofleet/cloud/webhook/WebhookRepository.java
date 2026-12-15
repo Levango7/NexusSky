@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.webhook;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
@@ -20,6 +21,9 @@ public interface WebhookRepository extends JpaRepository<WebhookEntity, Long> {
      * @return webhook 实体列表
      */
     List<WebhookEntity> findByTenantId(Integer tenantId);
+
+    /** 带 limit 的租户 webhook 列表（HTTP 列表端点用）。 */
+    List<WebhookEntity> findByTenantId(Integer tenantId, Pageable pageable);
 
     /**
      * 查找所有已启用且订阅了指定事件的 webhook。

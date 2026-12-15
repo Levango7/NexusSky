@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
@@ -83,10 +84,11 @@ public class OrchestrationController {
         return ResponseEntity.ok(result);
     }
 
-    /** 列出所有编排计划。 */
+    /** 列出所有编排计划（limit 缺省 200、上限 2000）。 */
     @GetMapping("/plans")
-    public ResponseEntity<List<OrchestrationPlanEntity>> listPlans() {
-        return ResponseEntity.ok(planService.listPlans());
+    public ResponseEntity<List<OrchestrationPlanEntity>> listPlans(
+            @RequestParam(value = "limit", required = false) Integer limit) {
+        return ResponseEntity.ok(planService.listPlans(limit));
     }
 
     /** 查询指定计划详情。 */

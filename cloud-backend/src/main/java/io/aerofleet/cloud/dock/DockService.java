@@ -1,8 +1,11 @@
 package io.aerofleet.cloud.dock;
 
+import io.aerofleet.cloud.api.ListLimits;
 import io.aerofleet.cloud.security.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Service;
@@ -165,7 +168,12 @@ public class DockService {
      * 的 OBSERVER 看到别人的机巢与位置。
      */
     public List<DockEntity> list() {
-        return listVisible();
+        return listVisible(null);
+    }
+
+    /** HTTP 列表端点：统一 limit（缺省 200、上限 2000）。 */
+    public List<DockEntity> list(Integer limit) {
+        return listVisible(limit);
     }
 
     /**
@@ -176,11 +184,17 @@ public class DockService {
      * {@code tenantId} 为 null 的「未归属」机巢对任何具体租户都不可见。
      */
     public List<DockEntity> listVisible() {
+        return listVisible(null);
+    }
+
+    /** 按租户域过滤并限制条数（HTTP 列表端点用）。 */
+    public List<DockEntity> listVisible(Integer limit) {
+        Pageable page = PageRequest.of(0, ListLimits.clamp(limit));
         String scope = scopeOf(TenantContext.getEffectiveTenantId());
         if (scope == null) {
-            return docks.findAll();
+            return docks.findAll(page).getContent();
         }
-        return docks.findByTenantIdOrderById(scope);
+        return docks.findByTenantIdOrderById(scope, page);
     }
 
     /**

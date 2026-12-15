@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.data.domain.Pageable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -88,10 +89,14 @@ class MappingTaskQueryPushdownTest {
     void tenantSessionWithStatusPushesBothDown() {
         TenantContext.setTenantId(7);
         when(taskRepository.findByTenantIdAndStatus(anyInt(), any())).thenReturn(List.of());
+        when(taskRepository.findByTenantIdAndStatus(anyInt(), any(), any(Pageable.class)))
+                .thenReturn(List.of());
 
-        controller.listTasks("PLANNING");
+        controller.listTasks("PLANNING", null);
 
-        verify(taskRepository).findByTenantIdAndStatus(7, MappingTask.Status.PLANNING);
+        verify(taskRepository).findByTenantIdAndStatus(org.mockito.ArgumentMatchers.eq(7),
+                org.mockito.ArgumentMatchers.eq(MappingTask.Status.PLANNING),
+                org.mockito.ArgumentMatchers.any(Pageable.class));
         verify(taskRepository, never()).findAll();
     }
 
@@ -100,10 +105,12 @@ class MappingTaskQueryPushdownTest {
     void tenantSessionWithoutStatusPushesTenantDown() {
         TenantContext.setTenantId(7);
         when(taskRepository.findByTenantId(anyInt())).thenReturn(List.of());
+        when(taskRepository.findByTenantId(anyInt(), any(Pageable.class))).thenReturn(List.of());
 
-        controller.listTasks(null);
+        controller.listTasks(null, null);
 
-        verify(taskRepository).findByTenantId(7);
+        verify(taskRepository).findByTenantId(org.mockito.ArgumentMatchers.eq(7),
+                org.mockito.ArgumentMatchers.any(Pageable.class));
         verify(taskRepository, never()).findAll();
     }
 
@@ -112,10 +119,13 @@ class MappingTaskQueryPushdownTest {
     void globalAdminWithStatusPushesStatusDown() {
         TenantContext.clear();
         when(taskRepository.findByStatus(any())).thenReturn(List.of());
+        when(taskRepository.findByStatus(any(), any(Pageable.class))).thenReturn(List.of());
 
-        controller.listTasks("PLANNING");
+        controller.listTasks("PLANNING", null);
 
-        verify(taskRepository).findByStatus(MappingTask.Status.PLANNING);
+        verify(taskRepository).findByStatus(
+                org.mockito.ArgumentMatchers.eq(MappingTask.Status.PLANNING),
+                org.mockito.ArgumentMatchers.any(Pageable.class));
         verify(taskRepository, never()).findAll();
     }
 
@@ -123,11 +133,13 @@ class MappingTaskQueryPushdownTest {
     @DisplayName("全局管理员 + 无状态：允许 findAll（本就无过滤条件）")
     void globalAdminWithoutStatusMayUseFindAll() {
         TenantContext.clear();
-        when(taskRepository.findAll()).thenReturn(new ArrayList<>(taskStore.values()));
+        when(taskRepository.findAll(any(Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(
+                        new ArrayList<>(taskStore.values())));
 
-        controller.listTasks(null);
+        controller.listTasks(null, null);
 
-        verify(taskRepository).findAll();
+        verify(taskRepository).findAll(org.mockito.ArgumentMatchers.any(Pageable.class));
         verify(taskRepository, never()).findByTenantId(anyInt());
     }
 
@@ -138,7 +150,8 @@ class MappingTaskQueryPushdownTest {
         createTask();
         createTask();
         // 下推桩：原样返回 store 里符合状态的（模拟 DB 按状态过滤）
-        when(taskRepository.findByTenantIdAndStatus(anyInt(), any())).thenAnswer(inv -> {
+        when(taskRepository.findByTenantIdAndStatus(anyInt(), any(), any(Pageable.class)))
+                .thenAnswer(inv -> {
             List<MappingTask> out = new ArrayList<>();
             for (MappingTask t : taskStore.values()) {
                 if (t.getStatus() == inv.getArgument(1)) {
@@ -148,7 +161,7 @@ class MappingTaskQueryPushdownTest {
             return out;
         });
 
-        List<Map<String, Object>> out = controller.listTasks("PLANNING");
+        List<Map<String, Object>> out = controller.listTasks("PLANNING", null);
 
         assertThat(out)
                 .as("两条同租户同状态任务都应返回")

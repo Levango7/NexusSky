@@ -29,6 +29,7 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -798,10 +799,11 @@ class OrchestrationPlanServiceTest {
         List<OrchestrationPlanEntity> plans = Arrays.asList(
                 buildPlan(1L, PlanStatus.DRAFT, "[1]"),
                 buildPlan(2L, PlanStatus.RUNNING, "[2]"));
-        when(planRepository.findAll()).thenReturn(plans);
+        when(planRepository.findAll(any(Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(plans));
 
         // Act
-        List<OrchestrationPlanEntity> result = service.listPlans();
+        List<OrchestrationPlanEntity> result = service.listPlans(null);
 
         // Assert
         assertEquals(2, result.size());

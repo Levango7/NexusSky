@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.delivery2;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -14,6 +15,9 @@ import java.util.List;
 public interface DeliveryTask2Repository extends JpaRepository<DeliveryTask2, String> {
 
     List<DeliveryTask2> findByTenantId(Integer tenantId);
+
+    /** 带 limit 的租户列表（HTTP 列表端点用）。 */
+    List<DeliveryTask2> findByTenantId(Integer tenantId, Pageable pageable);
 
     /**
      * 保留策略用：删除时间基准早于 {@code cutoff} 的全部行。

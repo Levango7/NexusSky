@@ -1,11 +1,14 @@
 package io.aerofleet.cloud.webhook;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.aerofleet.cloud.api.ListLimits;
 import io.aerofleet.cloud.security.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -163,17 +166,23 @@ public class WebhookService {
      * @return webhook 实体列表，若 repository 不可用则返回空列表
      */
     public List<WebhookEntity> list() {
+        return list(null);
+    }
+
+    /** HTTP 列表端点：统一 limit（缺省 200、上限 2000）。 */
+    public List<WebhookEntity> list(Integer limit) {
         if (webhookRepository == null) {
             log.warn("WebhookRepository not available, cannot list webhooks");
             return List.of();
         }
 
+        Pageable page = PageRequest.of(0, ListLimits.clamp(limit));
         Integer tenantId = TenantContext.getEffectiveTenantId();
         if (tenantId == null) {
             // 全局管理员：返回所有 webhook
-            return webhookRepository.findAll();
+            return webhookRepository.findAll(page).getContent();
         }
-        return webhookRepository.findByTenantId(tenantId);
+        return webhookRepository.findByTenantId(tenantId, page);
     }
 
     /**

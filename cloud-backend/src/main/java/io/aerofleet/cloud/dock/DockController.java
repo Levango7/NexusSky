@@ -65,8 +65,9 @@ public class DockController {
 
     @GetMapping
     @RequireRole(Role.OBSERVER)
-    public List<Map<String, Object>> list() {
-        return docks.list().stream().map(DockController::view).collect(Collectors.toList());
+    public List<Map<String, Object>> list(
+            @RequestParam(value = "limit", required = false) Integer limit) {
+        return docks.list(limit).stream().map(DockController::view).collect(Collectors.toList());
     }
 
     @GetMapping("/{id}")
