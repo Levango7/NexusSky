@@ -11,6 +11,7 @@ import {
   getInspectionPhotos,
 } from '../api.js'
 import { toArray, pick, fmtTime, POLL_MS } from '../utils/panelUtils.js'
+import { useConfirm } from './common/useConfirm.jsx'
 
 // 智能巡检面板（P1）
 // 任务创建 + 任务列表 + 任务详情 + 巡检报告 + 异常详情 + 行业预设模板
@@ -56,6 +57,7 @@ function severityColor(s) {
 
 
 export default function InspectionPanel() {
+  const [confirm, confirmDialog] = useConfirm()
   // ---- 任务列表 ----
   const [tasks, setTasks] = useState([])
   const [filterStatus, setFilterStatus] = useState('')  // 状态筛选
@@ -214,7 +216,12 @@ export default function InspectionPanel() {
 
   // ---- 中止任务 ----
   const handleAbort = useCallback(async (id) => {
-    if (!window.confirm(`确认中止巡检任务 #${id}？`)) return
+    if (!(await confirm({
+      title: '中止巡检任务',
+      message: `确认中止巡检任务 #${id}？`,
+      danger: true,
+      confirmText: '中止',
+    }))) return
     setAbortingId(id)
     setError(null)
     try {
@@ -580,6 +587,7 @@ export default function InspectionPanel() {
           )}
         </div>
       </div>
+      {confirmDialog}
     </div>
   )
 }

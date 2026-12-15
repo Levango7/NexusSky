@@ -4,6 +4,7 @@ import {
   listAgriSupply, createAgriSupply, updateAgriSupply, deleteAgriSupply,
   listEmergencyRoles, createEmergencyRole, updateEmergencyRole, deleteEmergencyRole,
 } from '../api.js'
+import { useConfirm } from './common/useConfirm.jsx'
 
 /**
  * 场景注册表管理面板（V43 三张表）：阳台落点 / 农资流水 / 应急节点角色。
@@ -66,6 +67,7 @@ function emptyForm() {
 }
 
 export default function ScenarioRegistryPanel() {
+  const [confirm, confirmDialog] = useConfirm()
   const [active, setActive] = useState(0)
   const [rows, setRows] = useState([])
   const [form, setForm] = useState(emptyForm)
@@ -133,7 +135,13 @@ export default function ScenarioRegistryPanel() {
 
   const remove = async (row) => {
     const id = row[resource.idKey]
-    if (!id || !window.confirm(`删除 ${resource.label} ${id}？`)) return
+    if (!id) return
+    if (!(await confirm({
+      title: `删除${resource.label}`,
+      message: `删除 ${resource.label} ${id}？`,
+      danger: true,
+      confirmText: '删除',
+    }))) return
     setBusy(true)
     try {
       await resource.remove(id)
@@ -230,6 +238,7 @@ export default function ScenarioRegistryPanel() {
           </tbody>
         </table>
       </div>
+      {confirmDialog}
     </div>
   )
 }

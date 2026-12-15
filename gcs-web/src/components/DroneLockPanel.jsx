@@ -7,6 +7,8 @@ import {
   clearLockState,
 } from '../api.js'
 import { fmtTime, toArray, POLL_MS, cardStyle, miniBtnStyle } from '../utils/panelUtils.js'
+import { useConfirm } from './common/useConfirm.jsx'
+import { usePrompt } from './common/usePrompt.jsx'
 
 // 无人机远程锁定/解锁面板（安全防盗功能）
 // 锁定状态总览 + 已锁定无人机列表 + 锁定操作表单 + 解锁操作 + 清除锁定记录
@@ -31,6 +33,8 @@ const ACTION_COLOR = {
 
 
 export default function DroneLockPanel() {
+  const [confirm, confirmDialog] = useConfirm()
+  const [prompt, promptDialog] = usePrompt()
   // ---- 状态 ----
   const [allStates, setAllStates] = useState([])       // 所有无人机锁定状态
   const [lockedList, setLockedList] = useState([])     // 已锁定无人机列表
@@ -129,12 +133,13 @@ export default function DroneLockPanel() {
   // ---- 解锁无人机 ----
   // 弹出 prompt 输入 unlockedBy，调用 unlockDrone(sysid, {unlockedBy})
   const handleUnlock = useCallback(async (sysid) => {
-    const unlockedBy = window.prompt(`解锁无人机 #${sysid}\n请输入解锁操作人(unlockedBy)：`, '')
+    const unlockedBy = await prompt({
+      title: `解锁无人机 #${sysid}`,
+      message: '请输入解锁操作人（unlockedBy）',
+      label: '解锁操作人',
+      required: true,
+    })
     if (unlockedBy == null) return // 用户点击取消
-    if (!String(unlockedBy).trim()) {
-      setError('解锁操作人(unlockedBy)不能为空')
-      return
-    }
     setError(null)
     try {
       await unlockDrone(sysid, { unlockedBy: String(unlockedBy).trim() })
@@ -148,9 +153,12 @@ export default function DroneLockPanel() {
   // ---- 清除锁定记录（管理操作）----
   // 确认提示后调用 clearLockState(sysid)
   const handleClear = useCallback(async (sysid) => {
-    if (!window.confirm(
-      `确认清除无人机 #${sysid} 的锁定记录？\n此为管理操作，将删除该无人机的锁定状态记录。`
-    )) return
+    if (!(await confirm({
+      title: '清除锁定记录',
+      message: `确认清除无人机 #${sysid} 的锁定记录？\n此为管理操作，将删除该无人机的锁定状态记录。`,
+      danger: true,
+      confirmText: '清除',
+    }))) return
     setError(null)
     try {
       await clearLockState(sysid)
@@ -406,6 +414,8 @@ export default function DroneLockPanel() {
           </div>
         </div>
       </div>
+      {confirmDialog}
+      {promptDialog}
     </div>
   )
 }

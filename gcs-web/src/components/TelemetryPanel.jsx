@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { battClass, fmtBattery } from '../utils/battery'
 import { normModeLabel } from '../utils/statusMeta'
+import { useConfirm } from './common/useConfirm.jsx'
 
 // 航空姿态仪（人工地平仪）：roll 旋转、pitch 平移，蓝上棕下
 function AttitudeIndicator({ roll = 0, pitch = 0 }) {
@@ -51,12 +52,18 @@ import { confirmText } from '../utils/flightSafety.js'
 export { confirmText }
 
 export default function TelemetryPanel({ drone, telemetry, onCommand }) {
+  const [confirm, confirmDialog] = useConfirm()
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState(null)
 
   const cmd = async (type, alt) => {
-    const prompt = confirmText(type, drone, alt)
-    if (prompt != null && !window.confirm(prompt)) return
+    const warning = confirmText(type, drone, alt)
+    if (warning != null && !(await confirm({
+      title: '飞行命令确认',
+      message: warning,
+      danger: true,
+      confirmText: '执行',
+    }))) return
     setBusy(true)
     setResult(null)
     try {
@@ -162,6 +169,7 @@ export default function TelemetryPanel({ drone, telemetry, onCommand }) {
           </div>
         )}
       </div>
+      {confirmDialog}
     </div>
   )
 }

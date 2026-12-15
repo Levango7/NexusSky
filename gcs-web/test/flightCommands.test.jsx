@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi } from 'vitest'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import TelemetryPanel from '../src/components/TelemetryPanel.jsx'
 // 文案实现只有一处：src/utils/flightSafety.js。组件路径的再导出另有一条断言钉住。
 import { confirmText } from '../src/utils/flightSafety.js'
@@ -16,17 +16,13 @@ const ARMED_AIRBORNE = { sysid: 7, mode: 'MISSION', armed: true }
 const ARMED_STANDBY = { sysid: 7, mode: 'STANDBY', armed: true }
 const STANDBY_LOCKED = { sysid: 7, mode: 'STANDBY', armed: false }
 
-let confirmSpy
-beforeEach(() => {
-  // 默认「确认」；各用例按需覆盖
-  confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-})
-afterEach(() => {
-  confirmSpy.mockRestore()
-})
-
 function clickButton(label) {
   fireEvent.click(screen.getByRole('button', { name: new RegExp(label) }))
+}
+
+function clickDialog(label) {
+  const dialog = screen.getByRole('dialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: new RegExp(label) }))
 }
 
 describe('confirmText — 需要二次确认的命令集', () => {
@@ -89,14 +85,13 @@ describe('TelemetryPanel — 点「取消」时命令不得下发', () => {
   ]
 
   for (const [label, type] of cases) {
-    it(`${label}（${type}）被取消时不调用 onCommand`, () => {
-      confirmSpy.mockReturnValue(false)
+    it(`${label}（${type}）被取消时不调用 onCommand`, async () => {
       const onCommand = vi.fn().mockResolvedValue({ status: 'ok', result: 'sent' })
       render(<TelemetryPanel drone={ARMED_AIRBORNE} telemetry={{}} onCommand={onCommand} />)
 
       clickButton(label)
+      await clickDialog('取消')
 
-      expect(confirmSpy).toHaveBeenCalledTimes(1)
       expect(onCommand).not.toHaveBeenCalled()
     })
   }
@@ -108,7 +103,7 @@ describe('TelemetryPanel — 点「取消」时命令不得下发', () => {
     fireEvent.click(screen.getByRole('button', { name: /返航/ }))
 
     await waitFor(() => expect(onCommand).toHaveBeenCalledWith('rtl', undefined))
-    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })
 
@@ -118,6 +113,7 @@ describe('TelemetryPanel — 点「确认」时命令照常下发', () => {
     render(<TelemetryPanel drone={ARMED_AIRBORNE} telemetry={{}} onCommand={onCommand} />)
 
     clickButton('急停')
+    await clickDialog('执行')
 
     await waitFor(() => expect(onCommand).toHaveBeenCalledWith('kill', undefined))
   })
@@ -127,6 +123,7 @@ describe('TelemetryPanel — 点「确认」时命令照常下发', () => {
     render(<TelemetryPanel drone={ARMED_LOCKED_SAFE_OBJ} telemetry={{}} onCommand={onCommand} />)
 
     clickButton('起飞')
+    await clickDialog('执行')
 
     await waitFor(() => expect(onCommand).toHaveBeenCalledWith('takeoff', 30))
   })
@@ -136,6 +133,7 @@ describe('TelemetryPanel — 点「确认」时命令照常下发', () => {
     render(<TelemetryPanel drone={ARMED_AIRBORNE} telemetry={{}} onCommand={onCommand} />)
 
     clickButton('上锁')
+    await clickDialog('执行')
 
     await waitFor(() => expect(onCommand).toHaveBeenCalledWith('disarm', undefined))
   })

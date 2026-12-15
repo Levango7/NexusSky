@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import Joystick from '../src/components/Joystick.jsx'
 
 vi.mock('../src/api.js', () => ({
@@ -14,14 +14,11 @@ import { api } from '../src/api.js'
 const AIRBORNE = { sysid: 7, mode: 'MISSION', armed: true }
 const ON_GROUND = { sysid: 7, mode: 'STANDBY', armed: true }
 
-let confirmSpy
 beforeEach(() => {
-  confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
   api.sendJoystick.mockClear()
   api.sendCommand.mockClear()
 })
 afterEach(() => {
-  confirmSpy.mockRestore()
   vi.useRealTimers()
 })
 
@@ -29,14 +26,18 @@ function clickDisarm() {
   fireEvent.click(screen.getByRole('button', { name: '上锁' }))
 }
 
+function clickDialog(label) {
+  const dialog = screen.getByRole('dialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: label }))
+}
+
 describe('Joystick — 上锁需要二次确认', () => {
   it('取消时不下发 disarm', () => {
-    confirmSpy.mockReturnValue(false)
     render(<Joystick drone={AIRBORNE} />)
 
     clickDisarm()
+    clickDialog('取消')
 
-    expect(confirmSpy).toHaveBeenCalledTimes(1)
     expect(api.sendCommand).not.toHaveBeenCalled()
   })
 
@@ -44,6 +45,7 @@ describe('Joystick — 上锁需要二次确认', () => {
     render(<Joystick drone={AIRBORNE} />)
 
     clickDisarm()
+    clickDialog('上锁')
 
     await vi.waitFor(() => expect(api.sendCommand).toHaveBeenCalledWith(7, 'disarm'))
   })
@@ -51,16 +53,16 @@ describe('Joystick — 上锁需要二次确认', () => {
   it('空中上锁的警告文案点名当前 mode', () => {
     render(<Joystick drone={AIRBORNE} />)
     clickDisarm()
-    const prompt = confirmSpy.mock.calls[0][0]
-    expect(prompt).toContain('Drone-7')
-    expect(prompt).toContain('MISSION')
-    expect(prompt).toContain('空中')
+    const text = screen.getByRole('dialog').textContent
+    expect(text).toContain('Drone-7')
+    expect(text).toContain('MISSION')
+    expect(text).toContain('空中')
   })
 
   it('地面上锁的文案不含空中警告', () => {
     render(<Joystick drone={ON_GROUND} />)
     clickDisarm()
-    expect(confirmSpy.mock.calls[0][0]).not.toContain('空中')
+    expect(screen.getByRole('dialog').textContent).not.toContain('空中')
   })
 
   it('未解锁时上锁按钮禁用，点不到', () => {
@@ -76,7 +78,6 @@ describe('Joystick — 上锁需要二次确认', () => {
    */
   it('取消上锁不会掐断正在进行的摇杆发送循环', async () => {
     vi.useFakeTimers()
-    confirmSpy.mockReturnValue(false)
     render(<Joystick drone={AIRBORNE} />)
 
     const pad = document.querySelector('.joypad')
@@ -89,6 +90,7 @@ describe('Joystick — 上锁需要二次确认', () => {
 
     // 按住不放的过程中点了「上锁」又取消
     clickDisarm()
+    clickDialog('取消')
     expect(api.sendCommand).not.toHaveBeenCalled()
 
     // 关键断言：循环没被停掉——再推进一个周期仍有新帧

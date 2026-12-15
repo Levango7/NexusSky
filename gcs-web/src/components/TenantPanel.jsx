@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { api } from '../api.js'
 import { fmtTime, toArray } from '../utils/panelUtils.js'
+import { useConfirm } from './common/useConfirm.jsx'
 
 // 租户管理面板
 // 列出所有租户 + 创建/编辑/删除租户
@@ -8,6 +9,7 @@ import { fmtTime, toArray } from '../utils/panelUtils.js'
 
 
 export default function TenantPanel() {
+  const [confirm, confirmDialog] = useConfirm()
   const [tenants, setTenants] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -79,7 +81,12 @@ export default function TenantPanel() {
   }
 
   const handleDelete = async (id) => {
-    if (!window.confirm('确认删除该租户？删除后不可恢复。')) return
+    if (!(await confirm({
+      title: '删除租户',
+      message: '确认删除该租户？删除后不可恢复。',
+      danger: true,
+      confirmText: '删除',
+    }))) return
     setError(null)
     try {
       await api.deleteTenant(id)
@@ -275,6 +282,7 @@ export default function TenantPanel() {
         </table>
         </div>
       )}
+      {confirmDialog}
     </div>
   )
 }
