@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { api, getCurrentUser } from '../api.js'
 import { fmtTime, toArray } from '../utils/panelUtils.js'
+import { useConfirm } from './common/useConfirm.jsx'
 
 // 用户管理面板
 // 列出用户 + 创建/编辑/删除用户
@@ -21,6 +22,7 @@ const ROLE_COLORS = {
 
 
 export default function UserPanel() {
+  const [confirm, confirmDialog] = useConfirm()
   const [users, setUsers] = useState([])
   const [tenants, setTenants] = useState([])
   const [loading, setLoading] = useState(true)
@@ -104,7 +106,12 @@ export default function UserPanel() {
       setError('不能删除当前登录用户')
       return
     }
-    if (!window.confirm(`确认删除用户 "${username}"？删除后不可恢复。`)) return
+    if (!(await confirm({
+      title: '删除用户',
+      message: `确认删除用户 "${username}"？删除后不可恢复。`,
+      danger: true,
+      confirmText: '删除',
+    }))) return
     setError(null)
     try {
       await api.deleteUser(id)
@@ -363,6 +370,7 @@ export default function UserPanel() {
         </table>
         </div>
       )}
+      {confirmDialog}
     </div>
   )
 }

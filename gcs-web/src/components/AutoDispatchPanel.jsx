@@ -15,6 +15,7 @@ import {
   broadcastVoice,
 } from '../api.js'
 import { toArray, pick, fmtTime, POLL_MS } from '../utils/panelUtils.js'
+import { useConfirm } from './common/useConfirm.jsx'
 
 // 自动出警面板（P0）
 // 自动出警配置 + 手动触发出警 + 出警历史 + 进行中任务 + 视频流管理 + 语音对讲
@@ -40,6 +41,7 @@ function statusMeta(s) {
 }
 
 export default function AutoDispatchPanel() {
+  const [confirm, confirmDialog] = useConfirm()
   // ---- 出警配置 ----
   // config = 服务端回填的真值（L120 加载、L140 保存成功后），configEditing 只是表单编辑缓冲。
   // 键名取自后端 AutoDispatchController.configToMap 的权威清单（6 个）。
@@ -175,7 +177,12 @@ export default function AutoDispatchPanel() {
 
   // ---- 中止出警 ----
   const handleAbort = useCallback(async (dispatchId) => {
-    if (!window.confirm(`确认中止出警任务 #${dispatchId}？`)) return
+    if (!(await confirm({
+      title: '中止出警',
+      message: `确认中止出警任务 #${dispatchId}？`,
+      danger: true,
+      confirmText: '中止',
+    }))) return
     setAbortingId(dispatchId)
     setError(null)
     try {
@@ -626,6 +633,7 @@ export default function AutoDispatchPanel() {
           </div>
         </div>
       </div>
+      {confirmDialog}
     </div>
   )
 }

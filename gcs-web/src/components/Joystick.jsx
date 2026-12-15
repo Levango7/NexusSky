@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react'
 import { api } from '../api.js'
 import { confirmText } from '../utils/flightSafety.js'
+import { useConfirm } from './common/useConfirm.jsx'
 
 // 偏航瞬时按钮的发送值：MANUAL_CONTROL.r 后端校验范围 [-1000,1000]，取 ±400
 const YAW_RATE = 400
@@ -10,6 +11,7 @@ const YAW_RATE = 400
 // 交互：Pointer Events 统一鼠标/触摸/笔输入，按住期间 setPointerCapture（拖出边界仍持续跟踪），
 // touch-action:none 阻止触摸滚动劫持；偏航为一对瞬时按钮（按住即转、松开 r 归 0）。
 export default function Joystick({ drone }) {
+  const [confirm, confirmDialog] = useConfirm()
   const [stick, setStick] = useState({ x: 0, y: 0 })
   const [throttle, setThrottle] = useState(500)
   const [yawHeld, setYawHeld] = useState(0) // 仅用于按钮高亮；发送值以 yawRef 为准（同步可读，避免渲染滞后）
@@ -102,7 +104,12 @@ export default function Joystick({ drone }) {
     // 二次确认必须在**停发之前**：否则用户点「取消」会留下
     // sendingRef=false 且没有下发上锁——摇杆变成死区而飞机仍在飞。
     // 这是 2026-10-01 加确认时最容易踩的顺序坑。
-    if (!window.confirm(confirmText('disarm', drone))) return
+    if (!(await confirm({
+      title: '上锁确认',
+      message: confirmText('disarm', drone),
+      danger: true,
+      confirmText: '上锁',
+    }))) return
 
     sendingRef.current = false
     if (timerRef.current) clearTimeout(timerRef.current)
@@ -190,6 +197,7 @@ export default function Joystick({ drone }) {
           </button>
         </div>
       </div>
+      {confirmDialog}
     </div>
   )
 }

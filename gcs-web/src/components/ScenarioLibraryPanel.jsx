@@ -12,6 +12,7 @@ import {
   getScenarioDrillHistory,
 } from '../api.js'
 import { toArray, pick, fmtTime, POLL_MS } from '../utils/panelUtils.js'
+import { useConfirm } from './common/useConfirm.jsx'
 
 // 应急场景库面板（P1）
 // 场景模板列表 + 模板详情 + 一键启动 + 进行中场景 + 场景历史 + 演练模式
@@ -46,6 +47,7 @@ function launchStatusMeta(s) {
 
 
 export default function ScenarioLibraryPanel() {
+  const [confirm, confirmDialog] = useConfirm()
   // ---- 模板列表 ----
   const [templates, setTemplates] = useState([])
   const [filterType, setFilterType] = useState('')  // 灾害类型筛选
@@ -170,7 +172,12 @@ export default function ScenarioLibraryPanel() {
 
   // ---- 中止场景 ----
   const handleAbort = useCallback(async (launchId) => {
-    if (!window.confirm(`确认中止场景 #${launchId}？`)) return
+    if (!(await confirm({
+      title: '中止场景',
+      message: `确认中止场景 #${launchId}？`,
+      danger: true,
+      confirmText: '中止',
+    }))) return
     setAbortingId(launchId)
     setError(null)
     try {
@@ -506,6 +513,7 @@ export default function ScenarioLibraryPanel() {
           )}
         </div>
       </div>
+      {confirmDialog}
     </div>
   )
 }
