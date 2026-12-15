@@ -161,6 +161,11 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/js
   不再把整天数据取回内存再截尾）
 - 保留: `aerofleet.flightlog.retention-days`（默认 30）每天 03:30 由 `FlightLogRetentionJob`
   删除更早的 `flight_log` 行与 JSONL 文件；`<=0` 关闭清理
+- 冷归档（默认开启）: 删除前先把 `timestamp < cutoff` 的行导出为 CSV.gz + 清单
+  （`FlightLogArchiveService`），校验通过才删；开关 `aerofleet.flightlog.archive.enabled`
+  （`false` 退回直接删、不归档）、目录 `aerofleet.flightlog.archive.dir`
+  （默认 `./flight-logs/archive`）、游标批大小 `aerofleet.flightlog.archive.fetch-size`（默认 1000）。
+  归档文件可用 `scripts/flight-log-archive-restore.py` 回灌（校验 sha256 → COPY → 行数核对）
 
 **GET /api/v1/flightlog/track**
 - 查询参数: `day` (String, 可选, 默认今天), `sysid` (int, 必填),

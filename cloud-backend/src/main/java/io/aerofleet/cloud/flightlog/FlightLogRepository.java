@@ -98,4 +98,31 @@ public interface FlightLogRepository extends JpaRepository<FlightLogEntity, Long
     @Transactional
     @Query("delete from FlightLogEntity e where e.timestamp < :cutoff")
     int deleteOlderThan(@Param("cutoff") Instant cutoff);
+
+    /**
+     * 冷归档前的行数核对：与归档清单里的 {@code rows} 比对，不一致就不许删。
+     * <p>
+     * 这是一次全量索引计数，千万行级约 1–2 秒，每天一次可接受——用这点时间换
+     * "删的行一定在文件里"是划算的。
+     */
+    @Query("select count(e) from FlightLogEntity e where e.timestamp < :cutoff")
+    long countByTimestampBefore(@Param("cutoff") Instant cutoff);
+
+    /**
+     * 只删除**已归档**范围内的行：{@code id <= maxId} 圈定本次落盘的最大 id，
+     * {@code timestamp < cutoff} 保持与归档查询同一谓词。
+     * <p>
+     * 为什么不直接 {@link #deleteOlderThan(Instant)}：归档之后若有补采/时钟回拨的行
+     * 以更小的 timestamp 写入，它的 id 更大、不在本次文件里，按时间删会把它一起删掉；
+     * 按 id 上界删则它留到下一轮归档。反过来，{@code id <= maxId} 但时间已过 cutoff 的行
+     * （时钟前跳）不会被删——下次归档也轮不到它，这正是"宁可留、不可丢"。
+     *
+     * @param maxId  本次归档的最大 id（含）
+     * @param cutoff 归档截止时刻（不含）
+     * @return 删除行数
+     */
+    @Modifying
+    @Transactional
+    @Query("delete from FlightLogEntity e where e.id <= :maxId and e.timestamp < :cutoff")
+    int deleteArchived(@Param("maxId") long maxId, @Param("cutoff") Instant cutoff);
 }

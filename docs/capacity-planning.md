@@ -72,9 +72,26 @@
   转 smallint，同数据集 heap 148.5 → 116.8 B/行（**-21%**）。但 `ALTER COLUMN TYPE` 会重写整表
   并持 ACCESS EXCLUSIVE 锁，500 GB 上要小时级停机——只能搭分区切换的顺风车，不能做成自动迁移。
 
-**冷数据外置（未实施，仅有压缩比实测）**：把过期分区导出成文本再压，
-zlib-6 约 **3.9×**（更真实的 baseline 数据 30.6 B/行）、zlib-9 4.2×；lzma 23.8× 属于
-高重复合成数据偏乐观，不要照搬。对象存储冷层可作为分区 `DROP` 前的最后一步。
+**冷数据外置（已实现，2026-12-15 实测）**：`FlightLogArchiveService` 在保留任务删除前，把
+`timestamp < cutoff` 的行流式导出成 CSV.gz + 清单（sha256、行数、时间范围、列名、maxId）；
+`FlightLogRetentionJob` 只有在校验通过且 `countByTimestampBefore == 归档行数` 时才按
+`id <= maxId AND timestamp < cutoff` 范围删除——归档失败、行数不符、删除异常一律**不删**
+（fail-closed），不再有"删完才发现没备份"的窗口。
+
+PG 15.19 实测 986,953 行（19 列，`ORDER BY id` 流式游标，fetch 1000）：
+
+| 步骤 | 实测 |
+|---|---|
+| 导出 CSV.gz（含 sha256 自校验） | **6.88 s**，**143,374 行/s** |
+| 体积 | gz **11.2 MB**（纯 CSV 115.7 MB，**10.4×**）；同批数据在表里占 202 MB，gz 约为 **1/18** |
+| 回灌 `COPY FROM STDIN (FORMAT csv, HEADER true)` | **4.03 s** |
+| 回灌正确性 | 与源表逐行 `EXCEPT` 双向比对 **0 / 0** 差异；行数与清单一致 |
+
+注意：这份合成数据 text 列为空，10.4× 比 2026-12-15 早先 3.9× 的 baseline 偏乐观，
+真实数据（含 text/告警描述）应按 4–6× 估算。前面的压缩比与分区 `DROP` 并不冲突：
+对象存储冷层可作为分区 `DROP` 前的最后一步，CSV.gz 归档则覆盖"保留期到了但还想能查"的场景。
+回灌工具：`scripts/flight-log-archive-restore.py`（校验摘要 → COPY → 行数核对 → 推进 id 序列，
+默认灌 `flight_log`，排查历史航迹建议 `--table flight_log_archive_import --create-table` 先灌临时表）。
 
 ## 4. 分库分表设计
 
