@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
+import { clickableProps } from './common/a11y'
 import { getAuthToken } from '../api.js'
 
 const POLL_MS = 2000
@@ -164,6 +165,8 @@ export default function RidPanel() {
                 }}
               >
                 <div
+                  {...clickableProps(() => setExpandedSysid(isExpanded ? null : rid.sysid))}
+                  aria-expanded={isExpanded}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -171,7 +174,6 @@ export default function RidPanel() {
                     padding: '10px 12px',
                     cursor: 'pointer',
                   }}
-                  onClick={() => setExpandedSysid(isExpanded ? null : rid.sysid)}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <div

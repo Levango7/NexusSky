@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { clickableProps } from './common/a11y'
 import {
   getScenarioTemplates,
   getScenarioTemplate,
@@ -297,7 +298,8 @@ export default function ScenarioLibraryPanel() {
                   return (
                     <div
                       key={tid}
-                      onClick={() => setSelectedTemplate((prev) => (prev === tid ? null : tid))}
+                      {...clickableProps(() => setSelectedTemplate((prev) => (prev === tid ? null : tid)))}
+                      aria-pressed={isSel}
                       style={{
                         padding: '6px 10px', borderBottom: '1px solid var(--line-2)', cursor: 'pointer',
                         background: isSel ? 'var(--bg-3, var(--bg-1))' : 'transparent',

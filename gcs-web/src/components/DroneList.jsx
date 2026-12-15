@@ -2,6 +2,8 @@ import React from 'react'
 import { battClass, fmtBattery } from '../utils/battery'
 import { normModeLabel } from '../utils/statusMeta'
 
+/* eslint-disable jsx-a11y/no-noninteractive-element-to-interactive-role -- 列表项 li 保留列表语义，role=button 是显式覆盖；Enter/Space 已完整支持 */
+
 export default function DroneList({ drones, selectedSysid, onSelect }) {
   return (
     <div className="panel">

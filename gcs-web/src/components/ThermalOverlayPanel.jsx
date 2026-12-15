@@ -115,8 +115,9 @@ export default function ThermalOverlayPanel() {
       </div>
 
       <div style={{ display: 'flex', gap: 12, marginBottom: 12, alignItems: 'center' }}>
-        <label style={{ fontSize: 12, color: 'var(--dim)' }}>温度阈值告警（tempMax ≥）</label>
+        <label htmlFor="thermal-temp-threshold" style={{ fontSize: 12, color: 'var(--dim)' }}>温度阈值告警（tempMax ≥）</label>
         <input
+          id="thermal-temp-threshold"
           type="range"
           min={30}
           max={80}

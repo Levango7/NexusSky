@@ -364,7 +364,7 @@ body {
   padding: 9px 11px 8px;
   position: relative; overflow: hidden;
 }
-.hud-cell label { display: block; font-size: 10px; color: var(--dim); letter-spacing: 1px; margin-bottom: 3px; }
+.hud-cell label, .hud-cell .metric-label { display: block; font-size: 10px; color: var(--dim); letter-spacing: 1px; margin-bottom: 3px; }
 .hud-cell b { font-family: var(--mono); font-size: 17px; font-weight: 600; letter-spacing: -.3px; }
 .hud-cell .unit { font-size: 10px; color: var(--dim); margin-left: 2px; }
 .hud-cell.hl { border-color: rgba(0, 212, 255, .4); background: linear-gradient(180deg, rgba(0,212,255,.07), var(--panel)); }
@@ -380,7 +380,7 @@ body {
   flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
   padding: 5px 8px; text-align: center;
 }
-.attitude-strip label { display: block; font-size: 9.5px; color: var(--dim); letter-spacing: 1px; }
+.attitude-strip label, .attitude-strip .metric-label { display: block; font-size: 9.5px; color: var(--dim); letter-spacing: 1px; }
 .attitude-strip b { font-family: var(--mono); font-size: 13px; font-weight: 600; }
 
 /* 姿态仪（SVG，roll/pitch 可视化） */
@@ -391,7 +391,7 @@ body {
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
   padding: 6px 10px; min-width: 76px;
 }
-.mini-cell label { display: block; font-size: 9.5px; color: var(--dim); letter-spacing: 1px; }
+.mini-cell label, .mini-cell .metric-label { display: block; font-size: 9.5px; color: var(--dim); letter-spacing: 1px; }
 .mini-cell b { font-family: var(--mono); font-size: 14px; font-weight: 600; }
 
 .btn.kill { border-color: rgba(255, 93, 93, .5); color: var(--crit); background: var(--crit-dim); }
@@ -590,7 +590,7 @@ body {
   padding: 8px 10px;
   text-align: center;
 }
-.db-sum-cell label {
+.db-sum-cell label, .db-sum-cell .metric-label {
   display: block; font-size: 9.5px; color: var(--dim);
   letter-spacing: 1.2px; margin-bottom: 3px; text-transform: uppercase;
 }
@@ -641,7 +641,7 @@ body {
   display: flex; align-items: center; gap: 8px;
   font-size: 11.5px;
 }
-.db-row label { font-size: 10px; color: var(--dim); letter-spacing: .8px; width: 36px; flex: none; }
+.db-row label, .db-row .metric-label { font-size: 10px; color: var(--dim); letter-spacing: .8px; width: 36px; flex: none; }
 .db-row b { font-weight: 600; }
 
 .db-batt-bar {
@@ -1061,7 +1061,7 @@ body {
   border: 1px solid var(--line); border-radius: 10px;
   padding: 9px 12px; min-width: 0;
 }
-.stat-cell label {
+.stat-cell label, .stat-cell .metric-label {
   display: block; font-size: 10px; color: var(--dim);
   letter-spacing: 1.2px; text-transform: uppercase; margin-bottom: 4px;
 }

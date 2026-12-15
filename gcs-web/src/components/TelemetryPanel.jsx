@@ -92,32 +92,32 @@ export default function TelemetryPanel({ drone, telemetry, onCommand }) {
       <div className="panel-body">
         <div className="hud-hero">
           <div className="hud-cell hl">
-            <label>相对高度 ALT</label>
+            <span className="metric-label">相对高度 ALT</span>
             <b>{t.relativeAlt != null ? t.relativeAlt.toFixed(1) : '--'}</b>
             <span className="unit">m</span>
           </div>
           <div className="hud-cell hl">
-            <label>地速 GS</label>
+            <span className="metric-label">地速 GS</span>
             <b>{gs != null ? gs.toFixed(1) : '--'}</b>
             <span className="unit">m/s</span>
           </div>
           <div className="hud-cell">
-            <label>航向 HDG</label>
+            <span className="metric-label">航向 HDG</span>
             <b>{hdg != null ? Math.round(hdg) : '--'}</b>
             <span className="unit">°</span>
           </div>
           <div className="hud-cell">
-            <label>电量 BAT</label>
+            <span className="metric-label">电量 BAT</span>
             <b className={battClass(t.battery)}>{fmtBattery(t.battery, false)}</b>
             <span className="unit">%</span>
           </div>
           <div className="hud-cell">
-            <label>电压 V</label>
+            <span className="metric-label">电压 V</span>
             <b>{t.voltage != null ? (t.voltage / 1000).toFixed(1) : '--'}</b>
             <span className="unit">V</span>
           </div>
           <div className="hud-cell">
-            <label>爬升率 VS</label>
+            <span className="metric-label">爬升率 VS</span>
             <b>{t.climb != null ? t.climb.toFixed(1) : '--'}</b>
             <span className="unit">m/s</span>
           </div>
@@ -127,16 +127,16 @@ export default function TelemetryPanel({ drone, telemetry, onCommand }) {
           <AttitudeIndicator roll={t.roll} pitch={t.pitch} />
           <div className="att-side">
             <div className={`mini-cell ${t.gpsHealthy === false ? 'cell-crit' : ''}`}>
-              <label>卫星</label>
+              <span className="metric-label">卫星</span>
               <b className={t.gpsHealthy === false ? 'batt-crit' : ''}>{t.satellites ?? '--'}</b>
             </div>
-            <div className="mini-cell"><label>航点</label><b>{t.missionSeq != null && t.missionTotal != null ? `${t.missionSeq}/${t.missionTotal}` : '--'}</b></div>
-            <div className="mini-cell"><label>油门</label><b>{t.throttle != null ? t.throttle : '--'}</b></div>
+            <div className="mini-cell"><span className="metric-label">航点</span><b>{t.missionSeq != null && t.missionTotal != null ? `${t.missionSeq}/${t.missionTotal}` : '--'}</b></div>
+            <div className="mini-cell"><span className="metric-label">油门</span><b>{t.throttle != null ? t.throttle : '--'}</b></div>
             {/* 飞行阶段真值（EXTENDED_SYS_STATE）：null = 未定义/尚未上报，一律「未知」，不冒充状态 */}
-            <div className="mini-cell"><label>阶段</label><b>{t.landedStateName ?? '未知'}</b></div>
-            <div className="mini-cell"><label>固件</label><b>{t.firmwareVersion ?? '--'}</b></div>
+            <div className="mini-cell"><span className="metric-label">阶段</span><b>{t.landedStateName ?? '未知'}</b></div>
+            <div className="mini-cell"><span className="metric-label">固件</span><b>{t.firmwareVersion ?? '--'}</b></div>
             <div className="mini-cell">
-              <label>链路</label>
+              <span className="metric-label">链路</span>
               <SignalBars dbm={t.rssiDbm} />
             </div>
           </div>

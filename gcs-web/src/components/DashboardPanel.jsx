@@ -85,24 +85,24 @@ function DroneCard({ drone, onSelect }) {
       </div>
       <div className="db-card-body">
         <div className="db-row">
-          <label>电量</label>
+          <span className="metric-label">电量</span>
           <BattBar value={batt} />
           <b className={`mono ${battClass(batt)}`}>{fmtBattery(batt)}</b>
         </div>
         <div className="db-row">
-          <label>高度</label>
+          <span className="metric-label">高度</span>
           <b className="mono">{alt != null ? `${alt.toFixed(1)} m` : '--'}</b>
         </div>
         <div className="db-row">
-          <label>地速</label>
+          <span className="metric-label">地速</span>
           <b className="mono">{spd != null ? `${spd.toFixed(1)} m/s` : '--'}</b>
         </div>
         <div className="db-row">
-          <label>航向</label>
+          <span className="metric-label">航向</span>
           <HdgArrow heading={hdg} />
         </div>
         <div className="db-row">
-          <label>GPS</label>
+          <span className="metric-label">GPS</span>
           <span className={`db-gps ${gpsOk ? 'ok' : 'bad'}`}>
             <i className="dotp" />
             {gpsOk ? '正常' : '降级'}
@@ -148,26 +148,26 @@ export default function DashboardPanel({ drones, onSelect }) {
         {/* 顶部汇总栏 */}
         <div className="db-summary">
           <div className="db-sum-cell">
-            <label>在线 / 总数</label>
+            <span className="metric-label">在线 / 总数</span>
             <b className="mono">
               <span style={{ color: OK }}>{summary.online}</span>
               <span className="dim"> / {summary.total}</span>
             </b>
           </div>
           <div className="db-sum-cell">
-            <label>平均电量</label>
+            <span className="metric-label">平均电量</span>
             <b className={`mono ${battClass(summary.avgBatt)}`}>
               {summary.avgBatt != null ? `${summary.avgBatt.toFixed(0)}%` : '--'}
             </b>
           </div>
           <div className="db-sum-cell">
-            <label>最高高度</label>
+            <span className="metric-label">最高高度</span>
             <b className="mono" style={{ color: CYAN }}>
               {summary.maxAlt != null ? `${summary.maxAlt.toFixed(0)} m` : '--'}
             </b>
           </div>
           <div className="db-sum-cell">
-            <label>告警数</label>
+            <span className="metric-label">告警数</span>
             <b className="mono" style={{ color: summary.alerts > 0 ? CRIT : 'var(--text)' }}>
               {summary.alerts}
             </b>

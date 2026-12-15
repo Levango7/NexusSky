@@ -298,8 +298,9 @@ export default function LinkQualityPanel() {
 
       <div style={{ display: 'flex', gap: 12, marginBottom: 12 }}>
         <div style={{ flex: 1 }}>
-          <label style={{ fontSize: 11, color: 'var(--dim)', display: 'block', marginBottom: 4 }}>选择无人机（真实链路质量口径）</label>
+          <label htmlFor="link-quality-drone-select" style={{ fontSize: 11, color: 'var(--dim)', display: 'block', marginBottom: 4 }}>选择无人机（真实链路质量口径）</label>
           <select
+            id="link-quality-drone-select"
             value={current?.sysid ?? ''}
             onChange={(e) => setSelectedSysid(Number(e.target.value))}
             style={{ width: '100%', padding: '6px 8px', fontSize: 12, background: 'var(--card)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: 4 }}
@@ -497,13 +498,14 @@ export default function LinkQualityPanel() {
 
 function SliderRow({ label, value, min, max, step, disabled, onChange, display }) {
   return (
-    <label style={{ display: 'block', fontSize: 11, color: 'var(--dim)' }}>
+    <div style={{ display: 'block', fontSize: 11, color: 'var(--dim)' }}>
       <span style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
         <span>{label}</span>
         <span className="mono" style={{ color: disabled ? 'var(--dim)' : 'var(--text)' }}>{display}</span>
       </span>
       <input
         type="range"
+        aria-label={label}
         min={min}
         max={max}
         step={step}
@@ -512,6 +514,6 @@ function SliderRow({ label, value, min, max, step, disabled, onChange, display }
         onChange={(e) => onChange(Number(e.target.value))}
         style={{ width: '100%', accentColor: '#00d4ff' }}
       />
-    </label>
+    </div>
   )
 }

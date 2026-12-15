@@ -156,8 +156,9 @@ export default function TenantPanel() {
           </h3>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>名称</label>
+              <label htmlFor="tenant-name" style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>名称</label>
               <input
+                id="tenant-name"
                 type="text"
                 value={formName}
                 onChange={(e) => setFormName(e.target.value)}
@@ -170,8 +171,9 @@ export default function TenantPanel() {
               />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>编码</label>
+              <label htmlFor="tenant-code" style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>编码</label>
               <input
+                id="tenant-code"
                 type="text"
                 value={formCode}
                 onChange={(e) => setFormCode(e.target.value)}
@@ -185,8 +187,9 @@ export default function TenantPanel() {
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12 }}>
-            <label style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>启用状态</label>
+            <label htmlFor="tenant-enabled" style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>启用状态</label>
             <input
+              id="tenant-enabled"
               type="checkbox"
               checked={formEnabled}
               onChange={(e) => setFormEnabled(e.target.checked)}

@@ -168,8 +168,9 @@ export default function HardwarePanel({ drones = [] }) {
           </div>
           <div className="panel-body">
             <div style={{ marginBottom: 10 }}>
-              <label style={labelStyle}>目标无人机 sysid</label>
+              <label htmlFor="hardware-sysid" style={labelStyle}>目标无人机 sysid</label>
               <select
+                id="hardware-sysid"
                 style={inputStyle}
                 value={sysid ?? ''}
                 onChange={(e) => setSysid(e.target.value ? Number(e.target.value) : null)}
@@ -215,8 +216,8 @@ export default function HardwarePanel({ drones = [] }) {
               }}
             >
               <div style={{ gridColumn: '1 / -1' }}>
-                <label style={labelStyle}>扫描模式</label>
-                <select style={inputStyle} value={radarForm.mode} onChange={updRadar('mode')}>
+                <label htmlFor="radar-mode" style={labelStyle}>扫描模式</label>
+                <select id="radar-mode" style={inputStyle} value={radarForm.mode} onChange={updRadar('mode')}>
                   {RADAR_MODES.map((m) => (
                     <option key={m} value={m}>
                       {m}
@@ -225,8 +226,9 @@ export default function HardwarePanel({ drones = [] }) {
                 </select>
               </div>
               <div>
-                <label style={labelStyle}>方位角起始 (°)</label>
+                <label htmlFor="radar-az-start" style={labelStyle}>方位角起始 (°)</label>
                 <input
+                  id="radar-az-start"
                   style={inputStyle}
                   type="number"
                   min="0"
@@ -236,8 +238,9 @@ export default function HardwarePanel({ drones = [] }) {
                 />
               </div>
               <div>
-                <label style={labelStyle}>方位角终止 (°)</label>
+                <label htmlFor="radar-az-end" style={labelStyle}>方位角终止 (°)</label>
                 <input
+                  id="radar-az-end"
                   style={inputStyle}
                   type="number"
                   min="0"
@@ -247,8 +250,9 @@ export default function HardwarePanel({ drones = [] }) {
                 />
               </div>
               <div style={{ gridColumn: '1 / -1' }}>
-                <label style={labelStyle}>扫描周期 (s)</label>
+                <label htmlFor="radar-period" style={labelStyle}>扫描周期 (s)</label>
                 <input
+                  id="radar-period"
                   style={inputStyle}
                   type="number"
                   min="0.1"

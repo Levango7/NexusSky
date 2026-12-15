@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { clickableProps } from './common/a11y'
 import {
   createShowFormation,
   listShowFormations,
@@ -299,7 +300,8 @@ export default function ShowPanel() {
                   return (
                     <div
                       key={fid != null ? fid : `formation-${i}`}
-                      onClick={() => setSelectedFormationId(fid)}
+                      {...clickableProps(() => setSelectedFormationId(fid))}
+                      aria-pressed={isSel}
                       style={{
                         padding: '6px 10px', borderBottom: '1px solid var(--line-2)', cursor: 'pointer',
                         background: isSel ? 'var(--bg-3, var(--bg-1))' : 'transparent',
@@ -411,7 +413,8 @@ export default function ShowPanel() {
                   return (
                     <div
                       key={tid != null ? tid : `task-${i}`}
-                      onClick={() => setSelectedTaskId(tid)}
+                      {...clickableProps(() => setSelectedTaskId(tid))}
+                      aria-pressed={isSel}
                       style={{
                         padding: '6px 10px', borderBottom: '1px solid var(--line-2)', cursor: 'pointer',
                         background: isSel ? 'var(--bg-3, var(--bg-1))' : 'transparent',

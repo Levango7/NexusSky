@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { clickableProps } from './common/a11y'
 import {
   createInspectionTask,
   listInspectionTasks,
@@ -266,7 +267,7 @@ export default function InspectionPanel() {
               {INDUSTRY_TEMPLATES.map((t) => (
                 <div
                   key={t.key}
-                  onClick={() => setCreateForm((prev) => ({ ...prev, template: t.key }))}
+                  {...clickableProps(() => setCreateForm((prev) => ({ ...prev, template: t.key })))}
                   style={{
                     flex: '1 1 140px', padding: '6px 8px', borderRadius: 3, cursor: 'pointer',
                     border: `1px solid ${createForm.template === t.key ? 'var(--cyan)' : 'var(--line-2)'}`,
@@ -393,7 +394,8 @@ export default function InspectionPanel() {
                   return (
                     <div
                       key={tid}
-                      onClick={() => setSelectedTask((prev) => (prev === tid ? null : tid))}
+                      {...clickableProps(() => setSelectedTask((prev) => (prev === tid ? null : tid)))}
+                      aria-pressed={isSel}
                       style={{
                         padding: '6px 10px', borderBottom: '1px solid var(--line-2)', cursor: 'pointer',
                         background: isSel ? 'var(--bg-3, var(--bg-1))' : 'transparent',

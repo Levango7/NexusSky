@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import { clickableProps } from './common/a11y'
 import {
   getSurveillanceStreams,
   getDroneVideoFeeds,
@@ -70,7 +71,8 @@ function VideoTile({
 
   return (
     <div
-      onClick={onSelect}
+      {...clickableProps(onSelect)}
+      aria-pressed={selected}
       style={{
         position: 'relative',
         background: 'var(--bg-1)',
@@ -613,14 +615,7 @@ export default function VideoFusionPanel() {
               return (
                 <span
                   key={id}
-                  style={{
-                    fontSize: 9, padding: '2px 6px', borderRadius: 3,
-                    background: isAssigned ? 'var(--bg-2)' : 'transparent',
-                    border: `1px solid ${isAssigned ? 'var(--cyan)' : 'var(--line-2)'}`,
-                    color: s.online ? 'var(--text)' : 'var(--dim-2)',
-                    cursor: 'pointer',
-                  }}
-                  onClick={() => {
+                  {...clickableProps(() => {
                     // 点击设备名 → 分配到第一个空槽位
                     const emptyIdx = surveillanceSlots.findIndex((slot) => !slot)
                     if (emptyIdx !== -1) {
@@ -630,6 +625,14 @@ export default function VideoFusionPanel() {
                         return next
                       })
                     }
+                  })}
+                  aria-pressed={isAssigned}
+                  style={{
+                    fontSize: 9, padding: '2px 6px', borderRadius: 3,
+                    background: isAssigned ? 'var(--bg-2)' : 'transparent',
+                    border: `1px solid ${isAssigned ? 'var(--cyan)' : 'var(--line-2)'}`,
+                    color: s.online ? 'var(--text)' : 'var(--dim-2)',
+                    cursor: 'pointer',
                   }}
                 >
                   {s.online ? '●' : '○'} {s.name || id}
@@ -650,14 +653,7 @@ export default function VideoFusionPanel() {
               return (
                 <span
                   key={id}
-                  style={{
-                    fontSize: 9, padding: '2px 6px', borderRadius: 3,
-                    background: isAssigned ? 'var(--bg-2)' : 'transparent',
-                    border: `1px solid ${isAssigned ? 'var(--cyan)' : 'var(--line-2)'}`,
-                    color: d.online ? 'var(--text)' : 'var(--dim-2)',
-                    cursor: 'pointer',
-                  }}
-                  onClick={() => {
+                  {...clickableProps(() => {
                     const emptyIdx = droneSlots.findIndex((slot) => !slot)
                     if (emptyIdx !== -1) {
                       setDroneSlots((prev) => {
@@ -666,6 +662,14 @@ export default function VideoFusionPanel() {
                         return next
                       })
                     }
+                  })}
+                  aria-pressed={isAssigned}
+                  style={{
+                    fontSize: 9, padding: '2px 6px', borderRadius: 3,
+                    background: isAssigned ? 'var(--bg-2)' : 'transparent',
+                    border: `1px solid ${isAssigned ? 'var(--cyan)' : 'var(--line-2)'}`,
+                    color: d.online ? 'var(--text)' : 'var(--dim-2)',
+                    cursor: 'pointer',
                   }}
                 >
                   {d.online ? '●' : '○'} {d.name || id}
