@@ -43,6 +43,7 @@ class WorkOrderServiceTest {
         wo.id = 1L;
         wo.status = "RESOLVED";
         when(orders.findById(1L)).thenReturn(Optional.of(wo));
+        when(orders.findByIdForUpdate(1L)).thenReturn(Optional.of(wo));
         when(orders.save(any(WorkOrderEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
         DefectEntity defect = new DefectEntity();

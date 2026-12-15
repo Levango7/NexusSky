@@ -1,6 +1,8 @@
 # NexusSky API 快速参考
 
-> 65 个 @RestController · 345 个端点 · 认证: JWT Bearer Token 或 X-API-Key
+> 87 个 @RestController · 439 个端点 · 认证: JWT Bearer Token 或 X-API-Key
+>
+> **本页是常用端点速查，不是完整清单。** 完整/最新端点（含 approvals、usage、link-quality、payload-env 等）见 [api-reference.md](api-reference.md)。
 
 ## 无人机控制
 

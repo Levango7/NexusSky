@@ -42,14 +42,16 @@
 
 | 变量 | 说明 |
 |---|---|
-| `MAVLINK_SIGNING_ENABLED` | `true` 才签名；prod 默认 `false`，试点如要求签名须显式打开 |
-| `MAVLINK_SIGNING_REJECT_UNSIGNED` | `true` = 严格拒绝未签名帧（staging 已如此） |
-| `MAVLINK_SIGNING_SECRET_KEY` | 单密钥模式；必须与机载/地面端完全一致 |
+| `MAVLINK_SIGNING_ENABLED` | prod 自 2026-12-02 默认 `true`（permissive）；staging 为 `true`（strict）；dev/test 默认 `false` |
+| `MAVLINK_SIGNING_REJECT_UNSIGNED` | prod 默认 `false`（不拒未签名帧，只计数）；staging 为 `true`（strict） |
+| `MAVLINK_SIGNING_SECRET_KEY` | 单密钥模式；prod 无默认值，**必须注入**，否则启动失败；必须与机载/地面端完全一致 |
 | `MAVLINK_SIGNING_KEY_STORE` | 多机密钥库路径；不配则单密钥 |
 
-打开前必须确认：**链上所有端点都已配置同一密钥**。MAVLink v2 签名块没有 key id，
-打开即硬切换、没有宽限期；未换密钥的机队会被整体拒绝。密钥轮换端点与运维顺序见
-`README.md` 的 C5 段和 `docs/deployment-guide.md`。
+打开 **strict**（`reject-unsigned=true`）前必须确认：**链上所有端点都已配置同一密钥**。
+MAVLink v2 签名块没有 key id，strict 打开即硬切换、没有宽限期；未换密钥的机队会被整体拒绝。
+prod 当前是 permissive：签名开启但未签名帧只计数、不拒绝，适合先观察 `unsigned` 归零再切 strict。
+密钥轮换端点与运维顺序见 `README.md` 的 C5 段、`docs/signing-prod-rollout.md` 和
+`docs/deployment-guide.md`。
 
 ### 3.3 CAAC UOM（C1）
 
