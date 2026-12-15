@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.flyway.enabled=false",
         "aerofleet.flightlog.persist-to-db=true",
         "aerofleet.flightlog.dir=./flight-logs-retention-test",
+        "aerofleet.flightlog.archive.dir=./flight-logs-retention-test-archive",
         "aerofleet.flightlog.retention-days=30",
         "aerofleet.flightlog.track-interval-ms=0",
         "aerofleet.device-registry.persist=false",
@@ -63,12 +64,14 @@ class FlightLogRetentionTest {
         dir = Path.of(DIR);
         Files.createDirectories(dir);
         emptyDir();
+        deleteTree(Path.of("./flight-logs-retention-test-archive"));
         retentionJob.setRetentionDays(30);
     }
 
     @AfterEach
     void removeJsonl() throws IOException {
         emptyDir();
+        deleteTree(Path.of("./flight-logs-retention-test-archive"));
     }
 
     // ===== DB 行 =====
@@ -148,6 +151,18 @@ class FlightLogRetentionTest {
         }
         try (var stream = Files.list(dir)) {
             for (Path p : stream.toList()) {
+                Files.deleteIfExists(p);
+            }
+        }
+    }
+
+    /** 递归删除归档目录（每轮测试不留 csv.gz）。 */
+    static void deleteTree(Path root) throws IOException {
+        if (!Files.exists(root)) {
+            return;
+        }
+        try (var walk = Files.walk(root)) {
+            for (Path p : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
                 Files.deleteIfExists(p);
             }
         }

@@ -191,6 +191,17 @@ cat flight-logs/flight-2026-09-13.jsonl | jq 'select(.sysid==1 and .type=="telem
 按文件名日期整天删（一天的事件在同一个文件里，无法部分删除），`<=0` 关闭。
 两条存储路径各自裁剪，切过 `persist-to-db` 的部署留下的旧文件也会被同样清掉。
 
+**行不会"删了就没了"**：删 `flight_log` 行之前，`FlightLogArchiveService` 先把它们写成
+`flight-logs/archive/flight-log-archive-<UTC>.csv.gz` + `.manifest.json`（sha256、行数、
+时间范围），校验通过才删。所以：归档目录不可写、磁盘满、校验不一致时**这一轮一行都不删**，
+日志里是「归档失败，本轮不删除」，指标是 `aerofleet.flightlog.archive_errors{reason=...}`
+（`archive_failed` / `rows_mismatch` / `delete_failed`）。要停掉归档恢复旧行为，设
+`aerofleet.flightlog.archive.enabled=false`（此时到期行直接删，不可回灌）。
+回灌历史航迹用 `scripts/flight-log-archive-restore.py`，先灌临时表核对再考虑回主表。
+归档成功但删除失败时，下一轮会把这批行重新归档一遍（多一个文件、行范围重叠）——
+这是 fail-closed 的代价：宁可重复落盘，也不删没进文件的证据。回灌前按 manifest 的
+`maxId` / 时间范围去重即可。
+
 ### 3.4 日志分析技巧
 
 **查找 RBAC 拒绝记录**：

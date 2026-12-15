@@ -26,6 +26,10 @@ import java.util.stream.Stream;
  * DB 写失败或 {@code false} 时进 {@code flight-logs/flight-YYYY-MM-DD.jsonl}——
  * 换过模式的部署会同时留着两套旧数据，所以文件与表各自按同一天数清理。
  * <p>
+ * <b>DB 路径不再直接删</b>：先经 {@link FlightLogArchiveService} 落盘成 CSV.gz 并校验，
+ * 校验通过才删本次归档范围内的行。归档关闭（{@code aerofleet.flightlog.archive.enabled=false}）
+ * 时退回旧的直接删除；归档失败时<b>一行都不删</b>，宁可占空间也不丢证据。
+ * <p>
  * 口径差异（有意为之）：DB 行按精确时刻裁剪（{@code now - N 天}），JSONL 按文件名
  * 日期<b>整天</b>删除（一天的事件全在同一文件里，无法部分删除）。因此当天写入
  * DB 失败回退到文件的事件，最迟在文件日期跨过后第 N 天被删。
@@ -50,6 +54,14 @@ public class FlightLogRetentionJob {
     @Autowired(required = false)
     private FlightLogRepository repository;
 
+    /** 可选注入：归档服务缺失时退回直接删除（保持旧部署行为）。 */
+    @Autowired(required = false)
+    private FlightLogArchiveService archiveService;
+
+    /** 归档失败计数（按原因），供告警规则使用。 */
+    @Autowired(required = false)
+    private io.micrometer.core.instrument.MeterRegistry meterRegistry;
+
     public FlightLogRetentionJob(@Value("${aerofleet.flightlog.dir:./flight-logs}") String dir) {
         this.dir = Path.of(dir);
     }
@@ -64,7 +76,7 @@ public class FlightLogRetentionJob {
         if (retentionDays <= 0) {
             return;
         }
-        int rows = purgeDb(Instant.now().minus(retentionDays, ChronoUnit.DAYS));
+        int rows = purgeDbArchived(Instant.now().minus(retentionDays, ChronoUnit.DAYS));
         int files = purgeFiles(LocalDate.now().minusDays(retentionDays));
         if (rows > 0 || files > 0) {
             log.info("飞行日志保留清理完成：数据库 {} 行、JSONL {} 个文件（保留 {} 天）",
@@ -82,6 +94,58 @@ public class FlightLogRetentionJob {
         } catch (Exception e) {
             log.warn("飞行日志 DB 保留清理失败（继续清理 JSONL 文件）: {}", e.getMessage());
             return 0;
+        }
+    }
+
+    /**
+     * 归档后再删。任何一步失败都返回 0（不删），失败原因记到
+     * {@code aerofleet.flightlog.archive_errors{reason=...}}。
+     */
+    private int purgeDbArchived(Instant cutoff) {
+        if (repository == null) {
+            return 0;
+        }
+        FlightLogArchiveService archive = this.archiveService;
+        if (archive == null || !archive.isEnabled()) {
+            return purgeDb(cutoff);
+        }
+        FlightLogArchiveService.ArchiveResult result;
+        try {
+            var archived = archive.archiveBefore(cutoff);
+            if (archived.isEmpty()) {
+                return 0;
+            }
+            result = archived.get();
+        } catch (Exception e) {
+            countError("archive_failed");
+            log.error("飞行日志冷归档失败，本轮不删除 DB 行（数据保留）: {}", e.getMessage());
+            return 0;
+        }
+
+        try {
+            long pending = repository.countByTimestampBefore(cutoff);
+            if (pending != result.rows()) {
+                // 归档文件里没有的行，宁可留下也不能删：可能是补采或并行写入。
+                countError("rows_mismatch");
+                log.error("飞行日志归档行数 {} 与库内 {} 不一致，本轮不删除（见 {}）",
+                        result.rows(), pending, result.file());
+                return 0;
+            }
+            int deleted = repository.deleteArchived(result.maxId(), cutoff);
+            log.info("飞行日志冷归档后清理：归档 {} 行，删除 {} 行（{}）",
+                    result.rows(), deleted, result.file());
+            return deleted;
+        } catch (Exception e) {
+            countError("delete_failed");
+            log.error("飞行日志归档成功但删除失败（数据保留，下轮重试）: {}", e.getMessage());
+            return 0;
+        }
+    }
+
+    private void countError(String reason) {
+        io.micrometer.core.instrument.MeterRegistry registry = this.meterRegistry;
+        if (registry != null) {
+            registry.counter("aerofleet.flightlog.archive_errors", "reason", reason).increment();
         }
     }
 
