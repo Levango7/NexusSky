@@ -147,9 +147,10 @@
     {
       "id": "k8s_helm",
       "label": "K8s 部署 + Helm chart（已提供，生产级验证待真机部署）",
-      "status": "pending",
+      "status": "external",
       "in_gap_table": true,
       "doc_key": "Helm",
+      "note": "Helm chart 与 K8s 清单已在仓内提供（deploy/helm + deploy/k8s），CI 有占位凭据门禁（scripts/check-deploy-secrets.sh）；但生产级验证需在真实生产集群上部署验真（真机部署属仓外依赖），仓内无法自证完成。",
       "evidence": [
         {"kind": "file_exists", "path": "deploy/helm/nexussky/values.yaml"},
         {"kind": "file_exists", "path": "deploy/k8s/cloud-backend.yaml"}
