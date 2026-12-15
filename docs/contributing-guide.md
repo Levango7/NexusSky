@@ -16,7 +16,7 @@ NexusSky 是一个多模块 Maven 项目，根 POM 定义了 5 个子模块：
 
 | 模块 | 技术栈 | 职责 |
 |---|---|---|
-| `gcs-web` | React 18 + MapLibre + Three.js | Web 地面站：实时地图轨迹、飞行仪表 HUD、任务规划、39 个功能面板 |
+| `gcs-web` | React 18 + MapLibre + Three.js | Web 地面站：实时地图轨迹、飞行仪表 HUD、任务规划、46 个导航键（44 业务 + 2 管理），四角色工作台 |
 
 ### 模块依赖关系
 

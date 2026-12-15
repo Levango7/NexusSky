@@ -113,12 +113,14 @@ class WorkOrderTenantIsolationTest {
     @Test
     @DisplayName("越权流转：不能改别人的工单状态")
     void transitionOnForeignOrderRejected() {
-        when(orders.findById(9L)).thenReturn(Optional.of(order(9, "43")));
+        when(orders.findByIdForUpdate(9L)).thenReturn(Optional.of(order(9, "43")));
 
         TenantContext.setTenantId(42);
         assertThatThrownBy(() -> svc.transition(9L, WorkOrderStateMachine.Transition.DISPATCH, "派单"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("unknown work order 9");
+        // 冻结实现口径：流转必须走加锁查询，不能退回裸 findById（并发丢更新）
+        verify(orders).findByIdForUpdate(9L);
         verify(orders, never()).save(any(WorkOrderEntity.class));
     }
 

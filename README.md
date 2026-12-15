@@ -28,7 +28,7 @@
 | `orchestration-core` | 纯 Java 17（仅 JDK） | 应急任务编排引擎（M9）：五阶段计划器（灾情测绘→覆盖规划→组网部署→持续服务→自愈）+ 覆盖优化 + 优先级/重规划，与仿真/云端解耦，宿主经端口接入 | 不需要换——真机执行由 cloud-backend 端口注入 |
 | `drone-sim` | 纯 Java 17 | 虚拟四轴：任务上传(Mission Protocol)、ARM/起飞/航点飞行/RTL 状态机、遥测 1-5Hz 广播 | 换成真飞控，UDP 端口不变 |
 | `cloud-backend` | Spring Boot 3.5 | MAVLink 设备网关、机队注册表、任务上传客户端、REST API（439 端点）、WebSocket 推送、JWT 安全认证、多租户隔离、应急编排引擎 | 不需要换 |
-| `gcs-web` | React 18 + MapLibre | Web 地面站：实时地图轨迹、飞行仪表 HUD、任务规划、命令下发、告警流、编队/喷洒/安防/应急等 45 个功能面板（顶栏按 8 个业务域分组导航） | 不需要换 |
+| `gcs-web` | React 18 + MapLibre | Web 地面站：实时地图轨迹、飞行仪表 HUD、任务规划、命令下发、告警流、编队/喷洒/安防/应急等 **46 个导航键**（44 业务视图 + 2 管理项；按飞手/调度/指挥/分析四角色工作台组织） | 不需要换 |
 | `link-sim` | 纯 Java 17 | MAVLink/UDP 链路损伤代理：延迟/Gilbert-Elliot 突发丢包/令牌桶带宽/周期分区四引擎 + 7 种链路画像 + 一跳静态中继 | 不需要换——损伤模型本身就是要保留的实验变量 |
 | `regulator-sim` | 纯 Java 17 + JDK HttpServer | 模拟 CAAC UOM 监管平台 HTTP API（`/api/verify\|activate\|cancel\|telemetry\|records\|reset` 六端点 + `--delay-ms`/`--error-rate` 故障注入），独立进程，供 regulator 包集成测试与本地开发 | 不需要换——对接端是真 UOM 平台 |
 | `sdk-java` | 纯 Java 11 | Java 客户端 SDK（drones / missions / flightLogs / scheduling / emergency 五域 + 便捷方法），60 单测 | 不需要换 |
@@ -793,8 +793,8 @@ NexusSky/
   掐断正在进行的发送循环」这条顺序回归（确认必须早于停发，否则取消会留下
   摇杆死区而飞机仍在飞）。
 
-覆盖率阈值暂未设：前端基线原为零，一上来卡阈值只会让 CI 立刻变红。
-先由 CI 实测产出基线，之后按模块逐步抬高。
+> 注：以上是 2026-10-01 建立基线时的说明。覆盖率阈值已于 2026-11-27（#144）落地，
+> 现状见下方「前端测试」的 #144 段与 `gcs-web/coverage-threshold.json`。
 
 ### 前端测试第二批：组件逻辑与单一真相源（2026-10-02）
 

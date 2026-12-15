@@ -1,6 +1,6 @@
 # NexusSky API 参考
 
-> 更新至 2026-12-12，共 87 个 `@RestController`、3 个 `@Service` 辅助类、439 个 REST API 端点
+> 更新至 2026-12-14：439 个 REST API 端点（85 个含端点 Controller；完整归类见文末）
 >
 > 基础设施：Spring Boot + MAVLink 协议 + JWT 认证 + OpenAPI 3.0: 注解
 >
@@ -2825,7 +2825,7 @@ es.onerror = (e) => {
 | 应急指挥 | EmergencyCommandController | /api/v1/emergency-command | 10 |
 | 应急指挥 | EmergencyOrchController | /api/v1/emergency | 10 |
 | 编队表演 | FormationController | /api/v1/formation | 8 |
-| 航线模板 | RouteTemplateController | /api/v1/route-templates | 1 |
+| 航线模板 | RouteTemplateController | /api/v1/route-templates | 2 |
 | 喷洒物流 | SprayController | /api/v1/spray | 4 |
 | 喷洒物流 | DeliveryController | /api/v1/delivery | 7 |
 | 视觉感知 | VisionController | /api/v1/vision | 4 |
@@ -2843,7 +2843,7 @@ es.onerror = (e) => {
 | 边缘计算 | EdgeCoordinationController | /api/v1/edge | 3 |
 | 数字孪生 | TwinController | /api/v1/twin | 4 |
 | 环境气象 | EnvAlertController | /api/v1/env-alerts | 1 |
-| 环境覆盖 | EnvOverrideController | /api/v1/env | 3 |
+| 环境覆盖 | EnvOverrideController | /api/v1/env | 4 |
 | 安全认证 | AuthController | /api/v1/auth | 3 |
 | 签名密钥 | MavlinkSigningKeyController | /api/v1/mavlink/signing | 3 |
 | 签名姿态 | MavlinkSigningPostureController | /api/v1/mavlink/signing/posture | 3 |
@@ -2890,13 +2890,14 @@ es.onerror = (e) => {
 | 视觉感知 | CvEvalController | /api/v1/cv-eval | 2 |
 | 视频融合 | VideoFusionController | /api/v1/video-fusion | 5 |
 | 链路仿真 | LinkSimControlController | /api/v1/link-sim | 2 |
-| 场景注册表 | ScenarioRegistryController | /api/v1/scenarios | 6 |
+| 故障演练（开关） | FaultInjectionController | /api/v1/test/fault | 1 |
+| 场景注册表 | ScenarioRegistryController | /api/v1/scenarios | 12 |
 | 自动命令审批 | ApprovalController | /api/v1/approvals | 4 |
 | 计量台账 | UsageController | /api/v1/usage | 1 |
 | 连接质量历史 | LinkQualityLedgerController | /api/v1/link-quality | 1 |
 | 无人机状态历史 | DroneStatusLedgerController | /api/v1/drone-status | 1 |
 | 环境气象历史 | EnvWeatherLedgerController | /api/v1/env-weather | 1 |
 | 遥感设备环境历史 | EnvPayloadLedgerController | /api/v1/payload-env | 1 |
-| **合计** | **87 个 @RestController** | | **436** |
+| **合计** | **85 个含端点的 Controller** | | **439** |
 
-> **注**: 项目共 87 个 Controller 源文件：82 个为 `@RestController`，`vision/RadarController`、`vision/RotorController`、`vision/ObstacleAvoidanceController` 为 `@Service` 内部组件（不暴露 REST 端点），其能力通过 `HardwareDataController` 和 `ObstacleController` 对外提供。`ApiExceptionHandler` 为 `@RestControllerAdvice`（全局异常处理，非端点 Controller）。不算 actuator，`@RestController` 类共 86 个（另有 `LicenseModuleMap` 与 `OpenApiConfig` 两个非 Controller 命名的类也标注 `@RestController`，但不含任何方法级映射注解、不暴露 API）—— 共 439 个端点（232 GET / 169 POST / 18 PUT / 19 DELETE / 1 PATCH）。因此下表列 84 行（+链接仿真的 `LinkSimControlController`），端点列之和 437 = 439 − 2（差额来自 `LicenseModuleMap` 与 `OpenApiConfig` 两个非 Controller 命名的 `@RestController`）。
+> **注**：代码实测 88 个标注 `@RestController` 的类，其中 **85 个含方法级映射，共 439 个端点**（232 GET / 169 POST / 18 PUT / 19 DELETE / 1 PATCH）；`ApiExceptionHandler`、`OpenApiConfig`、`LicenseModuleMap` 无方法级映射。`vision/RadarController`、`vision/RotorController`、`vision/ObstacleAvoidanceController` 为 `@Service` 内部组件，不直接暴露 REST 端点。上表 85 行（含仅演练开关开启时存在的 `FaultInjectionController` 与 `delivery2/DeliveryController2`），端点列之和 = 439。

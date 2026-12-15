@@ -1,6 +1,17 @@
 import React, { useState } from 'react'
 import { api, setAuthToken, setCurrentUser } from '../api.js'
 
+// 登录失败时把底层错误翻译成可操作提示；原始 HTTP 403/网络错误直接展示对用户没有意义。
+function loginErrorMessage(e) {
+  const msg = (e && e.message) || ''
+  if (msg === 'HTTP 403') return '登录被拒绝：请检查账号权限或服务地址的跨域配置'
+  if (msg === 'HTTP 429') return '尝试过于频繁，请稍后再试'
+  if (msg === 'Failed to fetch' || msg === 'NetworkError when attempting to fetch resource.') {
+    return '无法连接后端服务，请检查服务地址与网络'
+  }
+  return msg || '登录失败'
+}
+
 // 登录面板组件
 // 居中卡片式布局，使用现有 CSS 变量风格
 // 登录成功后调用 setAuthToken + setCurrentUser + onLoginSuccess 回调
@@ -31,7 +42,7 @@ export default function LoginPanel({ onLoginSuccess, authError }) {
         setError('登录返回数据异常：未收到 token')
       }
     } catch (e) {
-      setError(e.message || '登录失败')
+      setError(loginErrorMessage(e))
     } finally {
       setLoading(false)
     }

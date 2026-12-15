@@ -149,6 +149,22 @@ public class WorkOrderService {
         return wo;
     }
 
+    /**
+     * 状态流转/复检专用：在事务内取行并加悲观写锁。
+     * <p>
+     * 工单没有 {@code @Version}，两个调度并发 dispatch/resolve/cancel 时
+     * 读-改-写会互相覆盖；这里用 {@code SELECT ... FOR UPDATE} 串行化同一工单的写路径。
+     * 租户可见性判定与 {@link #get(Long)} 完全一致，越权仍与"不存在"同应答。
+     */
+    private WorkOrderEntity getForUpdate(Long id) {
+        WorkOrderEntity wo = orders.findByIdForUpdate(id)
+                .orElseThrow(() -> new IllegalArgumentException("unknown work order " + id));
+        if (!visibleTo(wo)) {
+            throw new IllegalArgumentException("unknown work order " + id);
+        }
+        return wo;
+    }
+
     /** 租户域（{@link TenantContext} 的 Integer）→ work_orders 表里的 tenantId 串。 */
     static String scopeOf(Integer effectiveTenantId) {
         if (effectiveTenantId == null) {
@@ -194,7 +210,7 @@ public class WorkOrderService {
 
     @Transactional
     public WorkOrderEntity transition(Long id, WorkOrderStateMachine.Transition t, String note) {
-        WorkOrderEntity wo = get(id);
+        WorkOrderEntity wo = getForUpdate(id);
         if (machine.isTerminal(wo.status)) {
             throw new IllegalWorkOrderTransitionException(wo.status, t);
         }
@@ -231,7 +247,7 @@ public class WorkOrderService {
      */
     @Transactional
     public Map<String, Object> verify(Long id, int sysid) {
-        WorkOrderEntity wo = get(id);
+        WorkOrderEntity wo = getForUpdate(id);
         if (machine.isTerminal(wo.status)) {
             throw new IllegalWorkOrderTransitionException(wo.status,
                     WorkOrderStateMachine.Transition.VERIFY_PASS);

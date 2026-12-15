@@ -15,6 +15,18 @@ const proxy = {
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: {
+        // 首包 1.8MB 主要来自 MapLibre/React；拆开让业务面板按需加载，
+        // 同时保留稳定的 vendor 缓存（商业现场弱网/平板首屏更可控）。
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          maplibre: ['maplibre-gl'],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy,
