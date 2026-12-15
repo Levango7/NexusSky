@@ -61,6 +61,10 @@ services:
     working_dir: /app
     volumes:
       - ./cloud-backend/target:/app
+      # 飞行日志/冷归档写到 /app/flight-logs（默认 ./flight-logs 相对 working_dir=/app）。
+      # 不能留在 ./cloud-backend/target 里：mvn clean 会把它抹掉，而归档成功后 DB 行已删
+      # ——等于永久丢数据（2026-12-15 上线前全检 M1）。
+      - flightlogs:/app/flight-logs
     command: java -jar aerofleet-cloud-backend-0.1.0-SNAPSHOT.jar
     network_mode: host
     environment:
@@ -122,3 +126,4 @@ services:
 volumes:
   pgdata:
   redisdata:
+  flightlogs:

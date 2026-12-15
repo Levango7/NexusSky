@@ -80,6 +80,18 @@ groups:
           summary: "flight_log 写入失败，已在降级写本地 JSONL（reason={{ $labels.reason }}）"
           description: "15 分钟内 {{ $value | humanize }} 批 flight_log 写库失败（reason={{ $labels.reason }}）。若 reason=no-partition，请补跑 ensure_flight_log_partitions()（Helm CronJob 每天 01:15）。"
 
+      # 冷归档失败 = 保留任务 fail-closed 不删行：数据没丢，但 30 天保留静默失效、
+      # flight_log 只增不减（2026-12-15 上线前全检 P0-1：归档目录不可写时每轮必失败且无信号）。
+      - alert: FlightLogArchiveFailing
+        expr: increase(aerofleet_flightlog_archive_errors_total[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: cloud-backend
+        annotations:
+          summary: "flight_log 冷归档/清理失败（reason={{ $labels.reason }}），本轮未删除任何行"
+          description: "15 分钟内 {{ $value | humanize }} 次飞行日志归档链路失败（reason={{ $labels.reason }}）。reason=archive_failed 优先查归档目录是否可写（Helm 必须注入 AEROFLEET_FLIGHTLOG_ARCHIVE_DIR=/app/logs/archive 且 PVC 未满）；reason=rows_mismatch/delete_failed/delete_mismatch 查并发写入与 DB；reason=jsonl_archive_failed 查 JSONL 兜底归档落盘。"
+
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -168,3 +180,15 @@ spec:
           annotations:
             summary: "flight_log 写入失败，已在降级写本地 JSONL（reason={{ $labels.reason }}）"
             description: "15 分钟内 {{ $value | humanize }} 批 flight_log 写库失败（reason={{ $labels.reason }}）。若 reason=no-partition，请补跑 ensure_flight_log_partitions()（Helm CronJob 每天 01:15）。"
+
+        # 冷归档失败 = 保留任务 fail-closed 不删行：数据没丢，但 30 天保留静默失效、
+        # flight_log 只增不减（2026-12-15 上线前全检 P0-1：归档目录不可写时每轮必失败且无信号）。
+        - alert: FlightLogArchiveFailing
+          expr: increase(aerofleet_flightlog_archive_errors_total[15m]) > 0
+          for: 5m
+          labels:
+            severity: warning
+            service: cloud-backend
+          annotations:
+            summary: "flight_log 冷归档/清理失败（reason={{ $labels.reason }}），本轮未删除任何行"
+            description: "15 分钟内 {{ $value | humanize }} 次飞行日志归档链路失败（reason={{ $labels.reason }}）。reason=archive_failed 优先查归档目录是否可写（Helm 必须注入 AEROFLEET_FLIGHTLOG_ARCHIVE_DIR=/app/logs/archive 且 PVC 未满）；reason=rows_mismatch/delete_failed/delete_mismatch 查并发写入与 DB；reason=jsonl_archive_failed 查 JSONL 兜底归档落盘。"

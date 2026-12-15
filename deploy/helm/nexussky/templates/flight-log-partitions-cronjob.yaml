@@ -46,9 +46,13 @@ spec:
             app.kubernetes.io/component: flight-log-partitions
         spec:
           restartPolicy: OnFailure
+          # 分区维护任务不需要访问 K8s API：不挂 ServiceAccount token
+          automountServiceAccountToken: false
           securityContext:
             runAsNonRoot: true
             runAsUser: 70
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: ensure-partitions
               image: {{ .Values.database.partitioning.image }}
@@ -84,6 +88,14 @@ spec:
                       key: SPRING_DATASOURCE_PASSWORD
                 - name: PGDATABASE
                   value: {{ $dbname | quote }}
+                {{- if .Values.database.partitioning.port }}
+                - name: PGPORT
+                  value: {{ .Values.database.partitioning.port | quote }}
+                {{- end }}
+                {{- if .Values.database.partitioning.sslmode }}
+                - name: PGSSLMODE
+                  value: {{ .Values.database.partitioning.sslmode | quote }}
+                {{- end }}
               resources:
                 requests:
                   cpu: 20m

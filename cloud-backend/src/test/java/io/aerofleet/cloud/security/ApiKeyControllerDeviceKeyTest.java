@@ -210,14 +210,15 @@ class ApiKeyControllerDeviceKeyTest {
     }
 
     @Test
-    @DisplayName("设备 Key：ADMIN 角色本身即特权，跨租户设备也可签（与撤销同口径）")
-    void adminRoleIsPrivilegedAcrossTenants() {
+    @DisplayName("设备 Key：租户级 ADMIN 不是全局特权，跨租户设备签发 → 403（F-06）")
+    void tenantAdminIsNotPrivilegedAcrossTenants() {
         loginAs("admin-of-8", 8, "ADMIN");
         knownDevice(DEVICE_TENANT);
 
         var response = controller.createApiKey(body("name", "drone-42", "sysid", SYSID));
 
-        assertThat(response.getStatusCode().value()).isEqualTo(201);
+        assertThat(response.getStatusCode().value()).isEqualTo(403);
+        verify(apiKeyRepository, never()).save(any());
     }
 
     @Test
@@ -454,15 +455,29 @@ class ApiKeyControllerDeviceKeyTest {
     }
 
     @Test
-    @DisplayName("撤销：租户 8 的 ADMIN 跨租户撤销 → 放行（角色本身即特权，与签发同口径）")
-    void revokeCrossTenantAdminAllowed() {
+    @DisplayName("撤销：租户 8 的 ADMIN 跨租户撤销 → 403（F-06：ADMIN 角色不是全局特权）")
+    void revokeCrossTenantAdminRejected() {
         loginAs("admin-of-8", 8, "ADMIN");
         when(apiKeyRepository.findByKeyId("nsk_7_oldkey01"))
                 .thenReturn(Optional.of(existingKey(DEVICE_TENANT, SYSID, null)));
 
         var response = controller.revokeApiKey("nsk_7_oldkey01");
 
-        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(response.getStatusCode().value()).isEqualTo(403);
+        verify(apiKeyRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("轮换：租户 8 的 ADMIN 跨租户轮换 → 403（F-06 同口径）")
+    void rotateCrossTenantAdminRejected() {
+        loginAs("admin-of-8", 8, "ADMIN");
+        when(apiKeyRepository.findByKeyId("nsk_7_oldkey01"))
+                .thenReturn(Optional.of(existingKey(DEVICE_TENANT, SYSID, null)));
+
+        var response = controller.rotateApiKey("nsk_7_oldkey01", null);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(403);
+        verify(apiKeyRepository, never()).save(any());
     }
 
     @Test

@@ -40,6 +40,8 @@ public class AuthController {
 
     /** 每 IP 每分钟最大登录尝试次数。 */
     static final int MAX_ATTEMPTS_PER_MINUTE = 10;
+    /** 每用户名每分钟最大登录尝试次数（跨 IP 维度，防分布式撞库）。 */
+    static final int MAX_ATTEMPTS_PER_USERNAME_PER_MINUTE = 20;
     private static final long WINDOW_MS = 60_000L;
     /** 限制不同 IP 的桶总数，避免窗口内大量新 IP 耗尽内存。 */
     private static final int MAX_RATE_BUCKETS = 10_000;
@@ -56,6 +58,13 @@ public class AuthController {
     /** 默认只使用直连地址；仅在可信代理覆盖转发头时允许开启。 */
     @Value("${aerofleet.security.trust-forwarded-for:false}")
     private boolean trustForwardedFor;
+    /**
+     * 可信代理白名单（逗号分隔 IP 或 CIDR）。仅当 remoteAddr 命中白名单时才采信
+     * X-Forwarded-For，并从右向左取第一个非代理地址（最右侧才是最近一层代理写入的
+     * 真实客户端地址；最左侧可被客户端伪造）。留空时退回旧行为（信任开关开则取首个）。
+     */
+    @Value("${aerofleet.security.trusted-proxies:}")
+    private String trustedProxies;
     /** 登录频率限制：IP -> 窗口内尝试时间戳列表。 */
     private final ConcurrentHashMap<String, RateBucket> loginRateBuckets = new ConcurrentHashMap<>();
 
@@ -104,6 +113,14 @@ public class AuthController {
 
         if (username == null || password == null) {
             return errorResponse(HttpStatus.BAD_REQUEST, "username and password are required");
+        }
+
+        // 用户名维度限流（安全审计 F-09）：IP 维度在 Ingress 后被所有人共享时，
+        // 再按用户名独立分桶，既防单账号撞库，也不让匿名者用同一 IP 打满全局桶。
+        if (isUsernameRateLimited(username)) {
+            log.warn("登录频率超限: username={} ip={}", username, clientIp);
+            return errorResponse(HttpStatus.TOO_MANY_REQUESTS,
+                    "too many login attempts, please try again later");
         }
 
         // 优先使用 UserRepository（数据库模式），降级到内存模式
@@ -324,9 +341,24 @@ public class AuthController {
         if (trustForwardedFor) {
             String xff = request.getHeader("X-Forwarded-For");
             if (xff != null && !xff.isBlank()) {
-                String clientIp = xff.split(",", 2)[0].trim();
-                if (!clientIp.isEmpty()) {
-                    return clientIp;
+                String remoteAddr = request.getRemoteAddr();
+                boolean hasWhitelist = trustedProxies != null && !trustedProxies.isBlank();
+                if (!hasWhitelist) {
+                    // 兼容旧行为：未配置可信代理白名单时取首个地址
+                    String clientIp = xff.split(",", 2)[0].trim();
+                    if (!clientIp.isEmpty()) {
+                        return clientIp;
+                    }
+                } else if (isTrustedProxy(remoteAddr)) {
+                    // 取最右侧一项：那是最近一层可信代理自己追加的 TCP 对端地址，
+                    // 客户端预置在左侧的伪造项不会影响它。
+                    String[] parts = xff.split(",");
+                    for (int i = parts.length - 1; i >= 0; i--) {
+                        String candidate = parts[i].trim();
+                        if (!candidate.isEmpty()) {
+                            return candidate;
+                        }
+                    }
                 }
             }
         }
@@ -335,19 +367,71 @@ public class AuthController {
     }
 
     private boolean isRateLimited(String ip) {
+        return isLimited("ip:" + ip, MAX_ATTEMPTS_PER_MINUTE);
+    }
+
+    private boolean isUsernameRateLimited(String username) {
+        return isLimited("user:" + username.toLowerCase(java.util.Locale.ROOT),
+                MAX_ATTEMPTS_PER_USERNAME_PER_MINUTE);
+    }
+
+    private boolean isLimited(String key, int maxAttempts) {
         long now = System.currentTimeMillis();
-        if (!loginRateBuckets.containsKey(ip) && loginRateBuckets.size() >= MAX_RATE_BUCKETS) {
+        if (!loginRateBuckets.containsKey(key) && loginRateBuckets.size() >= MAX_RATE_BUCKETS) {
             return true;
         }
-        RateBucket bucket = loginRateBuckets.computeIfAbsent(ip, k -> new RateBucket());
+        RateBucket bucket = loginRateBuckets.computeIfAbsent(key, k -> new RateBucket());
         synchronized (bucket) {
             bucket.timestamps.removeIf(ts -> now - ts > WINDOW_MS);
-            if (bucket.timestamps.size() >= MAX_ATTEMPTS_PER_MINUTE) {
+            if (bucket.timestamps.size() >= maxAttempts) {
                 return true;
             }
             bucket.timestamps.add(now);
             return false;
         }
+    }
+
+    /** 判断地址是否命中可信代理白名单（精确 IP 或 IPv4 CIDR；无法解析的条目忽略）。 */
+    private boolean isTrustedProxy(String ip) {
+        if (ip == null || trustedProxies == null || trustedProxies.isBlank()) {
+            return false;
+        }
+        for (String entry : trustedProxies.split(",")) {
+            String e = entry.trim();
+            if (e.isEmpty()) {
+                continue;
+            }
+            if (!e.contains("/")) {
+                if (e.equals(ip)) {
+                    return true;
+                }
+                continue;
+            }
+            String[] parts = e.split("/", 2);
+            try {
+                int prefix = Integer.parseInt(parts[1].trim());
+                byte[] addr = java.net.InetAddress.getByName(ip).getAddress();
+                byte[] net = java.net.InetAddress.getByName(parts[0].trim()).getAddress();
+                if (addr.length != net.length || prefix < 0 || prefix > addr.length * 8) {
+                    continue;
+                }
+                boolean match = true;
+                for (int bit = 0; bit < prefix; bit++) {
+                    int mask = 1 << (7 - (bit % 8));
+                    if ((addr[bit / 8] & mask) != (net[bit / 8] & mask)) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) {
+                    return true;
+                }
+            } catch (Exception ex) {
+                // 非法 CIDR 条目忽略，不因配置写错放开信任
+                log.debug("忽略非法可信代理 CIDR 条目: {} ({})", entry, ex.getMessage());
+            }
+        }
+        return false;
     }
 
     @org.springframework.scheduling.annotation.Scheduled(fixedRate = 60_000)

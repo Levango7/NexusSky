@@ -154,6 +154,9 @@ jobs:
           # aerofleet_* 指标必须在代码里真实注册——已实测三次改名/拼写错误（drones_online、
           # ws_connections、mavlink_frames_total）让面板空白、告警哑火却没有任何门禁变红。
           python3 scripts/check-monitoring-metrics.py --self-test
+          # 冷归档回灌脚本（2026-12-15 上线前全检 H3/F-07）：标识符白名单、固定列清单、
+          # 月份枚举；此前 173 行零测试、--table 与 manifest.columns 直接拼 SQL。
+          python3 scripts/flight-log-archive-restore.py --self-test
       - name: Repository hygiene gate (no conflict markers / self-consistent CHANGELOG)
         run: python3 scripts/check-repo-hygiene.py
       - name: Self-test coverage gate

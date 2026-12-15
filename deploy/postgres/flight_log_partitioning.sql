@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS flight_log_p (
 
 -- ===== 2. 分区自动创建（按月，索引建在分区自己身上） =====
 -- 注意：索引**不能**建在父表 flight_log_p 上。父表索引的子索引在 PG15 上无法 detach、
--- 也无法单独 drop（见文件头实测），冷热分层就做不了。所以每个分区创建时自带 3 个索引。
+-- 也无法单独 drop（见文件头实测），冷热分层就做不了。所以每个分区创建时自带 4 个索引
+-- （去重 + 租户时间窗 + 按机 + timestamp，见下）。
 
 -- 父表解析：切换前叫 flight_log_p，切换后叫 flight_log。
 -- 写死名字会在切换后失效——2026-12-14 演练实测（父表改名后）：
@@ -211,6 +212,11 @@ DECLARE
     idx RECORD;
     dropped INT := 0;
 BEGIN
+    -- 只允许操作月度分区名（安全审计 F-12：此前 to_regclass 不限 flight_log，
+    -- 传任意表名即可 DROP 该表全部二级索引）
+    IF part_name !~ '^flight_log_[0-9]{4}_[0-9]{2}$' THEN
+        RAISE EXCEPTION 'not a flight_log partition name: %', part_name;
+    END IF;
     IF to_regclass(part_name) IS NULL THEN
         RAISE EXCEPTION 'partition % does not exist', part_name;
     END IF;
@@ -234,10 +240,13 @@ BEGIN
     RETURN format('%s: dropped %s secondary index(es)', part_name, dropped);
 END $$;
 
--- 升级（回补）：把该分区的 3 个二级索引按需建回来（幂等）
+-- 升级（回补）：把该分区的 4 个二级索引按需建回来（幂等）
 CREATE OR REPLACE FUNCTION promote_flight_log_partition(part_name TEXT)
 RETURNS TEXT LANGUAGE plpgsql AS $$
 BEGIN
+    IF part_name !~ '^flight_log_[0-9]{4}_[0-9]{2}$' THEN
+        RAISE EXCEPTION 'not a flight_log partition name: %', part_name;
+    END IF;
     IF to_regclass(part_name) IS NULL THEN
         RAISE EXCEPTION 'partition % does not exist', part_name;
     END IF;
@@ -357,3 +366,18 @@ END $$;
 --   2) 每月 1 日：demote_cold_flight_log_partitions(3) —— 3 个月前的分区降级。
 --   3) 保留期到点：pg_dump 单分区 → DROP TABLE（0.176 s vs DELETE 11.9 s）。
 
+
+-- ===== 6. 函数执行权限收口（安全审计 F-12） =====
+-- PostgreSQL 函数默认对 PUBLIC 授予 EXECUTE：任何能连库的角色都能调用
+-- demote_flight_log_partition / promote_flight_log_partition（在已加名称白名单之前，
+-- 传任意表名即可 DROP 该表全部二级索引）。这里收回 PUBLIC，仅保留函数属主
+-- （执行本脚本的迁移/运维角色）与显式授权角色。
+REVOKE ALL ON FUNCTION flight_log_partition_parent() FROM PUBLIC;
+REVOKE ALL ON FUNCTION ensure_flight_log_partition(DATE) FROM PUBLIC;
+REVOKE ALL ON FUNCTION ensure_flight_log_partitions(INT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION flight_log_partitions() FROM PUBLIC;
+REVOKE ALL ON FUNCTION demote_flight_log_partition(TEXT, BOOLEAN) FROM PUBLIC;
+REVOKE ALL ON FUNCTION promote_flight_log_partition(TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION demote_cold_flight_log_partitions(INT, BOOLEAN) FROM PUBLIC;
+-- 应用运行角色若需调用 ensure_flight_log_partition（非 CronJob 路径），按实际角色名显式授予：
+--   GRANT EXECUTE ON FUNCTION ensure_flight_log_partition(DATE) TO aerofleet;

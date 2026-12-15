@@ -2,10 +2,12 @@ package io.aerofleet.cloud.flightlog;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
@@ -79,6 +81,9 @@ class FlightLogArchiveTest {
 
     @Autowired
     private ObjectMapper mapper;
+
+    @Autowired
+    private MeterRegistry meterRegistry;
 
     @BeforeEach
     void setUp() throws IOException {
@@ -212,7 +217,7 @@ class FlightLogArchiveTest {
     }
 
     @Test
-    @DisplayName("fail-closed：归档目录不可用时不删任何行")
+    @DisplayName("fail-closed：归档目录不可用时不删任何行，并记 archive_errors{reason=archive_failed}")
     void archiveFailureKeepsAllRows() throws IOException {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         save(1, now.minus(45, ChronoUnit.DAYS), 10.0, "old");
@@ -221,8 +226,9 @@ class FlightLogArchiveTest {
         Path blocker = DIR.resolve("blocker");
         Files.writeString(blocker, "not a dir", StandardCharsets.UTF_8);
         FlightLogArchiveService broken = new FlightLogArchiveService(
-                dataSource, mapper, blocker.toString(), true, 2, null);
+                dataSource, mapper, blocker.toString(), true, 2, 0, null);
         ReflectionTestUtils.setField(retentionJob, "archiveService", broken);
+        double before = errorCount("archive_failed");
         try {
             retentionJob.purgeOldEntries();
         } finally {
@@ -230,6 +236,156 @@ class FlightLogArchiveTest {
         }
 
         assertThat(repository.count()).isEqualTo(1);
+        assertThat(errorCount("archive_failed")).isEqualTo(before + 1);
+    }
+
+    @Test
+    @DisplayName("rows_mismatch：库内同范围行数 ≠ 归档行数时一行不删，并记 archive_errors")
+    void rowsMismatchSkipsDeleteAndCountsError() throws IOException {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        Instant cutoff = now.minus(30, ChronoUnit.DAYS);
+        save(1, now.minus(45, ChronoUnit.DAYS), 10.0, "old");
+        long maxId = repository.findByTypeAndSysid("telemetry", 1).get(0).getId();
+
+        // 归档服务声称落了 99 行，库里同范围只有 1 行 → 必须判 mismatch、不删
+        FlightLogArchiveService stub = Mockito.mock(FlightLogArchiveService.class);
+        Mockito.when(stub.isEnabled()).thenReturn(true);
+        Mockito.when(stub.archiveBefore(Mockito.any())).thenReturn(Optional.of(
+                new FlightLogArchiveService.ArchiveResult(
+                        ARCHIVE.resolve("stub.csv.gz"), ARCHIVE.resolve("stub.manifest.json"),
+                        99, maxId, cutoff.minusSeconds(1), cutoff.minusSeconds(1), cutoff)));
+        ReflectionTestUtils.setField(retentionJob, "archiveService", stub);
+        double before = errorCount("rows_mismatch");
+        try {
+            ReflectionTestUtils.invokeMethod(retentionJob, "purgeDbArchived", cutoff);
+        } finally {
+            ReflectionTestUtils.setField(retentionJob, "archiveService", archiveService);
+        }
+
+        assertThat(repository.count()).isEqualTo(1);
+        assertThat(errorCount("rows_mismatch")).isEqualTo(before + 1);
+    }
+
+    @Test
+    @DisplayName("delete_failed：删除抛异常时记 archive_errors{reason=delete_failed}")
+    void deleteFailureCountsError() throws Exception {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        Instant cutoff = now.minus(30, ChronoUnit.DAYS);
+        FlightLogArchiveService stub = Mockito.mock(FlightLogArchiveService.class);
+        Mockito.when(stub.isEnabled()).thenReturn(true);
+        Mockito.when(stub.archiveBefore(Mockito.any())).thenReturn(Optional.of(
+                new FlightLogArchiveService.ArchiveResult(
+                        ARCHIVE.resolve("stub.csv.gz"), ARCHIVE.resolve("stub.manifest.json"),
+                        1, 1L, cutoff.minusSeconds(1), cutoff.minusSeconds(1), cutoff)));
+        FlightLogRepository brokenRepo = Mockito.mock(FlightLogRepository.class);
+        Mockito.when(brokenRepo.purgeArchivedRange(Mockito.anyLong(), Mockito.any(), Mockito.anyLong()))
+                .thenThrow(new RuntimeException("db down"));
+        ReflectionTestUtils.setField(retentionJob, "archiveService", stub);
+        ReflectionTestUtils.setField(retentionJob, "repository", brokenRepo);
+        double before = errorCount("delete_failed");
+        try {
+            ReflectionTestUtils.invokeMethod(retentionJob, "purgeDbArchived", cutoff);
+        } finally {
+            ReflectionTestUtils.setField(retentionJob, "archiveService", archiveService);
+            ReflectionTestUtils.setField(retentionJob, "repository", repository);
+        }
+
+        assertThat(errorCount("delete_failed")).isEqualTo(before + 1);
+    }
+
+    @Test
+    @DisplayName("max-rows 上限：单轮只归档并删除 N 行，剩余行下一轮继续")
+    void maxRowsLimitsSingleArchiveRound() throws IOException {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        save(1, now.minus(45, ChronoUnit.DAYS), 10.0, "old-1");
+        save(1, now.minus(44, ChronoUnit.DAYS), 20.0, "old-2");
+        FlightLogArchiveService limited = new FlightLogArchiveService(
+                dataSource, mapper, ARCHIVE.toString(), true, 2, 1, meterRegistry);
+        ReflectionTestUtils.setField(retentionJob, "archiveService", limited);
+        try {
+            retentionJob.purgeOldEntries();
+            assertThat(repository.count()).isEqualTo(1);
+            assertThat(listArchives()).hasSize(1);
+            assertThat(gzLines(listArchives().get(0))).hasSize(2); // 表头 + 1 行
+
+            retentionJob.purgeOldEntries();
+            assertThat(repository.count()).isZero();
+            assertThat(listArchives()).hasSize(2);
+        } finally {
+            ReflectionTestUtils.setField(retentionJob, "archiveService", archiveService);
+        }
+    }
+
+    @Test
+    @DisplayName("JSONL 兜底文件：删除前先 gzip 归档 + 写清单，原文件再删")
+    void jsonlArchivedBeforeDelete() throws IOException {
+        java.time.LocalDate oldDay = java.time.LocalDate.now().minusDays(45);
+        Path jsonl = DIR.resolve("flight-" + oldDay + ".jsonl");
+        Files.writeString(jsonl, "{\"type\":\"telemetry\"}\n{\"type\":\"telemetry\"}\n",
+                StandardCharsets.UTF_8);
+
+        retentionJob.purgeOldEntries();
+
+        assertThat(Files.exists(jsonl)).isFalse();
+        Path gz = ARCHIVE.resolve("flight-log-jsonl-" + oldDay + ".jsonl.gz");
+        assertThat(Files.exists(gz)).isTrue();
+        assertThat(Files.exists(ARCHIVE.resolve("flight-log-jsonl-" + oldDay + ".manifest.json"))).isTrue();
+        assertThat(gzRaw(gz)).isEqualTo("{\"type\":\"telemetry\"}\n{\"type\":\"telemetry\"}\n");
+        JsonNode manifest = mapper.readTree(
+                ARCHIVE.resolve("flight-log-jsonl-" + oldDay + ".manifest.json").toFile());
+        assertThat(manifest.path("format").asText())
+                .isEqualTo(FlightLogArchiveService.JSONL_FORMAT);
+        assertThat(manifest.path("rows").asLong()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("JSONL 归档失败：原文件保留不删，并记 archive_errors{reason=jsonl_archive_failed}")
+    void jsonlArchiveFailureKeepsOriginal() throws IOException {
+        java.time.LocalDate oldDay = java.time.LocalDate.now().minusDays(45);
+        Path jsonl = DIR.resolve("flight-" + oldDay + ".jsonl");
+        Files.writeString(jsonl, "{\"type\":\"telemetry\"}\n", StandardCharsets.UTF_8);
+
+        FlightLogArchiveService stub = Mockito.mock(FlightLogArchiveService.class);
+        Mockito.when(stub.isEnabled()).thenReturn(true);
+        Mockito.when(stub.archiveBefore(Mockito.any())).thenReturn(Optional.empty());
+        Mockito.when(stub.archiveJsonlFile(Mockito.any()))
+                .thenThrow(new IOException("disk full"));
+        ReflectionTestUtils.setField(retentionJob, "archiveService", stub);
+        double before = errorCount("jsonl_archive_failed");
+        try {
+            retentionJob.purgeOldEntries();
+        } finally {
+            ReflectionTestUtils.setField(retentionJob, "archiveService", archiveService);
+        }
+
+        assertThat(Files.exists(jsonl)).isTrue();
+        assertThat(errorCount("jsonl_archive_failed")).isEqualTo(before + 1);
+    }
+
+    @Test
+    @DisplayName("归档保留期：过期 csv.gz/jsonl.gz 连同清单成对清理，未过期与无关文件保留")
+    void purgeExpiredArchives() throws IOException {
+        Path oldCsv = ARCHIVE.resolve("flight-log-archive-20240101T000000Z.csv.gz");
+        Path oldCsvManifest = ARCHIVE.resolve("flight-log-archive-20240101T000000Z.manifest.json");
+        Path oldJsonl = ARCHIVE.resolve("flight-log-jsonl-2024-01-01.jsonl.gz");
+        Path oldJsonlManifest = ARCHIVE.resolve("flight-log-jsonl-2024-01-01.manifest.json");
+        Files.writeString(oldCsv, "x", StandardCharsets.UTF_8);
+        Files.writeString(oldCsvManifest, "{}", StandardCharsets.UTF_8);
+        Files.writeString(oldJsonl, "x", StandardCharsets.UTF_8);
+        Files.writeString(oldJsonlManifest, "{}", StandardCharsets.UTF_8);
+        Path fresh = ARCHIVE.resolve("flight-log-archive-20990101T000000Z.csv.gz");
+        Files.writeString(fresh, "x", StandardCharsets.UTF_8);
+        Path unrelated = ARCHIVE.resolve("notes.txt");
+        Files.writeString(unrelated, "keep", StandardCharsets.UTF_8);
+
+        retentionJob.purgeOldEntries();
+
+        assertThat(Files.exists(oldCsv)).isFalse();
+        assertThat(Files.exists(oldCsvManifest)).isFalse();
+        assertThat(Files.exists(oldJsonl)).isFalse();
+        assertThat(Files.exists(oldJsonlManifest)).isFalse();
+        assertThat(Files.exists(fresh)).isTrue();
+        assertThat(Files.exists(unrelated)).isTrue();
     }
 
     @Test
@@ -272,6 +428,13 @@ class FlightLogArchiveTest {
     }
 
     // ===== 辅助 =====
+
+    /** 读 {@code aerofleet.flightlog.archive_errors{reason=...}} 当前累计值（无则 0）。 */
+    private double errorCount(String reason) {
+        var c = meterRegistry.find("aerofleet.flightlog.archive_errors")
+                .tag("reason", reason).counter();
+        return c == null ? 0.0 : c.count();
+    }
 
     private static String[] concat(String head, String[] tail) {
         String[] all = new String[tail.length + 1];

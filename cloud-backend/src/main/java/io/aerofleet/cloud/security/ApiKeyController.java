@@ -183,8 +183,9 @@ public class ApiKeyController {
                                 + "（先 PUT /api/v1/devices/" + sysid + "/tenant 归属租户，"
                                 + "否则该 Key 的数据任何租户都不可见）");
             }
-            // 跨租户防护：租户级 ADMIN 只能给本租户设备签 Key，全局管理员不受限
-            boolean privileged = tenantId == null || Role.ADMIN.name().equalsIgnoreCase(role);
+            // 跨租户防护：只有全局管理员（无 tenant_id claim）不受限；
+            // 租户级 ADMIN 不是全局特权（安全审计 F-06：role=ADMIN 不再放行跨租户）
+            boolean privileged = tenantId == null;
             if (!privileged && !deviceTenantId.equals(tenantId)) {
                 log.warn("设备 Key 签发被拒绝（租户不匹配）: sysid={} deviceTenantId={} issuerTenantId={} username={}",
                         sysid, deviceTenantId, tenantId, username);
@@ -247,7 +248,6 @@ public class ApiKeyController {
         }
 
         Integer currentTenantId = extractClaimAsInteger(jwt, "tenant_id");
-        String currentRole = jwt.getClaimAsString("role");
 
         // 宽限期解析：缺省 0（立即失效）；0..MAX_GRACE_HOURS
         long graceHours = 0;
@@ -269,9 +269,9 @@ public class ApiKeyController {
         }
 
         ApiKeyEntity old = entityOpt.get();
-        // 跨租户防护：与撤销同一口径
-        boolean privileged = currentTenantId == null
-                || Role.ADMIN.name().equalsIgnoreCase(currentRole);
+        // 跨租户防护：只有全局管理员（无 tenant_id claim）可跨租户；
+        // 租户级 ADMIN 只能操作本租户 Key（安全审计 F-06）
+        boolean privileged = currentTenantId == null;
         if (!privileged && (old.getTenantId() == null || !currentTenantId.equals(old.getTenantId()))) {
             log.warn("API Key 轮换被拒绝（租户不匹配）: keyId={} keyTenantId={} currentTenantId={} username={}",
                     keyId, old.getTenantId(), currentTenantId, jwt.getSubject());
@@ -353,7 +353,6 @@ public class ApiKeyController {
 
         Jwt jwt = (Jwt) auth.getPrincipal();
         Integer currentTenantId = extractClaimAsInteger(jwt, "tenant_id");
-        String currentRole = jwt.getClaimAsString("role");
 
         var entityOpt = apiKeyRepository.findByKeyId(keyId);
         if (entityOpt.isEmpty()) {
@@ -361,11 +360,10 @@ public class ApiKeyController {
         }
 
         ApiKeyEntity entity = entityOpt.get();
-        // 全局管理员上下文（无 tenant_id）或 ADMIN 角色可跨租户撤销；
-        // 其余情况要求两侧租户都明确且相等——未归属 Key（tenant_id 为空）只允许管理员撤销，
+        // 全局管理员（无 tenant_id claim）可跨租户撤销；租户级 ADMIN 不是全局特权。
+        // 其余情况要求两侧租户都明确且相等——未归属 Key（tenant_id 为空）只允许全局管理员撤销，
         // 否则历史上一方为 null 就会跳过比对，任何已认证用户都能撤销别人的 Key。
-        boolean privileged = currentTenantId == null
-                || Role.ADMIN.name().equalsIgnoreCase(currentRole);
+        boolean privileged = currentTenantId == null;
         if (!privileged && (entity.getTenantId() == null || !currentTenantId.equals(entity.getTenantId()))) {
             log.warn("API Key 撤销被拒绝（租户不匹配）: keyId={} keyTenantId={} currentTenantId={} username={}",
                     keyId, entity.getTenantId(), currentTenantId, jwt.getSubject());

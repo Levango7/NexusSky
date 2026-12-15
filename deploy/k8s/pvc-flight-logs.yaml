@@ -18,5 +18,7 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      storage: 5Gi
+      # 同一卷承载 JSONL 兜底日志 + 冷归档（/app/logs/archive）；原 5Gi 装不下
+      # 首跑 backlog 与 365 天归档（500GB 库约 5.5GB/月 ≈ 66GB/年），写满即 fail-closed 卡死。
+      storage: 100Gi
   storageClassName: standard

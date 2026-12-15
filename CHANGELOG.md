@@ -1,5 +1,63 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix: 2026-12-15 上线前全检剩余项修复（P0×3 / P1×8 / P2×15 / P3×13）
+
+依据 `deliverables/gstack/pre-launch-check-nexussky-2026-12-15.md`（三线全检，结论 No-Go）逐条收口。
+
+### P0（3）
+
+- **P0-1 归档目录不可写**：`deploy/helm/nexussky/templates/configmap.yaml` 与 `deploy/k8s/configmap.yaml`
+  增 `AEROFLEET_FLIGHTLOG_ARCHIVE_DIR: "/app/logs/archive"`；`application.properties` 的
+  `aerofleet.flightlog.archive.dir` 默认派生自 `aerofleet.flightlog.dir`（`${aerofleet.flightlog.dir}/archive`）；
+  `deploy/docker/docker-compose.yml` 增具名卷 `flightlogs:/app/logs` 并注入 `AEROFLEET_FLIGHTLOG_DIR/ARCHIVE_DIR`；
+  根 `docker-compose.yml` 增 `flightlogs:/app/flight-logs`（修 M1：归档不再写进 `cloud-backend/target`）。
+- **P0-2 V51 非并发索引**：Helm `startupProbe.failureThreshold` 12→36（120s→360s，`cloudBackend.startupFailureThreshold`），
+  `docs/rollback-runbook.md §12` 给出大表发布前置 `CREATE INDEX CONCURRENTLY` + `pg_index.indisvalid` 校验 + 回滚；
+  `V51` 头注释指向该节（SQL 本体不动，H2 不支持 CONCURRENTLY）。
+- **P0-3 租户 ADMIN 自升全局管理员**：`UserController` create/update 强制 `tenantId=currentTenantId`、
+  拒绝他租户与 `role=ADMIN`、禁止改 tenantId；`updateUser` 非全局管理员不得提权为 ADMIN。
+
+### P1（8）
+
+- **F-02 TenantController 租户收敛**：list 非全局只见自己租户、get/update/delete 他租户 404、create 仅全局管理员（403）。
+- **F-06 ApiKeyController**：三处 `privileged` 判定改为 `currentTenantId == null`（不再把 `role=ADMIN` 当跨租户特权）；
+  `ApiKeyControllerDeviceKeyTest` 同步（2 例改期望 + 新增 rotate 跨租户 403）。
+- **F-03 `/actuator` 收敛**：`deploy/docker/nginx.conf` 对 `/actuator/` 显式 `return 404`；`deploy/k8s/ingress.yaml` 删除 `/actuator` 路径。
+- **F-04 Ingress TLS**：Helm `ingress.tls`（默认 `enabled: true` + `secretName`）注入 `ssl-redirect` / `force-ssl-redirect` / HSTS 与 `spec.tls`；
+  `deploy/k8s/ingress.yaml` 同步加 TLS 与 annotation。
+- **P1-1 归档容量/轮转**：PVC `5Gi → 100Gi`（helm values + k8s PVC）；`archive.max-rows=500000` 单轮上限（`SELECT ... LIMIT ?`）；
+  `archive.retention-days=365` 过期归档成对清理（`purgeArchivesOlderThan`）。
+- **P1-2 JSONL 兜底先归档**：`FlightLogRetentionJob.purgeFiles` 删除前调 `FlightLogArchiveService.archiveJsonlFile`（gzip + 清单），
+  失败保留原文件并记 `archive_errors{reason=jsonl_archive_failed}`。
+- **P1-4 / H1 可观测性与测试**：`alertmanager-rules.yaml` 两组各加 `FlightLogArchiveFailing`
+  （`increase(aerofleet_flightlog_archive_errors_total[15m]) > 0`）；`FlightLogArchiveTest` 新增 6 例
+  （`archive_failed` / `rows_mismatch` / `delete_failed` / `jsonl_archive_failed` 指标断言、max-rows 分轮、归档保留期清理、JSONL 归档产出）。
+- **H3 回灌脚本**：`scripts/flight-log-archive-restore.py` 表名/列名白名单、按 manifest 月份调 `ensure_flight_log_partition` 建分区、
+  `--db` 必填、`--no-ensure-partitions`、`--self-test`（18 checks，已接入 CI `Self-test the gates themselves`）。
+
+### P2 / P3
+
+- **F-07** 回灌脚本列清单固定为 19 列常量比对；**F-08** 归档目录 0700 / 归档文件 0600（`PosixFilePermissions`，非 POSIX 忽略）；
+  **F-09** 登录限流 `ip + username` 双维度 + `aerofleet.security.trusted-proxies` 可信代理 XFF 取最右非空段（prod 默认 RFC1918+loopback）；
+  **F-10** WS 握手支持 `?streamToken=` 单次用短令牌（`StreamTokenService.consume`，租户域取签发快照），
+  前端 `useWebSocket` 先换票再连，`nginx.conf` 日志改记 `$uri`（不含查询串），历史 `?token=` 保留兼容；
+  **F-11** Webhook 注销去掉 `entity.tenantId == null` 短路；**F-12** 分区函数名白名单 + 7 条 `REVOKE ... FROM PUBLIC`；
+  **F-14** `imageTag=latest` 时模板强制 `imagePullPolicy=Always`（values 注释要求生产 pin `sha-<short>`）；
+  **F-15** `ApiMetricsFilter` 未匹配路由统一折叠为 `/api/{unmatched}`；**F-20/P1-3** `countArchivedRange` + `deleteArchived`
+  收进同一 `@Transactional(isolation = REPEATABLE_READ)` 默认方法 `purgeArchivedRange(maxId, cutoff, expectedRows)`，删后 `delete_mismatch` 断言。
+- **P2-1** 分区蓝图与演练脚本每分区新增 `(timestamp)` 索引（`ensure`/`promote` 同步，冷分区由 `demote` 删除），
+  `docs/capacity-planning.md §3.1` 说明口径；**P2-2** `scripts/flight-log-cutover-drill.sh` 与蓝图逐字对齐
+  （`flight_log_partition_parent()` + UTC 边界 + 4 个分区索引、删父表索引、修 `$SEED_TS` 裸字面量与回滚断言恒真）；
+  **P2-3** runbook §12 已写明切分区后先 DROP 父索引再逐分区 promote；**P2-5** 归档遇到 `timestamp IS NULL` 行跳过并告警（不再让归档永久失败）。
+- **M2** CronJob 支持 `PGPORT` / `PGSSLMODE`；runbook §10 增「切换后必须打开 `database.partitioning.enabled=true`」步骤；
+  **M1** 见 P0-1 compose 具名卷。
+- **P3**：`FlightLogRetentionJob` 注释（pool.size=8）、`uniqueBase` 查 `.manifest.json(.part)`、manifest 先写临时文件再原子改名（不留孤儿 csv.gz）、
+  `FlightLogService.recordWriteFailure` 首次失败即告警、`UomReportSink` URL 参数编码、CronJob/三个 Deployment 与原生 k8s 清单
+  `automountServiceAccountToken: false` + `seccompProfile: RuntimeDefault`、`trackFor(limit<=0)` DB 路径租户谓词下推 SQL（`findTrackAsc`）。
+- **测试与文档**：Java 单测基线 6477 → **6492**（+15：Archive +6 / TenantController +3 / WS 流令牌新类 +5 / ApiKey +1），
+  10 篇文档同步；前端 680 → 681。未纳入：归档按租户分片与静态加密（改变清单/回灌契约，见 `docs/capacity-planning.md §3.1` 边界说明）、
+  `imageTag` 默认改固定 tag（CI 无稳定默认值，改为 latest 强制 Always + 文档要求 pin）、`replicaCount>1` 的分布式锁（values 注明单副本约束）。
+
 ## [Unreleased] — docs: P1-6 结清口径对齐 + real-integration-program 历史定位冻结
 
 - `docs/low-altitude-economy-demand-research.md` P1-6 按调整口径转勾：外部视觉推理接入契约（`ExternalVisionSource` HTTP JPEG→`{kind,confidence,u,v}`，可对接 ONNX Runtime Server/Triton 等）与按 kind 拆分的识别率/误检比/处理时间评测面板已交付（#292/#309/#310/#358）；**进程内嵌入 onnxruntime 与内置行业模型按 `docs/onnx-inference-decision.md` 不立项**。
@@ -4364,7 +4422,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-13 共有 358 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-15 共有 359 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4856,7 +4914,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 358 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 359 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

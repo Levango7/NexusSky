@@ -3,9 +3,10 @@
 #   /    -> gcs-web      （前端静态 + SPA）
 #   /api -> cloud-backend（REST API）
 #   /ws  -> cloud-backend（WebSocket，需 annotation 保持升级连接）
-#   /actuator -> cloud-backend（健康/指标，生产可加访问控制）
+# 注意：/actuator 不暴露（指标由集群内 Prometheus 直抓 Pod，见 networkpolicy.yaml）
 # 用法：kubectl apply -f deploy/k8s/ingress.yaml -n nexussky
-# 前置：集群需安装 Ingress Controller（nginx-ingress / traefik 等）
+# 前置：集群需安装 Ingress Controller（nginx-ingress / traefik 等）并准备 TLS Secret：
+#   kubectl create secret tls nexussky-tls -n nexussky --cert=... --key=...
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -17,6 +18,11 @@ metadata:
     # nginx-ingress：WebSocket 自动升级
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    # 强制 HTTPS + HSTS（安全审计 F-04）
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/hsts: "true"
+    nginx.ingress.kubernetes.io/hsts-max-age: "31536000"
     # 透传 Upgrade/Connection 头以支持 WebSocket
     nginx.ingress.kubernetes.io/configuration-snippet: |
       proxy_set_header Upgrade $http_upgrade;
@@ -24,6 +30,10 @@ metadata:
     nginx.ingress.kubernetes.io/use-regex: "true"
 spec:
   ingressClassName: nginx
+  tls:
+    - hosts:
+        - nexussky.local
+      secretName: nexussky-tls
   rules:
     - host: nexussky.local
       http:
@@ -45,14 +55,6 @@ spec:
                 port:
                   number: 8080
           - path: /swagger-ui
-            pathType: Prefix
-            backend:
-              service:
-                name: cloud-backend
-                port:
-                  number: 8080
-          # Actuator（健康/指标）
-          - path: /actuator
             pathType: Prefix
             backend:
               service:

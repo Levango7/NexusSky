@@ -5,6 +5,7 @@ import jakarta.annotation.PreDestroy;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
 import io.aerofleet.cloud.security.JwtTokenProvider;
+import io.aerofleet.cloud.security.StreamTokenService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
@@ -34,8 +35,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * in-memory set; frames are delivered per tenant — see {@link #broadcastToTenant}
  * — so one tenant's GCS never receives another tenant's telemetry.
  * <p>
- * 认证：非开发模式下，handshake 时从 query parameter {@code token} 或
- * {@code Authorization} header 提取 JWT 并验证，无效则拒绝连接。
+ * 认证：非开发模式下，handshake 时优先用 query parameter {@code streamToken}
+ * （{@code POST /api/v1/auth/stream-token} 签发的 60s 单次用 opaque 令牌，与 SSE 同源，
+ * 安全审计 F-10）认证；仍兼容 {@code Authorization: Bearer} header 与历史 query
+ * {@code token}（长效 JWT，已弃用，新前端不再使用）。无效则拒绝连接。
  * 开发模式（{@code aerofleet.security.dev-mode=true}）跳过认证。
  * <p>
  * 连接数限制：单 IP 最大 {@code maxConnectionsPerIp} 条连接，
@@ -53,6 +56,8 @@ public class TelemetryWebSocketHandler extends TextWebSocketHandler {
     private static final String ATTR_CLIENT_IP = "clientIp";
     /** Session attribute key for stored tenant ID. */
     private static final String ATTR_TENANT_ID = "tenantId";
+    /** Session attribute key for the consumed {@link StreamTokenService.Grant} (streamToken handshake). */
+    private static final String ATTR_STREAM_GRANT = "streamTokenGrant";
 
     /** 分桶哨兵：条目 sysid 不属于机队设备（基站/卫星/地面中继等基础设施）。 */
     private static final Object PUBLIC_INFRA = new Object() {
@@ -72,6 +77,7 @@ public class TelemetryWebSocketHandler extends TextWebSocketHandler {
 
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
     private final JwtTokenProvider jwtTokenProvider;
+    private final StreamTokenService streamTokenService;
     private final DeviceRegistry registry;
     private final boolean devMode;
     private final boolean trustForwardedFor;
@@ -137,7 +143,21 @@ public class TelemetryWebSocketHandler extends TextWebSocketHandler {
                                      boolean devMode, boolean trustForwardedFor,
                                      int maxConnectionsPerIp, int maxConnectionsPerTenant,
                                      ObjectMapper objectMapper) {
+        this(jwtTokenProvider, registry, devMode, trustForwardedFor,
+                maxConnectionsPerIp, maxConnectionsPerTenant, objectMapper, null);
+    }
+
+    /**
+     * 带流令牌服务的构造器：{@code ?streamToken=} 握手走 {@link StreamTokenService#consume}
+     * （60s 单次用，租户域取自签发时快照）。{@code streamTokenService == null} 时该参数
+     * 不可用（仅保留 JWT 握手，供单测/旧装配）。
+     */
+    public TelemetryWebSocketHandler(JwtTokenProvider jwtTokenProvider, DeviceRegistry registry,
+                                     boolean devMode, boolean trustForwardedFor,
+                                     int maxConnectionsPerIp, int maxConnectionsPerTenant,
+                                     ObjectMapper objectMapper, StreamTokenService streamTokenService) {
         this.jwtTokenProvider = jwtTokenProvider;
+        this.streamTokenService = streamTokenService;
         this.registry = registry;
         this.devMode = devMode;
         this.trustForwardedFor = trustForwardedFor;
@@ -160,7 +180,7 @@ public class TelemetryWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
-        if (!devMode && !validateToken(session)) {
+        if (!devMode && !authenticate(session)) {
             log.warn("WS handshake 认证失败，拒绝连接: {}", session.getId());
             closeQuietly(session, CloseStatus.POLICY_VIOLATION);
             return;
@@ -645,6 +665,46 @@ public class TelemetryWebSocketHandler extends TextWebSocketHandler {
     }
 
     /**
+     * 握手认证：优先单次用流令牌（{@code ?streamToken=}），其次 JWT（header 或历史 query）。
+     * <p>
+     * 流令牌由 {@code POST /api/v1/auth/stream-token} 用正常认证头换取，60s 内单次有效，
+     * 消费后把签发时的租户域快照存进 session 属性——握手 URL 被日志记录也不泄露 bearer
+     * （安全审计 F-10）。只要请求带了 {@code streamToken} 参数就<b>只认它</b>：无效即拒，
+     * 不回落 JWT（防"坏流令牌 + 有效 JWT"的歧义凭证请求）。
+     */
+    private boolean authenticate(WebSocketSession session) {
+        String streamToken = queryParam(session, "streamToken");
+        if (streamToken != null) {
+            if (streamTokenService == null) {
+                log.warn("收到 streamToken 握手但本实例未装配 StreamTokenService，拒绝");
+                return false;
+            }
+            StreamTokenService.Grant grant = streamTokenService.consume(streamToken);
+            if (grant == null) {
+                return false;
+            }
+            session.getAttributes().put(ATTR_STREAM_GRANT, grant);
+            return true;
+        }
+        return validateToken(session);
+    }
+
+    /** 读取握手 URL 的 query 参数（无则 null）。 */
+    private String queryParam(WebSocketSession session, String name) {
+        URI uri = session.getUri();
+        if (uri == null || uri.getQuery() == null) {
+            return null;
+        }
+        for (String param : uri.getQuery().split("&")) {
+            String[] kv = param.split("=", 2);
+            if (name.equals(kv[0]) && kv.length == 2) {
+                return kv[1];
+            }
+        }
+        return null;
+    }
+
+    /**
      * 从 handshake 请求中提取并验证 JWT token。
      * <p>
      * 优先从 query parameter {@code token} 提取，其次从 {@code Authorization} header 提取。
@@ -714,6 +774,11 @@ public class TelemetryWebSocketHandler extends TextWebSocketHandler {
     private Integer extractTenantId(WebSocketSession session) {
         if (devMode) {
             return null;
+        }
+        // 流令牌握手：租户域取自签发时快照（三态值，含 NO_ACCESS 哨兵），不放大权限
+        Object grant = session.getAttributes().get(ATTR_STREAM_GRANT);
+        if (grant instanceof StreamTokenService.Grant g) {
+            return g.tenantScope();
         }
         String token = extractToken(session);
         if (token == null) {

@@ -50,6 +50,10 @@ public class FlightLogRetentionJob {
     @Value("${aerofleet.flightlog.retention-days:30}")
     private int retentionDays = 30;
 
+    /** 归档文件保留天数；<=0 永不清理。 */
+    @Value("${aerofleet.flightlog.archive.retention-days:365}")
+    private int archiveRetentionDays = 365;
+
     /** 可选注入：无 JPA 环境（纯 JSONL 部署）时只做文件清理。 */
     @Autowired(required = false)
     private FlightLogRepository repository;
@@ -68,8 +72,8 @@ public class FlightLogRetentionJob {
 
     /**
      * 每天 03:30（本地时区）执行。与审计保留任务（03:45）错开 15 分钟：
-     * Boot 默认调度器是单线程（{@code spring.task.scheduling.pool.size=1}），
-     * 两个清理任务不应在同一时刻排队，也不该与 1Hz 的遥测推送线程抢同一秒。
+     * 调度池配置为 {@code spring.task.scheduling.pool.size=8}（application.properties），
+     * 59 个 @Scheduled 共用；错开是为了不与 1Hz 遥测推送争同一秒，而不是因为单线程。
      */
     @Scheduled(cron = "0 30 3 * * *")
     public void purgeOldEntries() {
@@ -78,9 +82,25 @@ public class FlightLogRetentionJob {
         }
         int rows = purgeDbArchived(Instant.now().minus(retentionDays, ChronoUnit.DAYS));
         int files = purgeFiles(LocalDate.now().minusDays(retentionDays));
-        if (rows > 0 || files > 0) {
-            log.info("飞行日志保留清理完成：数据库 {} 行、JSONL {} 个文件（保留 {} 天）",
-                    rows, files, retentionDays);
+        int archives = purgeArchives();
+        if (rows > 0 || files > 0 || archives > 0) {
+            log.info("飞行日志保留清理完成：数据库 {} 行、JSONL {} 个文件、过期归档 {} 份（保留 {} 天）",
+                    rows, files, archives, retentionDays);
+        }
+    }
+
+    /** 清理超过归档保留期的归档文件；归档服务缺失或保留天数<=0 时跳过。 */
+    private int purgeArchives() {
+        FlightLogArchiveService archive = this.archiveService;
+        if (archive == null || archiveRetentionDays <= 0) {
+            return 0;
+        }
+        try {
+            return archive.purgeArchivesOlderThan(
+                    Instant.now().minus(archiveRetentionDays, ChronoUnit.DAYS));
+        } catch (Exception e) {
+            log.warn("清理过期归档失败（不影响本轮其余清理）: {}", e.getMessage());
+            return 0;
         }
     }
 
@@ -123,15 +143,26 @@ public class FlightLogRetentionJob {
         }
 
         try {
-            long pending = repository.countByTimestampBefore(cutoff);
-            if (pending != result.rows()) {
+            // 核对 + 删除在同一 REPEATABLE READ 事务内完成（见 FlightLogRepository#purgeArchivedRange）：
+            // 快照计数 == 归档行数才删，否则一行不删并记 rows_mismatch。
+            // 只核对本次归档覆盖的范围（id <= maxId 且 timestamp < cutoff）：
+            // 单轮归档有上限时，id 更大的积压行留给下一轮，不该被算成 mismatch。
+            FlightLogRepository.PurgeOutcome outcome =
+                    repository.purgeArchivedRange(result.maxId(), cutoff, result.rows());
+            if (outcome.pending() != result.rows()) {
                 // 归档文件里没有的行，宁可留下也不能删：可能是补采或并行写入。
                 countError("rows_mismatch");
-                log.error("飞行日志归档行数 {} 与库内 {} 不一致，本轮不删除（见 {}）",
-                        result.rows(), pending, result.file());
+                log.error("飞行日志归档行数 {} 与库内同范围 {} 不一致，本轮不删除（见 {}）",
+                        result.rows(), outcome.pending(), result.file());
                 return 0;
             }
-            int deleted = repository.deleteArchived(result.maxId(), cutoff);
+            int deleted = outcome.deleted();
+            if (deleted != result.rows()) {
+                // 删后核对：并发改写/删除导致实际删除数与文件行数不符时留痕告警。
+                countError("delete_mismatch");
+                log.error("飞行日志归档 {} 行但实际删除 {} 行（{}）",
+                        result.rows(), deleted, result.file());
+            }
             log.info("飞行日志冷归档后清理：归档 {} 行，删除 {} 行（{}）",
                     result.rows(), deleted, result.file());
             return deleted;
@@ -175,6 +206,18 @@ public class FlightLogRetentionJob {
             }
             if (!day.isBefore(cutoffDay)) {
                 continue;
+            }
+            // JSONL 兜底路径是 DB 写失败时唯一有数据的地方：删除前必须先归档
+            // （gzip + 清单）。归档失败则保留原文件（fail-closed），并计错误指标。
+            FlightLogArchiveService archive = this.archiveService;
+            if (archive != null && archive.isEnabled()) {
+                try {
+                    archive.archiveJsonlFile(f);
+                } catch (Exception e) {
+                    countError("jsonl_archive_failed");
+                    log.error("JSONL 兜底文件归档失败，本轮保留不删: {} ({})", f, e.getMessage());
+                    continue;
+                }
             }
             try {
                 if (Files.deleteIfExists(f)) {

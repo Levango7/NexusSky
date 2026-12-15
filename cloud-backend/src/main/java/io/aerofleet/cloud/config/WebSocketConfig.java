@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aerofleet.cloud.api.ws.TelemetryWebSocketHandler;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.security.JwtTokenProvider;
+import io.aerofleet.cloud.security.StreamTokenService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -60,6 +62,10 @@ public class WebSocketConfig implements WebSocketConfigurer {
     @Value("${aerofleet.ws.buffer-size-limit:524288}")
     private int wsBufferSizeLimit;
 
+    /** 流令牌服务：{@code ?streamToken=} 握手认证（F-10）。可选注入，缺失时退化为仅 JWT 握手。 */
+    @Autowired(required = false)
+    private StreamTokenService streamTokenService;
+
     public WebSocketConfig(JwtTokenProvider jwtTokenProvider, DeviceRegistry deviceRegistry,
                            ObjectMapper objectMapper) {
         this.jwtTokenProvider = jwtTokenProvider;
@@ -70,7 +76,8 @@ public class WebSocketConfig implements WebSocketConfigurer {
     @Bean
     public TelemetryWebSocketHandler telemetryWebSocketHandler() {
         return new TelemetryWebSocketHandler(jwtTokenProvider, deviceRegistry, devMode,
-                trustForwardedFor, maxConnectionsPerIp, maxConnectionsPerTenant, objectMapper);
+                trustForwardedFor, maxConnectionsPerIp, maxConnectionsPerTenant, objectMapper,
+                streamTokenService);
     }
 
     @Override

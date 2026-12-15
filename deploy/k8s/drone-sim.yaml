@@ -29,10 +29,14 @@ spec:
         runAsNonRoot: true
         runAsUser: 1001
         fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      # 不访问 Kubernetes API：不挂 ServiceAccount token（全检 #33）
+      automountServiceAccountToken: false
       containers:
         - name: drone-sim
           image: ghcr.io/levango7/nexussky/drone-sim:latest
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Always   # 指向 :latest（可变 tag）：每次拉新，避免节点缓存旧镜像（全检 #24）
           securityContext:
             runAsNonRoot: true
             runAsUser: 1001

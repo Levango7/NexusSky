@@ -119,6 +119,11 @@ services:
       # 相当于让 Hibernate 隐式建表，迁移脚本从未在生产通路被验证过）。
       - SPRING_FLYWAY_ENABLED=true
       - SPRING_JPA_HIBERNATE_DDL_AUTO=validate
+      # 飞行日志（JSONL + 冷归档）必须落在具名卷 flightlogs 的挂载点 /app/logs，
+      # 与下方 volumes: flightlogs:/app/logs 对齐；否则默认 ./flight-logs 落在
+      # 容器可写层，容器重建即丢（而归档成功后 DB 行已删，等于永久丢数据）。
+      - AEROFLEET_FLIGHTLOG_DIR=/app/logs
+      - AEROFLEET_FLIGHTLOG_ARCHIVE_DIR=/app/logs/archive
       # ===== MAVLink v2 链路签名（C5）=====
       # 本栈是 prod 口径（SPRING_PROFILES_ACTIVE=prod），所以三个开关的缺省值
       # 与 application-prod.properties 保持一致。
@@ -177,6 +182,10 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+    # 飞行日志（JSONL + 冷归档）具名卷：不挂卷时日志与归档落在容器可写层，
+    # 容器重建即丢——而归档成功后 DB 行已被删除，等于永久丢数据。
+    volumes:
+      - flightlogs:/app/logs
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
       interval: 10s
@@ -254,3 +263,4 @@ services:
 volumes:
   pgdata:
   redisdata:
+  flightlogs:
