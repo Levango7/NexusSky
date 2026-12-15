@@ -168,6 +168,11 @@ Docker 默认 `/dev/shm` 64 MB 会让并行 VACUUM 失败
   （「运营 → 场景注册表」）：POST 新增 / GET 查询 / PUT 部分更新 / DELETE 删除。
   农资流水正常路径仍应 append-only，PUT/DELETE 只用于纠错。
 - 分区表蓝图未自动套用到生产表（需维护窗口），仓库门禁也会拦截含 DROP/RENAME 的自动迁移。
+  已在 **Flyway V1–V51 建出的真实 schema** 上重跑切换/回滚演练（2026-12-15，1M 行跨 11 个月）：
+  回填 12.44 s、切换 0.28 s、回滚 0.26 s，两表 count/min/max/sum/md5 完全一致，
+  `tenant+月份` 查询只扫命中分区。演练同时发现蓝图索引集与迁移链不一致（多了迁移链里
+  从未存在的 `(sysid, timestamp)`、漏了 `(type, sysid)` 与 `(tenant_id)`），已修正为逐一对齐；
+  详见 `docs/rollback-runbook.md` §10.6。
   切换后分区维护已补齐（2026-12-15 实测）：`flight_log_partition_parent()` 自动识别父表名
   （切换前 `flight_log_p` / 切换后 `flight_log`），`ensure_flight_log_partitions(3)` 幂等补建
   缺失月份（advisory lock 串行化），Helm `CronJob` 每天 01:15 执行（`database.partitioning.enabled`）。

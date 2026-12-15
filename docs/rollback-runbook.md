@@ -369,6 +369,53 @@ JSONL 兜底、接口仍返回 200，唯一可观测信号是 `aerofleet_flightl
 与 `FlightLogWriteFailing` 告警（本文件 §10.2 第 0 步）。Helm 值：`database.partitioning.enabled=true`、
 `host`（外部 PG 必填）、`lookaheadMonths: 3`、每天 01:15 执行。
 
+### 10.6 真实 schema 演练（2026-12-15，Flyway V1–V51 建出的库，1M 行跨 11 个月）
+
+§10.4 的源表是按 V18+V42「同构手搓」的，索引集与迁移链**不完全一致**。这次直接用
+`FlywayMigrate` 把 `cloud-backend/src/main/resources/db/migration` 全量应用到空库
+（50 个迁移，HEAD = `V51__flight_log_tenant_time_index.sql`，1.77s），再在**真实表结构**上重跑整条链路。
+
+真实 `flight_log` 的索引（`\d flight_log` 实测，切换前）：
+
+| 索引 | 列 | 来源 |
+|---|---|---|
+| `flight_log_pkey` | `(id)` | V1/V18 |
+| `idx_flight_log_tenant_id` | `(tenant_id)` | V18 |
+| `idx_flight_log_tenant_time` | `(tenant_id, timestamp)` | V51 |
+| `idx_flight_log_timestamp` | `(timestamp)` | V18 |
+| `idx_flight_log_type_sysid` | `(type, sysid)` | V18 |
+| `uq_flight_log_tenant_sysid_seq` | `(tenant_id, sysid, seq)` UNIQUE | V42 |
+
+**蓝图不同步（本次修掉）**：蓝图原先在每个子分区建 `(sysid, timestamp)`——迁移链里从来没有这个索引；
+同时漏了 `(type, sysid)` 和 `(tenant_id)`。已改为与上表逐一对齐（`(sysid, timestamp)` 明确注释「不要建」）。
+
+| 步骤 | 实测 |
+|---|---|
+| 灌 1M 行（2026-02-01 起每行 +26s） | — |
+| 建父表 + 11 个月分区（2026-02…2026-12） | 父表 0.23 s；每月分区 0.22–0.28 s |
+| 父表 4 个索引 | 0.59 s |
+| 11 个子分区 UNIQUE 去重索引 | 0.33 s |
+| 回填 `INSERT ... SELECT` 1M 行 | **12.44 s** |
+| 校验 | 两表 `count=1,000,000`、`min=2026-02-01 00:00:26+00`、`max=2026-11-28 22:13:20+00`、`sum(id)=500000500000`、全行 md5 `a9069bb6c396a3d8de91078a83a44358` **完全一致** |
+| 切换 | **0.28 s**；应用式 INSERT 返回 `id=1000001` |
+| 回滚 | **0.26 s**；行数/时间范围/sum 与切换前一致 |
+| 体积 | 源表 270 MB；分区子表合计 378 MB |
+
+切换后的查询路径（`EXPLAIN (COSTS OFF)`）：
+
+| 查询 | 计划 |
+|---|---|
+| `tenant_id=1 ORDER BY timestamp DESC LIMIT 500` | 各分区 `(tenant_id,timestamp)` 索引，LIMIT 下推 |
+| `tenant_id=1 AND timestamp` 落在一个月 | **只扫该月分区**（分区裁剪） |
+| `type='telemetry' AND sysid=42` | 各分区 `(type,sysid)` 索引 |
+| `sysid=42`（单列） | 顺序扫描——**与切换前的非分区表相同**，不是回归（迁移链从未建 sysid 单列索引） |
+| `timestamp` 落在一个月 | 裁剪到该分区 + `(timestamp)` 索引 |
+
+修正后的蓝图在另一个同样迁移到 V51 的干净库上整文件执行：**无 ERROR**，`flight_log_p` 建立、
+`pg_inherits`=12，`ensure_flight_log_partition('2026-10-01')` 返回 `flight_log_2026_10`。
+
+**口径**：这是 1M 行机制演练，不是生产 RTO。生产体量与停机窗口仍需按 §10.1 前置条件执行。
+
 
 ---
 

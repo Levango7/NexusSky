@@ -116,13 +116,29 @@ BEGIN
         EXECUTE format(
             'CREATE UNIQUE INDEX %I ON %I (tenant_id, sysid, seq)',
             part_name || '_uq_seq', part_name);
-        -- 查询索引：租户时间窗（最新 N 条）与按机查询。
+        -- 查询索引：与真实 schema（V18/V42/V51 之后）逐一对齐，一个都不能少：
+        --   idx_flight_log_tenant_time (tenant_id, timestamp)   租户时间窗「最新 N 条」
+        --   idx_flight_log_type_sysid  (type, sysid)            告警/按机类型过滤
+        --   idx_flight_log_tenant_id   (tenant_id)              纯租户扫描
+        --   idx_flight_log_timestamp   (timestamp)              保留裁剪与归档导出（见下）
+        -- 注意：**不要**建 (sysid, timestamp) —— 迁移链里从来没有过它，建了只是白吃磁盘。
         EXECUTE format(
             'CREATE INDEX %I ON %I (tenant_id, timestamp)',
             part_name || '_tenant_time', part_name);
         EXECUTE format(
-            'CREATE INDEX %I ON %I (sysid, timestamp)',
-            part_name || '_sysid_time', part_name);
+            'CREATE INDEX %I ON %I (type, sysid)',
+            part_name || '_type_sysid', part_name);
+        EXECUTE format(
+            'CREATE INDEX %I ON %I (tenant_id)',
+            part_name || '_tenant_id', part_name);
+        -- 归档/保留裁剪用：FlightLogArchiveService 的 SELECT ... WHERE timestamp < ?
+        -- 与 countArchivedRange 都只带 timestamp 谓词（无 tenant_id）。没有这个索引时，
+        -- 跨在 cutoff 上的那个"边界月"分区只能全分区顺序扫描 + 过滤，每晚把约一个月的
+        -- 新数据也扫一遍；冷分区（整分区都 < cutoff）本来就要全量导出，顺序扫描更划算，
+        -- 故 demote 时随其它二级索引一起删（见 demote_flight_log_partition）。
+        EXECUTE format(
+            'CREATE INDEX %I ON %I (timestamp)',
+            part_name || '_timestamp', part_name);
     END IF;
     RETURN part_name;
 END $$;
@@ -229,8 +245,12 @@ BEGIN
                    part_name || '_uq_seq', part_name);
     EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (tenant_id, timestamp)',
                    part_name || '_tenant_time', part_name);
-    EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (sysid, timestamp)',
-                   part_name || '_sysid_time', part_name);
+    EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (type, sysid)',
+                   part_name || '_type_sysid', part_name);
+    EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (tenant_id)',
+                   part_name || '_tenant_id', part_name);
+    EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (timestamp)',
+                   part_name || '_timestamp', part_name);
     RETURN part_name || ': secondary indexes ensured';
 END $$;
 
