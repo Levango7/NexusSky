@@ -349,6 +349,44 @@ class UserControllerTest {
         assertThat(body.get("error").toString()).contains("invalid role");
     }
 
+    @Test
+    @DisplayName("updateUser 租户管理员把本租户用户提升为 ADMIN 返回 403（F-01 同源）")
+    void updateUser_tenantAdminPromoteToAdmin_returns403() {
+        TenantContext.setTenantId(1);
+        UserEntity existing = new UserEntity(1, "user1", "oldHash", "OPERATOR", 1, true, Instant.now());
+        UserRequest request = new UserRequest();
+        request.setRole("ADMIN");
+
+        when(userRepository.findById(1)).thenReturn(Optional.of(existing));
+
+        ResponseEntity<?> resp = controller.updateUser(1, request);
+
+        assertThat(resp.getStatusCode().value()).isEqualTo(403);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) resp.getBody();
+        assertThat(body.get("error").toString()).contains("cannot grant ADMIN");
+        verify(userRepository, never()).save(any(UserEntity.class));
+    }
+
+    @Test
+    @DisplayName("updateUser 租户管理员把用户迁到其他租户返回 403")
+    void updateUser_tenantAdminMoveToOtherTenant_returns403() {
+        TenantContext.setTenantId(1);
+        UserEntity existing = new UserEntity(1, "user1", "oldHash", "OPERATOR", 1, true, Instant.now());
+        UserRequest request = new UserRequest();
+        request.setTenantId(2);
+
+        when(userRepository.findById(1)).thenReturn(Optional.of(existing));
+
+        ResponseEntity<?> resp = controller.updateUser(1, request);
+
+        assertThat(resp.getStatusCode().value()).isEqualTo(403);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) resp.getBody();
+        assertThat(body.get("error").toString()).contains("cannot move user");
+        verify(userRepository, never()).save(any(UserEntity.class));
+    }
+
     // ===== deleteUser =====
 
     @Test

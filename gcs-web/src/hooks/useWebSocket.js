@@ -325,7 +325,11 @@ export default function useWebSocket(selectedSysidRef, setTelemetry, appendTrack
       flushTimerRef.current = null
       telemetryBufferRef.current = {}
       flushTelemetry()
-      ws.close()
+      // ws 在换票（await fetchStreamToken）之后才赋值：组件挂载后立刻卸载时仍可能是
+      // undefined，直接 ws.close() 会在 effect cleanup 里抛 TypeError。
+      if (ws) {
+        try { ws.close() } catch (e) { /* 已断 */ }
+      }
     }
   }, []) // WebSocket 只连接一次，selectedSysid 变化通过 ref 读取，不重连
 
