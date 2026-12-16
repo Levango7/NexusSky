@@ -2700,7 +2700,7 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/js
 
 | 方法 | 路径 | 说明 | 请求体 | 响应 |
 |------|------|------|--------|------|
-| POST | `/` | 注册机巢（需 ADMIN） | {name, sn, model?, lat?, lon?, droneSysid?} | 201 机巢视图 / 409 重复 SN |
+| POST | `/` | 注册机巢（需 ADMIN） | {name, sn, model?, lat?, lon?, droneSysid?}（name/sn 必填，经纬度越界或 sysid≤0 → 400） | 201 机巢视图 / 400 校验失败 / 409 重复 SN |
 | GET | `/` | 机巢列表（需 OBSERVER） | - | 200 [机巢视图] |
 | GET | `/{id}` | 详情 + 最近 20 条状态迁移（需 OBSERVER） | - | 200 详情 / 404 |
 | POST | `/{id}/commands` | 动作命令（需 OPERATOR） | {method} | 200 受理 / 409 非法状态 / 404 / 504 通道故障 |
