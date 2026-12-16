@@ -157,7 +157,8 @@ class LicenseConfigTest {
 
         @Bean
         LicenseInterceptor licenseInterceptor(LicenseService licenseService) {
-            return new LicenseInterceptor(licenseService, true, false, new ObjectMapper());
+            return new LicenseInterceptor(licenseService, new LicenseQuota(), true, false,
+                    new ObjectMapper());
         }
 
         @Bean
