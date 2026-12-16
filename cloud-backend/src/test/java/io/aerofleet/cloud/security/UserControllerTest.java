@@ -6,6 +6,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.data.domain.Pageable;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -18,6 +19,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -60,9 +62,9 @@ class UserControllerTest {
         TenantContext.setTenantId(1);
         UserEntity u1 = new UserEntity(1, "user1", "hash1", "ADMIN", 1, true, Instant.now());
         UserEntity u2 = new UserEntity(2, "user2", "hash2", "OPERATOR", 1, true, Instant.now());
-        when(userRepository.findByTenantId(1)).thenReturn(List.of(u1, u2));
+        when(userRepository.findByTenantId(eq(1), any(Pageable.class))).thenReturn(List.of(u1, u2));
 
-        ResponseEntity<List<Map<String, Object>>> resp = controller.listUsers();
+        ResponseEntity<List<Map<String, Object>>> resp = controller.listUsers(null);
 
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
         assertThat(resp.getBody()).hasSize(2);
@@ -76,9 +78,10 @@ class UserControllerTest {
         // TenantContext 未设置，getTenantId() 返回 null
         UserEntity u1 = new UserEntity(1, "admin", "hash1", "ADMIN", null, true, Instant.now());
         UserEntity u2 = new UserEntity(2, "user2", "hash2", "OPERATOR", 1, true, Instant.now());
-        when(userRepository.findAll()).thenReturn(List.of(u1, u2));
+        when(userRepository.findAll(any(Pageable.class))).thenReturn(
+                new org.springframework.data.domain.PageImpl<>(List.of(u1, u2)));
 
-        ResponseEntity<List<Map<String, Object>>> resp = controller.listUsers();
+        ResponseEntity<List<Map<String, Object>>> resp = controller.listUsers(null);
 
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
         assertThat(resp.getBody()).hasSize(2);
@@ -89,11 +92,25 @@ class UserControllerTest {
     void listUsers_noPasswordHashInResponse() {
         TenantContext.setTenantId(1);
         UserEntity u1 = new UserEntity(1, "user1", "secretHash", "ADMIN", 1, true, Instant.now());
-        when(userRepository.findByTenantId(1)).thenReturn(List.of(u1));
+        when(userRepository.findByTenantId(eq(1), any(Pageable.class))).thenReturn(List.of(u1));
 
-        ResponseEntity<List<Map<String, Object>>> resp = controller.listUsers();
+        ResponseEntity<List<Map<String, Object>>> resp = controller.listUsers(null);
 
         assertThat(resp.getBody().get(0)).doesNotContainKey("passwordHash");
+    }
+
+    @Test
+    @DisplayName("listUsers 的 limit 转成 PageRequest 页大小")
+    void listUsers_appliesLimitAsPageSize() {
+        when(userRepository.findAll(any(Pageable.class))).thenReturn(
+                new org.springframework.data.domain.PageImpl<>(List.of()));
+
+        controller.listUsers(7);
+
+        ArgumentCaptor<Pageable> page = ArgumentCaptor.forClass(Pageable.class);
+        verify(userRepository).findAll(page.capture());
+        assertThat(page.getValue().getPageNumber()).isZero();
+        assertThat(page.getValue().getPageSize()).isEqualTo(7);
     }
 
     // ===== getUser =====

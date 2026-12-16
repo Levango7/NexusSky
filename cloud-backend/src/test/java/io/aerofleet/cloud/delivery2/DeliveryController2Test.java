@@ -4,7 +4,10 @@ import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
 
 import java.util.List;
 
@@ -23,6 +26,7 @@ class DeliveryController2Test {
     private LandingSiteSelector landingSiteSelector;
     private DeliveryStatusTracker statusTracker;
     private DeliveryController2 controller;
+    private DeliveryTask2Repository mockRepo;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -32,7 +36,7 @@ class DeliveryController2Test {
         controller = new DeliveryController2(routeOptimizer, landingSiteSelector, statusTracker);
 
         // 创建 mock DeliveryTask2Repository 模拟内存存储，反射注入到 @Autowired 字段
-        DeliveryTask2Repository mockRepo = Mockito.mock(DeliveryTask2Repository.class);
+        mockRepo = Mockito.mock(DeliveryTask2Repository.class);
         java.util.Map<String, DeliveryTask2> taskMap = new java.util.concurrent.ConcurrentHashMap<>();
         Mockito.when(mockRepo.save(Mockito.any(DeliveryTask2.class))).thenAnswer(inv -> {
             DeliveryTask2 t = inv.getArgument(0);
@@ -43,6 +47,8 @@ class DeliveryController2Test {
                 .thenAnswer(inv -> java.util.Optional.ofNullable(taskMap.get(inv.getArgument(0))));
         Mockito.when(mockRepo.findAll())
                 .thenAnswer(inv -> new java.util.ArrayList<>(taskMap.values()));
+        Mockito.when(mockRepo.findAll(Mockito.any(Pageable.class)))
+                .thenAnswer(inv -> new PageImpl<>(new java.util.ArrayList<>(taskMap.values())));
         java.lang.reflect.Field f = DeliveryController2.class.getDeclaredField("repository");
         f.setAccessible(true);
         f.set(controller, mockRepo);
@@ -88,7 +94,7 @@ class DeliveryController2Test {
     @Test
     @DisplayName("listTasks 空时返回空列表")
     void listTasks_empty() {
-        List<DeliveryTask2> tasks = controller.listTasks();
+        List<DeliveryTask2> tasks = controller.listTasks(null);
 
         assertThat(tasks).isEmpty();
     }
@@ -99,9 +105,20 @@ class DeliveryController2Test {
         controller.createTask(newTask(DeliveryTask2.Type.EMERGENCY_SUPPLY, DeliveryTask2.Priority.HIGH));
         controller.createTask(newTask(DeliveryTask2.Type.MEDICAL_SAMPLE, DeliveryTask2.Priority.NORMAL));
 
-        List<DeliveryTask2> tasks = controller.listTasks();
+        List<DeliveryTask2> tasks = controller.listTasks(null);
 
         assertThat(tasks).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("listTasks 的 limit 转成 PageRequest 页大小")
+    void listTasks_appliesLimitAsPageSize() {
+        controller.listTasks(5);
+
+        ArgumentCaptor<Pageable> page = ArgumentCaptor.forClass(Pageable.class);
+        Mockito.verify(mockRepo).findAll(page.capture());
+        assertThat(page.getValue().getPageNumber()).isZero();
+        assertThat(page.getValue().getPageSize()).isEqualTo(5);
     }
 
     // ------------------------------------------------------------------

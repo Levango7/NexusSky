@@ -3,6 +3,7 @@ package io.aerofleet.cloud.orch.repository;
 import io.aerofleet.cloud.orch.entity.OrchestrationPlanEntity;
 import io.aerofleet.cloud.orch.enums.PlanStatus;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -31,4 +32,7 @@ public interface OrchestrationPlanRepository extends JpaRepository<Orchestration
      * @return 属于该租户的编排计划列表
      */
     List<OrchestrationPlanEntity> findByTenantId(Integer tenantId);
+
+    /** 带 limit 的租户列表（HTTP 列表端点用）。 */
+    List<OrchestrationPlanEntity> findByTenantId(Integer tenantId, Pageable pageable);
 }

@@ -11,6 +11,12 @@
 > 角色层级向上满足——`ADMIN` 可满足 `OPERATOR`/`OBSERVER` 要求；`OBSERVER` 只读，
 > 写端点普遍要求 `OPERATOR`，用户/API Key/租户/地理围栏/场景模板/license 面要求 `ADMIN`。
 >
+> **列表上限**：列表端点接受可选 `limit` 查询参数（缺省 200、上限 2000，超出截到上限；
+> 未传与 `<=0` 都走缺省）。当前覆盖 `GET /api/v1/delivery2/tasks`、`GET /api/v1/show/tasks`、
+> `GET /api/v1/orch/plans`、`GET /api/v1/mapping/tasks`、`GET /api/v1/docks`、
+> `GET /api/v1/users`、`GET /api/v1/tenants`、`GET /api/v1/webhooks`。
+> `GET /api/v1/audit` 与飞行日志沿用更宽的独立上限（缺省 200、上限 5000）。
+>
 > **设备与边缘上报的凭据（对外契约）**：`POST /api/v1/edge/results`、`POST /api/v1/loRa/alarm`、
 > `POST /api/v1/offline-alarm/batch-upload`、`POST /api/v1/offline-alarm/flush`、
 > `POST /api/v1/alarms/events` 要求 `OPERATOR` 档凭据。凭据有两条路：

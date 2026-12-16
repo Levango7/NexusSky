@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.delivery2;
 
+import io.aerofleet.cloud.api.ListLimits;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
 import io.aerofleet.cloud.security.TenantContext;
@@ -8,6 +9,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -116,13 +119,15 @@ public class DeliveryController2 {
      * 租户隔离：有租户上下文时只返回本租户任务；有效租户为 null（全局管理员 / dev-mode）时返回全部。
      */
     @GetMapping("/tasks")
-    @Operation(summary = "列出配送任务", description = "返回当前租户的配送任务列表")
-    public List<DeliveryTask2> listTasks() {
+    @Operation(summary = "列出配送任务", description = "返回当前租户的配送任务列表（limit 缺省 200、上限 2000）")
+    public List<DeliveryTask2> listTasks(
+            @RequestParam(value = "limit", required = false) Integer limit) {
+        Pageable page = PageRequest.of(0, ListLimits.clamp(limit));
         Integer tenantId = TenantContext.getEffectiveTenantId();
         if (tenantId == null) {
-            return repository.findAll();
+            return repository.findAll(page).getContent();
         }
-        return repository.findByTenantId(tenantId);
+        return repository.findByTenantId(tenantId, page);
     }
 
     /**

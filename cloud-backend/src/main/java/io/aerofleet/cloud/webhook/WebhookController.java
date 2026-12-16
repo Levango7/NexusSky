@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
@@ -129,13 +130,14 @@ public class WebhookController {
      * @return webhook 列表（不含 secret）
      */
     @GetMapping
-    public ResponseEntity<?> list() {
+    public ResponseEntity<?> list(
+            @RequestParam(value = "limit", required = false) Integer limit) {
         if (webhookService == null) {
             return errorResponse(HttpStatus.SERVICE_UNAVAILABLE,
                     "Webhook service not available");
         }
 
-        List<WebhookEntity> webhooks = webhookService.list();
+        List<WebhookEntity> webhooks = webhookService.list(limit);
 
         List<Map<String, Object>> result = webhooks.stream()
                 .map(this::toDto)

@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.mapping;
 
+import io.aerofleet.cloud.api.ListLimits;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.security.TenantContext;
 import io.swagger.v3.oas.annotations.Operation;
@@ -9,6 +10,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -189,28 +192,30 @@ public class MappingController {
      * <p>
      * 租户隔离：有租户上下文时只返回本租户任务；有效租户为 null（全局管理员 / dev-mode）时返回全部。
      */
-    @Operation(summary = "列出测绘任务", description = "可选按状态筛选，自动按当前租户过滤")
+    @Operation(summary = "列出测绘任务", description = "可选按状态筛选，自动按当前租户过滤（limit 缺省 200、上限 2000）")
     @GetMapping("/tasks")
     public List<Map<String, Object>> listTasks(
-            @RequestParam(value = "status", required = false) String statusFilter) {
+            @RequestParam(value = "status", required = false) String statusFilter,
+            @RequestParam(value = "limit", required = false) Integer limit) {
         MappingTask.Status filter = null;
         if (statusFilter != null && !statusFilter.isBlank()) {
             filter = parseStatus(statusFilter);
         }
 
+        Pageable page = PageRequest.of(0, ListLimits.clamp(limit));
         Integer tenantId = TenantContext.getEffectiveTenantId();
         List<Map<String, Object>> result = new ArrayList<>();
         List<MappingTask> tasks;
         if (tenantId == null) {
             // 全局管理员：只看状态（无租户条件）。status 为 null 时用 findAll。
             tasks = filter == null
-                    ? taskRepository.findAll()
-                    : taskRepository.findByStatus(filter);
+                    ? taskRepository.findAll(page).getContent()
+                    : taskRepository.findByStatus(filter, page);
         } else {
             // 租户会话：租户 + 状态一起下推 DB，不再整表拖进堆再逐行跳过
             tasks = filter == null
-                    ? taskRepository.findByTenantId(tenantId)
-                    : taskRepository.findByTenantIdAndStatus(tenantId, filter);
+                    ? taskRepository.findByTenantId(tenantId, page)
+                    : taskRepository.findByTenantIdAndStatus(tenantId, filter, page);
         }
         for (MappingTask task : tasks) {
             result.add(taskSummary(task));

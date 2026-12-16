@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.security;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
@@ -27,6 +28,9 @@ public interface UserRepository extends JpaRepository<UserEntity, Integer> {
      * @return 用户实体列表
      */
     List<UserEntity> findByTenantId(Integer tenantId);
+
+    /** 带 limit 的租户用户列表（HTTP 列表端点用）。 */
+    List<UserEntity> findByTenantId(Integer tenantId, Pageable pageable);
 
     /**
      * 检查用户名是否已存在。

@@ -1,9 +1,11 @@
 package io.aerofleet.cloud.security;
 
+import io.aerofleet.cloud.api.ListLimits;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -14,6 +16,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
@@ -56,8 +59,10 @@ public class TenantController {
      */
     @GetMapping
     @RequireRole(Role.ADMIN)
-    public ResponseEntity<List<Map<String, Object>>> listTenants() {
-        List<TenantEntity> tenants = tenantRepository.findAll();
+    public ResponseEntity<List<Map<String, Object>>> listTenants(
+            @RequestParam(value = "limit", required = false) Integer limit) {
+        PageRequest page = PageRequest.of(0, ListLimits.clamp(limit));
+        List<TenantEntity> tenants = tenantRepository.findAll(page).getContent();
         List<Map<String, Object>> result = tenants.stream()
                 .map(this::toResponse)
                 .toList();
