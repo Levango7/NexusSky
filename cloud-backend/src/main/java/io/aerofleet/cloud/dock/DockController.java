@@ -3,6 +3,7 @@ package io.aerofleet.cloud.dock;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
 import io.aerofleet.cloud.security.TenantContext;
+import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -42,17 +43,13 @@ public class DockController {
 
     @PostMapping
     @RequireRole(Role.ADMIN)
-    public ResponseEntity<Map<String, Object>> register(@RequestBody Map<String, Object> body) {
-        String name = str(body, "name");
-        String sn = str(body, "sn");
-        String model = str(body, "model");
-        Double lat = num(body, "lat");
-        Double lon = num(body, "lon");
-        Integer droneSysid = body.get("droneSysid") instanceof Number n ? n.intValue() : null;
+    public ResponseEntity<Map<String, Object>> register(
+            @Valid @RequestBody DockRegisterRequest req) {
         try {
             // 归属当前写入方租户：此前硬编码 null ⇒ 机巢永远"未归属"，
             // 任何具体租户的 OBSERVER 因此在列表里看到全部机巢（跨租户读取）。
-            DockEntity d = docks.register(name, model, sn, lat, lon, droneSysid,
+            DockEntity d = docks.register(req.name(), req.model(), req.sn(),
+                    req.lat(), req.lon(), req.droneSysid(),
                     TenantContext.getWritableTenantId() == null
                             ? null : String.valueOf(TenantContext.getWritableTenantId()));
             return ResponseEntity.status(201).body(view(d));
