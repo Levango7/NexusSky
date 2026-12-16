@@ -544,6 +544,8 @@ public class LicenseInfo {
 | **完整版** | core, fleet, mesh, orch, emergency, network, advanced | 50 | 200,000 | 大型解决方案商、eVTOL 企业 |
 | **受限评估档** | all | 0 (无限制) | 0 (无限制) | 内部开发/评估 |
 
+> **2026-12-16 落地：`maxApiCallsPerDay` 已强制执行**。`LicenseInterceptor` 在 License 有效期与模块校验通过后，对业务路径按 UTC 自然日计数；超限返回 **429 + `License Quota Exceeded`**，白名单（登录/健康/OpenAPI/License 自管理）不计数，`<=0` 仍是无限制。计数在进程内 ⇒ **单实例部署口径精确**；多副本会变成「每副本一份配额」，上多副本前须改共享存储（Redis/DB）再宣称精度。
+
 ### 3.3 计费模型设计
 
 **推荐方案：三维度计费（设备数 + API 调用量 + 功能模块）**

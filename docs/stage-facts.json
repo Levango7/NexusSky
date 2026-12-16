@@ -124,11 +124,11 @@
     },
     {
       "id": "billing",
-      "label": "计费（多租户已上线，计量台账已落地，定价/发票/配额未做）",
+      "label": "计费（多租户已上线，计量台账已落地，License API 配额已强制；定价/发票未做）",
       "status": "pending",
       "in_gap_table": true,
       "doc_key": "计费",
-      "note": "计量台账已落地（usage_metering + 环境气象/连接质量/无人机状态/遥感设备环境源 4 张日台账，计费计量 7 刀 #399–#412），但计费本体（定价/发票/配额）未做、属产品决策；仓内无计费本体代码，故无计费本体的可复现落地证据。",
+      "note": "计量台账已落地（usage_metering + 环境气象/连接质量/无人机状态/遥感设备环境源 4 张日台账，计费计量 7 刀 #399–#412）；License 的 maxApiCallsPerDay 自 2026-12-16 由 LicenseInterceptor 强制（超限 429，单实例计数）；计费本体（定价/发票）仍未做、属产品决策。",
       "evidence": [
         {"kind": "no_file_matching", "glob": "**/*illing*"}
       ],

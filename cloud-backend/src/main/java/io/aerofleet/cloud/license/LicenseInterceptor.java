@@ -30,6 +30,10 @@ import java.util.Map;
  * 现改为：未在 {@link LicenseModuleMap} 登记的路径一律按未授权处理并 403。
  * <p>
  * dev 模式（{@code aerofleet.security.dev-mode=true}）跳过模块校验。
+ * <p>
+ * 每日 API 配额：License 有效期与模块校验通过后，业务路径按 UTC 自然日计数，
+ * 超限返回 429（白名单路径不计数，{@code maxApiCallsPerDay<=0} 无限制）。
+ * 计数实现见 {@link LicenseQuota}（进程内、单实例口径）。
  *
  * @author AeroFleet Cloud Team
  */
@@ -39,15 +43,18 @@ public class LicenseInterceptor implements HandlerInterceptor {
     private static final Logger log = LoggerFactory.getLogger(LicenseInterceptor.class);
 
     private final LicenseService licenseService;
+    private final LicenseQuota quota;
     private final boolean enabled;
     private final boolean devMode;
     private final ObjectMapper objectMapper;
 
     public LicenseInterceptor(LicenseService licenseService,
+                              LicenseQuota quota,
                               @Value("${aerofleet.license.enabled:false}") boolean enabled,
                               @Value("${aerofleet.security.dev-mode:false}") boolean devMode,
                               ObjectMapper objectMapper) {
         this.licenseService = licenseService;
+        this.quota = quota;
         this.enabled = enabled;
         this.devMode = devMode;
         this.objectMapper = objectMapper;
@@ -73,8 +80,8 @@ public class LicenseInterceptor implements HandlerInterceptor {
         }
 
         // 模块校验（dev 模式跳过）
+        String requiredModule = LicenseModuleMap.resolve(request.getRequestURI());
         if (!devMode) {
-            String requiredModule = LicenseModuleMap.resolve(request.getRequestURI());
             // null = 白名单路径（认证 / License 自管理 / 健康 / OpenAPI），显式放行
             if (requiredModule != null) {
                 // 未归类前缀（MODULE_UNCLASSIFIED）不在 ALL_MODULES 中，
@@ -96,6 +103,25 @@ public class LicenseInterceptor implements HandlerInterceptor {
                     return false;
                 }
             }
+        }
+
+        // 每日 API 配额：只对业务路径计数（白名单 null 不计数），<=0 视为无限制。
+        // CORS 预检不是业务调用，不消耗配额。
+        // 放在模块校验之后：因未授权/未登记模块被拒的请求不消耗客户配额。
+        if (requiredModule != null
+                && !"OPTIONS".equalsIgnoreCase(request.getMethod())
+                && !quota.tryAcquire(info, info.getMaxApiCallsPerDay())) {
+            log.warn("License 每日 API 配额用尽: tenant={}, limit={}, path={} {}",
+                    info.getTenantId(), info.getMaxApiCallsPerDay(),
+                    request.getMethod(), request.getRequestURI());
+            response.setStatus(429);
+            response.setContentType("application/json;charset=UTF-8");
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("code", 429);
+            body.put("error", "License Quota Exceeded");
+            body.put("message", "License 每日 API 调用额度已用尽，请明日再试或升级授权");
+            response.getWriter().write(objectMapper.writeValueAsString(body));
+            return false;
         }
 
         return true;
