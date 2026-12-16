@@ -2324,7 +2324,7 @@ curl -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/auth/api-ke
 
 ### 基础路径 `/api/v1/openapi`
 
-**Controller**: `api/OpenApiExportController` | OpenAPI Spec 导出端点（需认证，所有环境可访问）
+**Controller**: `api/OpenApiExportController` | OpenAPI Spec 导出端点（需认证；覆盖全仓 **439 端点 / 386 路径**；仅 `springdoc.api-docs.enabled=true` 时可导出——prod 默认开、staging 默认关，关闭时 503）
 
 | 方法 | 路径 | 说明 | 请求体 | 响应 |
 |------|------|------|--------|------|
