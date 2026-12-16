@@ -155,7 +155,7 @@ export default function Joystick({ drone }) {
           <span className="joy-label">←侧倾/前后→</span>
         </div>
         <div className="joy-side">
-          <label style={{ fontSize: 11, color: 'var(--dim)' }}>偏航</label>
+          <span className="metric-label" style={{ fontSize: 11, color: 'var(--dim)' }}>偏航</span>
           <button
             className={`btn ${yawHeld === -YAW_RATE ? 'primary' : ''}`}
             disabled={!armed}

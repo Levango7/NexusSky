@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { clickableProps } from './common/a11y'
 import {
   listSurveillanceDevices,
   registerSurveillanceDevice,
@@ -251,7 +252,8 @@ function VideoTile({ device, channel, selected, onSelect }) {
 
   return (
     <div
-      onClick={onSelect}
+      {...clickableProps(onSelect)}
+      aria-pressed={selected}
       style={{
         position: 'relative',
         background: 'var(--bg-1)',
@@ -608,7 +610,8 @@ export default function SurveillancePanel() {
                 return (
                   <div
                     key={d.id}
-                    onClick={() => setSelectedDeviceId(d.id)}
+                    {...clickableProps(() => setSelectedDeviceId(d.id))}
+                    aria-pressed={isSel}
                     style={{
                       padding: '4px 6px', marginBottom: 2, borderRadius: 3, cursor: 'pointer',
                       background: isSel ? 'var(--bg-2)' : 'transparent',

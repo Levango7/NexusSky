@@ -187,8 +187,9 @@ export default function UserPanel() {
           </h3>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>用户名</label>
+              <label htmlFor="user-username" style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>用户名</label>
               <input
+                id="user-username"
                 type="text"
                 value={formUsername}
                 onChange={(e) => setFormUsername(e.target.value)}
@@ -204,10 +205,11 @@ export default function UserPanel() {
               />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>
+              <label htmlFor="user-password" style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>
                 {editing === 'new' ? '密码' : '新密码（留空不修改）'}
               </label>
               <input
+                id="user-password"
                 type="password"
                 value={formPassword}
                 onChange={(e) => setFormPassword(e.target.value)}
@@ -220,8 +222,9 @@ export default function UserPanel() {
               />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>角色</label>
+              <label htmlFor="user-role" style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>角色</label>
               <select
+                id="user-role"
                 value={formRole}
                 onChange={(e) => setFormRole(e.target.value)}
                 style={{
@@ -236,8 +239,9 @@ export default function UserPanel() {
               </select>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>租户</label>
+              <label htmlFor="user-tenant" style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>租户</label>
               <select
+                id="user-tenant"
                 value={formTenantId}
                 onChange={(e) => setFormTenantId(e.target.value)}
                 style={{
@@ -254,8 +258,9 @@ export default function UserPanel() {
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12 }}>
-            <label style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>启用状态</label>
+            <label htmlFor="user-enabled" style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>启用状态</label>
             <input
+              id="user-enabled"
               type="checkbox"
               checked={formEnabled}
               onChange={(e) => setFormEnabled(e.target.checked)}

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { clickableProps } from './common/a11y'
 import { docks as docksApi } from '../api.js'
 import { fmtPct } from '../utils/format'
 
@@ -179,7 +180,8 @@ export default function DockPanel() {
         {docks.map((d) => (
           <div
             key={d.id}
-            onClick={() => setSelectedId(d.id)}
+            {...clickableProps(() => setSelectedId(d.id))}
+            aria-pressed={d.id === selectedId}
             style={{
               border: `1px solid ${d.id === selectedId ? '#38bdf8' : '#334155'}`,
               borderRadius: 6,

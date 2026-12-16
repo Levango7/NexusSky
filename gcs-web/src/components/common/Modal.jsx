@@ -79,6 +79,7 @@ export default function Modal({ open, onClose, title, children, width }) {
     }
   }
 
+  /* eslint-disable jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions, jsx-a11y/no-noninteractive-element-interactions -- 遮罩点击是鼠标便捷入口（键盘有 Esc 与关闭按钮）；对话框容器是焦点陷阱落点，Esc 必须在这里收 */
   return (
     <div
       onClick={(e) => { if (e.target === e.currentTarget && onClose) onClose() }}
@@ -100,4 +101,5 @@ export default function Modal({ open, onClose, title, children, width }) {
       </div>
     </div>
   )
+  /* eslint-enable jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions, jsx-a11y/no-noninteractive-element-interactions */
 }

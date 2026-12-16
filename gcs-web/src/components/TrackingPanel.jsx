@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { clickableProps } from './common/a11y'
 import {
   getFlightTrack,
   replayTrack,
@@ -367,7 +368,8 @@ export default function TrackingPanel({ onTrackLoaded }) {
                   return (
                     <div
                       key={key}
-                      onClick={() => handleSelectLost(d.sysid)}
+                      {...clickableProps(() => handleSelectLost(d.sysid))}
+                      aria-pressed={isSel}
                       style={{
                         padding: '6px 10px', borderBottom: '1px solid var(--line-2)', cursor: 'pointer',
                         background: isSel ? 'var(--bg-3, var(--bg-1))' : 'transparent',

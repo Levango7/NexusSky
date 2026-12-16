@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { clickableProps } from './common/a11y'
 import { PRIORITY_META, SEVERITY_META, normPriority, normSeverity } from '../utils/statusMeta'
 import { battColorVar } from '../utils/battery'
 import {
@@ -845,7 +846,8 @@ export default function UnifiedCommandPanel() {
                 return (
                   <div
                     key={d.id}
-                    onClick={() => setSelectedSurvDeviceId(d.id)}
+                    {...clickableProps(() => setSelectedSurvDeviceId(d.id))}
+                    aria-pressed={isSel}
                     style={{
                       padding: '4px 6px', marginBottom: 2, borderRadius: 3, cursor: 'pointer',
                       background: isSel ? 'var(--bg-2)' : 'transparent',
@@ -1118,7 +1120,8 @@ export default function UnifiedCommandPanel() {
                   return (
                     <div
                       key={eid}
-                      onClick={() => setSelectedAlarmId(eid)}
+                      {...clickableProps(() => setSelectedAlarmId(eid))}
+                      aria-pressed={isSel}
                       style={{
                         padding: '4px 6px', borderBottom: '1px solid var(--line-2)', cursor: 'pointer',
                         background: isSel ? 'var(--bg-2)' : 'transparent',

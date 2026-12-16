@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { clickableProps } from './common/a11y'
 import { SEVERITY_META, normSeverity } from '../utils/statusMeta'
 import {
   listAlarmEvents,
@@ -356,7 +357,8 @@ export default function AlarmPanel() {
                   return (
                     <div
                       key={eid}
-                      onClick={() => setSelectedEventId(eid)}
+                      {...clickableProps(() => setSelectedEventId(eid))}
+                      aria-pressed={isSel}
                       style={{
                         padding: '6px 10px', borderBottom: '1px solid var(--line-2)', cursor: 'pointer',
                         background: isSel ? 'var(--bg-2)' : 'transparent',

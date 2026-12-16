@@ -1,6 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react'
 import { api } from '../api.js'
 
+/* eslint-disable jsx-a11y/no-noninteractive-element-to-interactive-role -- 编队卡片 li 保留列表语义，role=button 是显式覆盖；Enter/Space 已完整支持 */
+
 // 编队观察面板（M1 T10）
 // 展示活跃编队列表 + 队形俯视图 + 成员灯光状态 + 创建/命令/变换/灯光控制
 // 编队数据由 App.jsx 通过 WebSocket formation 帧实时推送（1Hz），经 props.formations 传入
@@ -325,36 +327,36 @@ function CreateForm({ form, setForm, onCreate, onCancel, busy }) {
       }}
     >
       <div style={{ gridColumn: '1 / -1' }}>
-        <label style={labelStyle}>成员 sysid（逗号分隔）</label>
-        <input style={inputStyle} value={form.members} onChange={upd('members')} placeholder="1,2,3" />
+        <label htmlFor="formation-members" style={labelStyle}>成员 sysid（逗号分隔）</label>
+        <input id="formation-members" style={inputStyle} value={form.members} onChange={upd('members')} placeholder="1,2,3" />
       </div>
       <div>
-        <label style={labelStyle}>队形</label>
-        <select style={inputStyle} value={form.shape} onChange={upd('shape')}>
+        <label htmlFor="formation-shape" style={labelStyle}>队形</label>
+        <select id="formation-shape" style={inputStyle} value={form.shape} onChange={upd('shape')}>
           {SHAPES.map((s) => (
             <option key={s} value={s}>{s}</option>
           ))}
         </select>
       </div>
       <div>
-        <label style={labelStyle}>间距 (m)</label>
-        <input style={inputStyle} type="number" min="2" value={form.spacing} onChange={upd('spacing')} />
+        <label htmlFor="formation-spacing" style={labelStyle}>间距 (m)</label>
+        <input id="formation-spacing" style={inputStyle} type="number" min="2" value={form.spacing} onChange={upd('spacing')} />
       </div>
       <div>
-        <label style={labelStyle}>航向 (°)</label>
-        <input style={inputStyle} type="number" min="0" max="359" value={form.heading} onChange={upd('heading')} />
+        <label htmlFor="formation-heading" style={labelStyle}>航向 (°)</label>
+        <input id="formation-heading" style={inputStyle} type="number" min="0" max="359" value={form.heading} onChange={upd('heading')} />
       </div>
       <div>
-        <label style={labelStyle}>参考高度 (m)</label>
-        <input style={inputStyle} type="number" min="0" value={form.refAlt} onChange={upd('refAlt')} />
+        <label htmlFor="formation-ref-alt" style={labelStyle}>参考高度 (m)</label>
+        <input id="formation-ref-alt" style={inputStyle} type="number" min="0" value={form.refAlt} onChange={upd('refAlt')} />
       </div>
       <div>
-        <label style={labelStyle}>参考纬度</label>
-        <input style={inputStyle} type="number" step="0.0001" value={form.refLat} onChange={upd('refLat')} />
+        <label htmlFor="formation-ref-lat" style={labelStyle}>参考纬度</label>
+        <input id="formation-ref-lat" style={inputStyle} type="number" step="0.0001" value={form.refLat} onChange={upd('refLat')} />
       </div>
       <div>
-        <label style={labelStyle}>参考经度</label>
-        <input style={inputStyle} type="number" step="0.0001" value={form.refLon} onChange={upd('refLon')} />
+        <label htmlFor="formation-ref-lon" style={labelStyle}>参考经度</label>
+        <input id="formation-ref-lon" style={inputStyle} type="number" step="0.0001" value={form.refLon} onChange={upd('refLon')} />
       </div>
       <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 6, marginTop: 2 }}>
         <button className="btn primary" style={{ flex: 1 }} disabled={busy} onClick={onCreate}>
@@ -457,8 +459,9 @@ function FormationDetail({
           >
             <span style={{ fontSize: 11, color: 'var(--dim)', fontWeight: 600 }}>队形变换</span>
             <div>
-              <label style={{ fontSize: 9.5, color: 'var(--dim-2)', display: 'block' }}>目标队形</label>
+              <label htmlFor="transition-shape" style={{ fontSize: 9.5, color: 'var(--dim-2)', display: 'block' }}>目标队形</label>
               <select
+                id="transition-shape"
                 style={selectStyle}
                 value={transShape}
                 onChange={(e) => setTransShape(e.target.value)}
@@ -469,8 +472,9 @@ function FormationDetail({
               </select>
             </div>
             <div>
-              <label style={{ fontSize: 9.5, color: 'var(--dim-2)', display: 'block' }}>插值步数</label>
+              <label htmlFor="transition-steps" style={{ fontSize: 9.5, color: 'var(--dim-2)', display: 'block' }}>插值步数</label>
               <input
+                id="transition-steps"
                 style={selectStyle}
                 type="number"
                 min="1"
@@ -704,8 +708,9 @@ function LightsControl({ lights, setLights, onLights, busy }) {
           }}
         >
           <div>
-            <label style={labelStyle}>开关</label>
+            <label htmlFor="lights-on" style={labelStyle}>开关</label>
             <input
+              id="lights-on"
               type="checkbox"
               checked={lights.on}
               onChange={upd('on')}
@@ -713,24 +718,25 @@ function LightsControl({ lights, setLights, onLights, busy }) {
             />
           </div>
           <div>
-            <label style={labelStyle}>模式</label>
-            <select style={inputStyle} value={lights.pattern} onChange={upd('pattern')}>
+            <label htmlFor="lights-pattern" style={labelStyle}>模式</label>
+            <select id="lights-pattern" style={inputStyle} value={lights.pattern} onChange={upd('pattern')}>
               {PATTERNS.map((p) => (
                 <option key={p} value={p}>{p}</option>
               ))}
             </select>
           </div>
           <div>
-            <label style={labelStyle}>亮度 %</label>
-            <input style={inputStyle} type="number" min="0" max="100" value={lights.brightness} onChange={upd('brightness')} />
+            <label htmlFor="lights-brightness" style={labelStyle}>亮度 %</label>
+            <input id="lights-brightness" style={inputStyle} type="number" min="0" max="100" value={lights.brightness} onChange={upd('brightness')} />
           </div>
           <div>
-            <label style={labelStyle}>频率 Hz</label>
-            <input style={inputStyle} type="number" min="0" step="0.5" value={lights.freq} onChange={upd('freq')} />
+            <label htmlFor="lights-freq" style={labelStyle}>频率 Hz</label>
+            <input id="lights-freq" style={inputStyle} type="number" min="0" step="0.5" value={lights.freq} onChange={upd('freq')} />
           </div>
           <div>
-            <label style={labelStyle}>同步</label>
+            <label htmlFor="lights-sync" style={labelStyle}>同步</label>
             <input
+              id="lights-sync"
               type="checkbox"
               checked={lights.sync}
               onChange={upd('sync')}

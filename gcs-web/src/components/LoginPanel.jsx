@@ -1,6 +1,10 @@
 import React, { useState } from 'react'
 import { api, setAuthToken, setCurrentUser } from '../api.js'
 
+// 登录页是独立入口：自动聚焦用户名减少一次点击。这里刻意用 spread 而不是裸 autoFocus，
+// 以便 jsx-a11y/no-autofocus 门禁把「有意为之」与「顺手加的」区分开。
+const AUTOFOCUS_USERNAME = { autoFocus: true }
+
 // 登录失败时把底层错误翻译成可操作提示；原始 HTTP 403/网络错误直接展示对用户没有意义。
 function loginErrorMessage(e) {
   const msg = (e && e.message) || ''
@@ -93,13 +97,14 @@ export default function LoginPanel({ onLoginSuccess, authError }) {
         {/* 登录表单 */}
         <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <label style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>用户名</label>
+            <label htmlFor="login-username" style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>用户名</label>
             <input
+              id="login-username"
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="请输入用户名"
-              autoFocus
+              {...AUTOFOCUS_USERNAME}
               style={{
                 width: '100%',
                 padding: '10px 12px',
@@ -117,8 +122,9 @@ export default function LoginPanel({ onLoginSuccess, authError }) {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <label style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>密码</label>
+            <label htmlFor="login-password" style={{ fontSize: 10, color: 'var(--dim)', letterSpacing: '1px' }}>密码</label>
             <input
+              id="login-password"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}

@@ -192,8 +192,9 @@ export default function SprayPanel({ drones = [] }) {
           <div className="panel-body">
             {/* 无人机选择 */}
             <div style={{ marginBottom: 10 }}>
-              <label style={labelStyle}>目标无人机 sysid</label>
+              <label htmlFor="spray-sysid" style={labelStyle}>目标无人机 sysid</label>
               <select
+                id="spray-sysid"
                 style={inputStyle}
                 value={sysid ?? ''}
                 onChange={(e) => setSysid(e.target.value ? Number(e.target.value) : null)}
@@ -220,8 +221,9 @@ export default function SprayPanel({ drones = [] }) {
               }}
             >
               <div>
-                <label style={labelStyle}>喷洒量 (L)</label>
+                <label htmlFor="spray-volume" style={labelStyle}>喷洒量 (L)</label>
                 <input
+                  id="spray-volume"
                   style={inputStyle}
                   type="number"
                   min="0"
@@ -231,8 +233,9 @@ export default function SprayPanel({ drones = [] }) {
                 />
               </div>
               <div>
-                <label style={labelStyle}>喷洒速率 (L/s)</label>
+                <label htmlFor="spray-rate" style={labelStyle}>喷洒速率 (L/s)</label>
                 <input
+                  id="spray-rate"
                   style={inputStyle}
                   type="number"
                   min="0"
@@ -242,10 +245,11 @@ export default function SprayPanel({ drones = [] }) {
                 />
               </div>
               <div style={{ gridColumn: '1 / -1' }}>
-                <label style={labelStyle}>
+                <label htmlFor="spray-waypoints" style={labelStyle}>
                   航段列表（lat,lon 用分号或换行分隔）
                 </label>
                 <textarea
+                  id="spray-waypoints"
                   style={{ ...inputStyle, minHeight: 64, resize: 'vertical' }}
                   value={form.segments}
                   onChange={upd('segments')}

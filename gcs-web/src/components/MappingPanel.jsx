@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { clickableProps } from './common/a11y'
 import {
   createMappingTask,
   listMappingTasks,
@@ -318,7 +319,8 @@ export default function MappingPanel() {
                   return (
                     <div
                       key={tid != null ? tid : `task-${i}`}
-                      onClick={() => setSelectedTaskId(tid)}
+                      {...clickableProps(() => setSelectedTaskId(tid))}
+                      aria-pressed={isSel}
                       style={{
                         padding: '6px 10px', borderBottom: '1px solid var(--line-2)', cursor: 'pointer',
                         background: isSel ? 'var(--bg-3, var(--bg-1))' : 'transparent',

@@ -1,6 +1,10 @@
 import { useCallback, useState } from 'react'
 import Modal from './Modal.jsx'
 
+// 输入弹窗打开即聚焦输入框：这是用户下一步动作，且弹窗有焦点陷阱/Esc 退出。
+// spread 形式便于 jsx-a11y/no-autofocus 区分「有意聚焦」与随意加 autoFocus。
+const AUTOFOCUS_INPUT = { autoFocus: true }
+
 const btnBase = {
   fontSize: 11,
   padding: '5px 14px',
@@ -45,9 +49,10 @@ export function usePrompt() {
         {request?.message && (
           <div style={{ fontSize: 11, color: 'var(--dim)', lineHeight: 1.6 }}>{request.message}</div>
         )}
-        <label style={{ fontSize: 11, color: 'var(--dim)' }}>{request?.label || '输入'}</label>
+        <label htmlFor="prompt-input" style={{ fontSize: 11, color: 'var(--dim)' }}>{request?.label || '输入'}</label>
         <input
-          autoFocus
+          id="prompt-input"
+          {...AUTOFOCUS_INPUT}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {

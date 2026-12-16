@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { clickableProps } from './common/a11y'
 import {
   getDroneHealth,
   getFleetHealth,
@@ -235,7 +236,8 @@ export default function HealthPanel() {
                   return (
                     <div
                       key={sysid}
-                      onClick={() => setSelectedSysid((prev) => (prev === sysid ? null : sysid))}
+                      {...clickableProps(() => setSelectedSysid((prev) => (prev === sysid ? null : sysid)))}
+                      aria-pressed={isSel}
                       style={{
                         padding: '6px 10px', borderBottom: '1px solid var(--line-2)', cursor: 'pointer',
                         background: isSel ? 'var(--bg-3, var(--bg-1))' : 'transparent',
