@@ -546,7 +546,9 @@ public class LicenseInfo {
 
 > **2026-12-16 落地：`maxApiCallsPerDay` 已强制执行**。`LicenseInterceptor` 在 License 有效期与模块校验通过后，对业务路径按 UTC 自然日计数；超限返回 **429 + `License Quota Exceeded`**，白名单（登录/健康/OpenAPI/License 自管理）不计数，`<=0` 仍是无限制。计数在进程内 ⇒ **单实例部署口径精确**；多副本会变成「每副本一份配额」，上多副本前须改共享存储（Redis/DB）再宣称精度。
 >
-> **2026-12-17 落地：`maxConcurrentDrones` 已在任务下发入口执行**。`LicenseCapacityGuard` 校验一次任务申请的并发机数（`POST /api/v1/autodispatch/trigger` 的 `droneCount`、`POST /api/v1/orch/plans` 的 `resourcePool` 大小），超限返回 **429**。刻意不拦遥测注册——超限时已在空的飞机仍必须可见、可控；单机安全命令不占并发额度。`maxDevices` 的注册上限仍未接线（下一批）。
+> **2026-12-17 落地：`maxConcurrentDrones` 已在任务下发入口执行**。`LicenseCapacityGuard` 校验一次任务申请的并发机数（`POST /api/v1/autodispatch/trigger` 的 `droneCount`、`POST /api/v1/orch/plans` 的 `resourcePool` 大小），超限返回 **429**。刻意不拦遥测注册——超限时已在空的飞机仍必须可见、可控；单机安全命令不占并发额度。
+>
+> **2026-12-18 落地：`maxDevices` 已在显式登记入口执行**。`POST /api/v1/devices/{sysid}` 新登记时校验“当前已知设备数 + 1 ≤ maxDevices”，超限 429；重复登记已知 sysid 不重复计数；遥测自动发现本身不拦（安全底线，但它计入已知设备数）。
 
 ### 3.3 计费模型设计
 

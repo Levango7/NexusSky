@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.gateway;
 
+import io.aerofleet.cloud.license.LicenseCapacityGuard;
 import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.cloud.security.TenantRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -13,6 +14,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -55,6 +57,26 @@ class DeviceProvisioningControllerTest {
     @AfterEach
     void clearTenant() {
         TenantContext.clear();
+    }
+
+    @Test
+    @DisplayName("新登记占 maxDevices 名额；超限时 Guard 抛异常且不落库")
+    void provisioningEnforcesLicenseCapacity() throws Exception {
+        DeviceProvisioningController controller =
+                new DeviceProvisioningController(registry, tenantRepository);
+        LicenseCapacityGuard guard = mock(LicenseCapacityGuard.class);
+        org.mockito.Mockito.doThrow(new LicenseCapacityGuard.CapacityExceededException("full"))
+                .when(guard).ensureDeviceSlotsAvailable(anyInt(), anyInt());
+        java.lang.reflect.Field field = DeviceProvisioningController.class
+                .getDeclaredField("licenseCapacityGuard");
+        field.setAccessible(true);
+        field.set(controller, guard);
+
+        assertThatThrownBy(() -> controller.provision(9, null))
+                .isInstanceOf(LicenseCapacityGuard.CapacityExceededException.class);
+        // setUp 已登记 sysid 7/8 ⇒ 当前 2 台，本次新增 1 台
+        org.mockito.Mockito.verify(guard).ensureDeviceSlotsAvailable(2, 1);
+        assertThat(registry.isKnownDevice(9)).isFalse();
     }
 
     @Test

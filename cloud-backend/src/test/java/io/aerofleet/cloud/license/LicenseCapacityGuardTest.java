@@ -24,6 +24,14 @@ class LicenseCapacityGuardTest {
         return info;
     }
 
+    private static LicenseInfo deviceLicense(int maxDevices) {
+        LicenseInfo info = new LicenseInfo();
+        info.setLicenseId("LIC-1");
+        info.setActive(true);
+        info.setMaxDevices(maxDevices);
+        return info;
+    }
+
     private static LicenseCapacityGuard guard(boolean enabled, LicenseInfo info) {
         LicenseService service = mock(LicenseService.class);
         when(service.getLicenseInfo()).thenReturn(info);
@@ -67,5 +75,33 @@ class LicenseCapacityGuardTest {
     void nullInfoDoesNotThrow() {
         assertThatCode(() -> guard(true, null).ensureConcurrentDronesAllowed(99))
                 .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("maxDevices：新登记超过名额抛 CapacityExceededException")
+    void deviceSlotsOverLimitThrows() {
+        LicenseService service = mock(LicenseService.class);
+        when(service.getLicenseInfo()).thenReturn(deviceLicense(2));
+        LicenseCapacityGuard g = new LicenseCapacityGuard(service, true);
+
+        assertThatCode(() -> g.ensureDeviceSlotsAvailable(1, 1)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> g.ensureDeviceSlotsAvailable(2, 1))
+                .isInstanceOf(LicenseCapacityGuard.CapacityExceededException.class)
+                .hasMessageContaining("maxDevices=2")
+                .hasMessageContaining("当前已登记 2 台");
+    }
+
+    @Test
+    @DisplayName("maxDevices=0 或 License 关闭时不限登记")
+    void deviceSlotsUnlimitedOrDisabled() {
+        LicenseService zero = mock(LicenseService.class);
+        when(zero.getLicenseInfo()).thenReturn(deviceLicense(0));
+        assertThatCode(() -> new LicenseCapacityGuard(zero, true)
+                .ensureDeviceSlotsAvailable(999, 1)).doesNotThrowAnyException();
+
+        LicenseService limited = mock(LicenseService.class);
+        when(limited.getLicenseInfo()).thenReturn(deviceLicense(1));
+        assertThatCode(() -> new LicenseCapacityGuard(limited, false)
+                .ensureDeviceSlotsAvailable(99, 1)).doesNotThrowAnyException();
     }
 }

@@ -2495,7 +2495,7 @@ curl -X POST -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/geo
 | 方法 | 路径 | 说明 | 请求体 | 响应 |
 |------|------|------|--------|------|
 | GET | `/unassigned` | 待归属设备 sysid 列表（需 ADMIN） | - | 200 {sysids} |
-| POST | `/{sysid}` | 登记设备进白名单（需 ADMIN） | {tenantId?} | 201/200 / 400 / 404 |
+| POST | `/{sysid}` | 登记设备进白名单（需 ADMIN） | {tenantId?} | 201/200 / 400 / 404 / 429 License maxDevices 超限 |
 | DELETE | `/{sysid}` | 撤销设备登记（需 ADMIN） | - | 200 / 404 |
 | PUT | `/{sysid}/tenant` | 绑定或解绑租户（需 ADMIN） | {tenantId} | 200 / 400 / 404 |
 
@@ -2509,6 +2509,7 @@ curl -X POST -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/geo
 - 请求体: 可选 `{tenantId: int}`，缺省登记为未归属；tenant 不存在返回 404
 - 响应: 201（新建）/ 200（已存在，`alreadyRegistered=true`）- `{sysid, tenantId, persisted, alreadyRegistered}`；
   `persisted=false`（dev/test 默认）时注册表为内存态、不跨重启保留，prod profile 已开启持久化
+- **maxDevices**：新登记占 License 名额，超限返回 429（计数口径=当前已知设备数，含遥测自动发现）；重复登记已知 sysid 不重复计数
 
 **DELETE /api/v1/devices/{sysid}** （需 ADMIN 角色）
 - 撤销登记（白名单移除；持久化开启时连库行一起删）
