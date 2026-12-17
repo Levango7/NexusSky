@@ -34,7 +34,8 @@ class ScenarioRegistryControllerTest {
         verify(service).balconyDropPoints("B-1");
 
         when(service.createBalconyDropPoint(any())).thenReturn(Map.of("id", "p1", "created", true));
-        assertThat(controller.createBalconyDropPoint(Map.of("buildingId", "B-1"))).containsKey("id");
+        assertThat(controller.createBalconyDropPoint(new ScenarioRequests.BalconyDropPoint(
+                "B-1", 1, 22.5, 113.9, 10.0, null, null, null, null))).containsKey("id");
         verify(service).createBalconyDropPoint(any());
     }
 
@@ -44,7 +45,8 @@ class ScenarioRegistryControllerTest {
         when(service.agriSupply("t1")).thenReturn(List.of(Map.of("action", "USE")));
         assertThat(controller.agriSupply("t1").get(0).get("action")).isEqualTo("USE");
         when(service.createAgriSupply(any())).thenReturn(Map.of("id", "a1"));
-        assertThat(controller.createAgriSupply(Map.of("action", "USE"))).containsKey("id");
+        assertThat(controller.createAgriSupply(new ScenarioRequests.AgriSupply(
+                "FERT", "USE", 1.0, "kg", null, null, null, null))).containsKey("id");
     }
 
     @Test
@@ -53,7 +55,8 @@ class ScenarioRegistryControllerTest {
         when(service.emergencyRoles("plan-1")).thenReturn(List.of(Map.of("role", "RELAY")));
         assertThat(controller.emergencyRoles("plan-1").get(0).get("role")).isEqualTo("RELAY");
         when(service.createEmergencyRole(any())).thenReturn(Map.of("id", "e1"));
-        assertThat(controller.createEmergencyRole(Map.of("sysid", 9, "role", "RELAY"))).containsKey("id");
+        assertThat(controller.createEmergencyRole(new ScenarioRequests.EmergencyRole(
+                9, "RELAY", null, null, null, null, null))).containsKey("id");
     }
 
     @Test

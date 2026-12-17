@@ -182,8 +182,9 @@ export default function Joystick({ drone }) {
           </button>
         </div>
         <div className="joy-side">
-          <label style={{ fontSize: 11, color: 'var(--dim)' }}>油门 {Math.round(((throttle - 500) / 500) * 100)}%</label>
+          <label htmlFor="joystick-throttle" style={{ fontSize: 11, color: 'var(--dim)' }}>油门 {Math.round(((throttle - 500) / 500) * 100)}%</label>
           <input
+            id="joystick-throttle"
             type="range"
             min="0"
             max="1000"

@@ -2,8 +2,6 @@ import React from 'react'
 import { battClass, fmtBattery } from '../utils/battery'
 import { normModeLabel } from '../utils/statusMeta'
 
-/* eslint-disable jsx-a11y/no-noninteractive-element-to-interactive-role -- 列表项 li 保留列表语义，role=button 是显式覆盖；Enter/Space 已完整支持 */
-
 export default function DroneList({ drones, selectedSysid, onSelect }) {
   return (
     <div className="panel">
@@ -21,14 +19,15 @@ export default function DroneList({ drones, selectedSysid, onSelect }) {
             启动 drone-sim 后约 2 秒内出现
           </div>
         )}
-        <ul className="drone-list">
+        <ul className="drone-list" role="listbox" aria-label="机队无人机">
           {drones.map((d) => (
             <li
               key={d.sysid}
               className={`drone-item ${d.sysid === selectedSysid ? 'selected' : ''} ${
                 d.online ? 'online' : 'offline'
               }`}
-              role="button"
+              role="option"
+              aria-selected={d.sysid === selectedSysid}
               tabIndex={0}
               onClick={() => onSelect(d.sysid)}
               onKeyDown={(e) => {

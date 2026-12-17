@@ -3,6 +3,7 @@ package io.aerofleet.cloud.api.controller;
 import io.aerofleet.cloud.api.service.ScenarioRegistryService;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,8 +36,9 @@ public class ScenarioRegistryController {
 
     @PostMapping("/balcony-drop-points")
     @RequireRole(Role.OPERATOR)
-    public Map<String, Object> createBalconyDropPoint(@RequestBody Map<String, Object> body) {
-        return service.createBalconyDropPoint(body);
+    public Map<String, Object> createBalconyDropPoint(
+            @Valid @RequestBody ScenarioRequests.BalconyDropPoint req) {
+        return service.createBalconyDropPoint(req.toMap());
     }
 
     @GetMapping("/balcony-drop-points")
@@ -47,8 +49,9 @@ public class ScenarioRegistryController {
 
     @PostMapping("/agri-supply-ledger")
     @RequireRole(Role.OPERATOR)
-    public Map<String, Object> createAgriSupply(@RequestBody Map<String, Object> body) {
-        return service.createAgriSupply(body);
+    public Map<String, Object> createAgriSupply(
+            @Valid @RequestBody ScenarioRequests.AgriSupply req) {
+        return service.createAgriSupply(req.toMap());
     }
 
     @GetMapping("/agri-supply-ledger")
@@ -59,8 +62,9 @@ public class ScenarioRegistryController {
 
     @PostMapping("/emergency-node-roles")
     @RequireRole(Role.OPERATOR)
-    public Map<String, Object> createEmergencyRole(@RequestBody Map<String, Object> body) {
-        return service.createEmergencyRole(body);
+    public Map<String, Object> createEmergencyRole(
+            @Valid @RequestBody ScenarioRequests.EmergencyRole req) {
+        return service.createEmergencyRole(req.toMap());
     }
 
     @GetMapping("/emergency-node-roles")

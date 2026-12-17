@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.autodispatch;
 
+import io.aerofleet.cloud.license.LicenseCapacityGuard;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
 import io.swagger.v3.oas.annotations.Operation;
@@ -7,6 +8,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -48,6 +50,10 @@ public class AutoDispatchController {
 
     private final AutoDispatchService service;
 
+    /** 单测直接 new 时可为 null（License 默认关闭时无行为）；生产由 Spring 注入。 */
+    @Autowired(required = false)
+    private LicenseCapacityGuard licenseCapacityGuard;
+
     public AutoDispatchController(AutoDispatchService service) {
         this.service = service;
     }
@@ -74,6 +80,9 @@ public class AutoDispatchController {
                 ? "manual-" + System.currentTimeMillis()
                 : String.valueOf(body.get("alarmId"));
         int droneCount = toInt(body.get("droneCount"));
+        if (licenseCapacityGuard != null) {
+            licenseCapacityGuard.ensureConcurrentDronesAllowed(droneCount);
+        }
 
         DispatchResult result = service.dispatchDrone(lat, lon, alarmId, droneCount);
 
