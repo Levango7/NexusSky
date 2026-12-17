@@ -11,6 +11,8 @@
   --text: #dde6f5;
   --dim: #7787a3;
   --dim-2: #4a5770;
+  /* 比 --dim 亮一档：深色面板上 11px 文字要达到 WCAG AA 4.5:1（--dim 在 panel-2 上只有 4.43） */
+  --dim-strong: #8494b0;
   --cyan: #00d4ff;
   --cyan-dim: rgba(0, 212, 255, .14);
   --ok: #2de2a5;
@@ -352,7 +354,7 @@ body {
 .mode-pill {
   font-size: 11px; font-weight: 700; letter-spacing: 1px;
   padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line-2);
-  color: var(--dim); background: var(--panel-2);
+  color: var(--dim-strong); background: var(--panel-2);
 }
 .mode-pill.mode-MISSION, .mode-pill.mode-ARMED { color: var(--ok); border-color: rgba(45,226,165,.5); background: var(--ok-dim); }
 .mode-pill.mode-RTL { color: var(--warn); border-color: rgba(255,178,36,.5); background: var(--warn-dim); }
@@ -513,7 +515,7 @@ body {
 .vision-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .vision-cap-result { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .vision-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.vision-form label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--dim-2); }
+.vision-form label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--dim); }
 .vision-form label:nth-child(1) { grid-column: span 2; flex-direction: row; align-items: center; gap: 4px; }
 .vision-form input {
   width: 100%; padding: 4px 6px; font-size: 11px;

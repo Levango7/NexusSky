@@ -1348,7 +1348,7 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/js
 
 | 方法 | 路径 | 说明 | 请求体 | 响应 |
 |------|------|------|--------|------|
-| POST | `/trigger` | 手动触发自动出警 | {lat,lon,alarmId?,droneCount} | 200 {dispatchId,status,dispatchedDrones,message,timestamp} |
+| POST | `/trigger` | 手动触发自动出警 | {lat,lon,alarmId?,droneCount} | 200 {dispatchId,status,dispatchedDrones,message,timestamp} / 429 License 并发机队超限 |
 | GET | `/history` | 查询出警历史 | - | 200 {items,total} |
 | GET | `/active` | 查询进行中的出警任务 | - | 200 {items,total} |
 | POST | `/{dispatchId}/abort` | 中止出警任务 | - | 200 {dispatchId,status,abortTime} / 404 |
@@ -1843,7 +1843,7 @@ curl -X POST -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/map
 
 | 方法 | 路径 | 说明 | 请求体 | 响应 |
 |------|------|------|--------|------|
-| POST | `/plans` | 创建编排计划 | CreatePlanRequest | 200 {planId,status:"DRAFT"} |
+| POST | `/plans` | 创建编排计划 | CreatePlanRequest | 200 {planId,status:"DRAFT"} / 429 License 并发机队超限 |
 | GET | `/plans` | 列出所有编排计划 | - | 200 List<OrchestrationPlanEntity> |
 | GET | `/plans/{planId}` | 查询指定计划详情 | - | 200 OrchestrationPlanEntity / 404 |
 | POST | `/plans/{planId}/start` | 启动计划 | - | 200 {planId,status:"RUNNING"} |

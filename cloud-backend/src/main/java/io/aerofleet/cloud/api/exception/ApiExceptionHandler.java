@@ -85,6 +85,14 @@ public class ApiExceptionHandler {
         return body(HttpStatus.BAD_REQUEST, "validation failed: " + detail);
     }
 
+    /** License 并发机队上限（LicenseCapacityGuard）。 */
+    @ExceptionHandler(io.aerofleet.cloud.license.LicenseCapacityGuard.CapacityExceededException.class)
+    public ResponseEntity<Object> licenseCapacity(
+            io.aerofleet.cloud.license.LicenseCapacityGuard.CapacityExceededException e) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(
+                java.util.Map.of("error", "license capacity exceeded: " + e.getMessage()));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Object> internal(Exception e) {
         // 记录完整异常到服务端日志（含堆栈），便于排查

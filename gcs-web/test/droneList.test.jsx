@@ -118,9 +118,9 @@ describe('DroneList 选中交互', () => {
     expect(onSelect).toHaveBeenCalledWith(8)
   })
 
-  it('键盘 Enter 与空格同样能选中（role=button 不是装饰）', () => {
+  it('键盘 Enter 与空格同样能选中（role=option 不是装饰）', () => {
     const { items, onSelect } = renderList([D({ sysid: 12 })])
-    expect(items[0].getAttribute('role')).toBe('button')
+    expect(items[0].getAttribute('role')).toBe('option')
     expect(items[0].getAttribute('tabindex')).toBe('0')
     fireEvent.keyDown(items[0], { key: 'Enter' })
     fireEvent.keyDown(items[0], { key: ' ' })

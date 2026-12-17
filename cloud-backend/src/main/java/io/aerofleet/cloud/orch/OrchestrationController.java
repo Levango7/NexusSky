@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.orch;
 
+import io.aerofleet.cloud.license.LicenseCapacityGuard;
 import io.aerofleet.cloud.orch.entity.ConditionTriggerEntity;
 import io.aerofleet.cloud.orch.entity.OrchestrationPlanEntity;
 import io.aerofleet.cloud.orch.entity.TaskStepEntity;
@@ -51,6 +52,10 @@ public class OrchestrationController {
 
     private final OrchestrationPlanService planService;
 
+    /** 单测直接 new 时可为 null（License 默认关闭时无行为）；生产由 Spring 注入。 */
+    @Autowired(required = false)
+    private LicenseCapacityGuard licenseCapacityGuard;
+
     @Autowired
     public OrchestrationController(OrchestrationPlanService planService) {
         this.planService = planService;
@@ -62,6 +67,9 @@ public class OrchestrationController {
     @PostMapping("/plans")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> createPlan(@RequestBody CreatePlanRequest req) {
+        if (licenseCapacityGuard != null && req.getResourcePool() != null) {
+            licenseCapacityGuard.ensureConcurrentDronesAllowed(req.getResourcePool().size());
+        }
         List<TaskStepEntity> stepEntities = new ArrayList<>();
         if (req.getSteps() != null) {
             for (TaskStepRequest stepReq : req.getSteps()) {
