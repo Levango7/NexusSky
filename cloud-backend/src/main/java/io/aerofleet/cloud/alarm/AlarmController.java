@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.PreDestroy;
+import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -120,8 +121,9 @@ public class AlarmController {
     @ApiResponse(responseCode = "200", description = "处理结果（匹配数、执行列表）")
     @PostMapping("/events")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> receiveEvent(@RequestBody Map<String, Object> body) {
-        AlarmEvent event = parseEvent(body);
+    public ResponseEntity<Map<String, Object>> receiveEvent(
+            @Valid @RequestBody AlarmRequests.Event req) {
+        AlarmEvent event = toEvent(req);
         AlarmLinkageEngine.ProcessResult result = engine.processEvent(event);
 
         Map<String, Object> resp = new LinkedHashMap<>();
@@ -209,24 +211,16 @@ public class AlarmController {
     })
     @PostMapping("/events/ack-batch")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> acknowledgeBatch(@RequestBody Map<String, Object> body) {
-        Object idsObj = body.get("eventIds");
-        if (idsObj == null) {
-            throw new BadRequestException("field 'eventIds' is required");
-        }
-        if (!(idsObj instanceof List)) {
-            throw new BadRequestException("field 'eventIds' must be a list of strings");
-        }
-        @SuppressWarnings("unchecked")
-        List<Object> rawIds = (List<Object>) idsObj;
-        if (rawIds.isEmpty()) {
+    public ResponseEntity<Map<String, Object>> acknowledgeBatch(
+            @Valid @RequestBody AlarmRequests.AckBatch req) {
+        List<String> rawIds = req.eventIds();
+        if (rawIds == null || rawIds.isEmpty()) {
             throw new BadRequestException("field 'eventIds' must not be empty");
         }
 
         int successCount = 0;
         List<String> failedIds = new ArrayList<>();
-        for (Object o : rawIds) {
-            String eventId = String.valueOf(o);
+        for (String eventId : rawIds) {
             if (store.acknowledge(eventId)) {
                 successCount++;
             } else {
@@ -424,8 +418,9 @@ public class AlarmController {
     })
     @PostMapping("/rules")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> createRule(@RequestBody Map<String, Object> body) {
-        AlarmLinkageRule rule = parseRule(body);
+    public ResponseEntity<Map<String, Object>> createRule(
+            @Valid @RequestBody AlarmRequests.Rule req) {
+        AlarmLinkageRule rule = toRule(req, req.id());
         engine.addRule(rule);
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("ruleId", rule.getId());
@@ -442,12 +437,12 @@ public class AlarmController {
     @PutMapping("/rules/{id}")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> updateRule(@PathVariable("id") String id,
-                                                          @RequestBody Map<String, Object> body) {
+                                                          @Valid @RequestBody AlarmRequests.Rule req) {
         AlarmLinkageRule existing = engine.getRule(id);
         if (existing == null) {
             throw new NotFoundException("rule not found: " + id);
         }
-        AlarmLinkageRule rule = parseRule(body, id);
+        AlarmLinkageRule rule = toRule(req, id);
         engine.addRule(rule);
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("ruleId", id);
@@ -523,69 +518,70 @@ public class AlarmController {
     // 请求/响应转换辅助
     // =====================================================================
 
-    /** 从请求体解析报警事件。 */
-    private static AlarmEvent parseEvent(Map<String, Object> body) {
-        String deviceId = str(body, "sourceDeviceId", "");
-        String deviceName = str(body, "sourceDeviceName", "");
-        String eventType = str(body, "eventType", "CUSTOM");
-        String severityStr = str(body, "severity", "WARN");
-        String desc = str(body, "description", "");
-        double lat = num(body, "lat", 0);
-        double lon = num(body, "lon", 0);
-        double alt = num(body, "alt", 0);
-        long ts = body.containsKey("timestampMs") ? longVal(body, "timestampMs") : System.currentTimeMillis();
-        String id = str(body, "id", java.util.UUID.randomUUID().toString());
+    /** DTO → 报警事件（字段缺失保持旧默认值）。 */
+    private static AlarmEvent toEvent(AlarmRequests.Event req) {
+        String eventType = blank(req.eventType()) ? "CUSTOM" : req.eventType();
+        String severityStr = blank(req.severity()) ? "WARN" : req.severity();
+        long ts = req.timestampMs() == null ? System.currentTimeMillis() : req.timestampMs();
+        String id = blank(req.id()) ? java.util.UUID.randomUUID().toString() : req.id();
 
         return new AlarmEvent(
-                id, deviceId, deviceName,
+                id,
+                req.sourceDeviceId() == null ? "" : req.sourceDeviceId(),
+                req.sourceDeviceName() == null ? "" : req.sourceDeviceName(),
                 AlarmEvent.parseEventType(eventType),
                 AlarmEvent.Severity.fromString(severityStr),
-                desc, lat, lon, alt, ts, false);
+                req.description() == null ? "" : req.description(),
+                req.lat() == null ? 0 : req.lat(),
+                req.lon() == null ? 0 : req.lon(),
+                req.alt() == null ? 0 : req.alt(),
+                ts, false);
     }
 
-    /** 从请求体解析联动规则。 */
-    private static AlarmLinkageRule parseRule(Map<String, Object> body) {
-        String id = str(body, "id", java.util.UUID.randomUUID().toString());
-        return parseRule(body, id);
-    }
-
-    /** 从请求体解析联动规则（指定 ID）。 */
-    @SuppressWarnings("unchecked")
-    private static AlarmLinkageRule parseRule(Map<String, Object> body, String id) {
-        String name = str(body, "name", "unnamed");
-        boolean enabled = body.containsKey("enabled") ? Boolean.parseBoolean(String.valueOf(body.get("enabled"))) : true;
-        String eventTypeStr = str(body, "matchEventType", "");
-        AlarmEvent.EventType matchEventType = eventTypeStr.isEmpty() ? null : AlarmEvent.parseEventType(eventTypeStr);
-        String severityStr = str(body, "matchSeverity", "INFO");
+    /** DTO → 联动规则（指定 ID 优先于 body 内的 id）。 */
+    private static AlarmLinkageRule toRule(AlarmRequests.Rule req, String idOverride) {
+        String id = idOverride != null ? idOverride
+                : (blank(req.id()) ? java.util.UUID.randomUUID().toString() : req.id());
+        String name = blank(req.name()) ? "unnamed" : req.name();
+        boolean enabled = req.enabled() == null || req.enabled();
+        String eventTypeStr = req.matchEventType() == null ? "" : req.matchEventType();
+        AlarmEvent.EventType matchEventType =
+                eventTypeStr.isEmpty() ? null : AlarmEvent.parseEventType(eventTypeStr);
+        String severityStr = blank(req.matchSeverity()) ? "INFO" : req.matchSeverity();
         AlarmEvent.Severity matchSeverity = AlarmEvent.Severity.fromString(severityStr);
         Set<String> deviceIds = new java.util.LinkedHashSet<>();
-        Object devObj = body.get("matchDeviceIds");
-        if (devObj instanceof List) {
-            for (Object o : (List<Object>) devObj) {
-                deviceIds.add(String.valueOf(o));
+        if (req.matchDeviceIds() != null) {
+            for (String deviceId : req.matchDeviceIds()) {
+                if (deviceId != null) {
+                    deviceIds.add(deviceId);
+                }
             }
         }
-        String actionStr = str(body, "actionType", "DEPLOY_DRONE");
+        String actionStr = blank(req.actionType()) ? "DEPLOY_DRONE" : req.actionType();
         AlarmLinkageRule.ActionType actionType;
         try {
             actionType = AlarmLinkageRule.ActionType.valueOf(actionStr.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             throw new BadRequestException("invalid actionType: " + actionStr);
         }
-        int droneCount = (int) num(body, "droneCount", 1);
+        int droneCount = req.droneCount() == null ? 1 : req.droneCount();
         if (droneCount < 1) {
             throw new BadRequestException("droneCount must be >= 1");
         }
-        double targetLat = body.containsKey("targetLat") ? num(body, "targetLat", 0) : Double.NaN;
-        double targetLon = body.containsKey("targetLon") ? num(body, "targetLon", 0) : Double.NaN;
-        double targetRadiusM = num(body, "targetRadiusM", 500);
-        double altitudeM = num(body, "altitudeM", 80);
-        String taskTemplate = str(body, "taskTemplate", "");
+        double targetLat = req.targetLat() == null ? Double.NaN : req.targetLat();
+        double targetLon = req.targetLon() == null ? Double.NaN : req.targetLon();
+        double targetRadiusM = req.targetRadiusM() == null ? 500 : req.targetRadiusM();
+        double altitudeM = req.altitudeM() == null ? 80 : req.altitudeM();
+        String taskTemplate = req.taskTemplate() == null ? "" : req.taskTemplate();
 
         return new AlarmLinkageRule(
                 id, name, enabled, matchEventType, matchSeverity, deviceIds,
                 actionType, droneCount, targetLat, targetLon, targetRadiusM, altitudeM,
                 taskTemplate.isEmpty() ? null : taskTemplate);
+    }
+
+    private static boolean blank(String s) {
+        return s == null || s.isBlank();
     }
 
     /** 事件 → map。 */
@@ -704,11 +700,6 @@ public class AlarmController {
         };
     }
 
-    private static String str(Map<String, Object> body, String key, String def) {
-        Object v = body.get(key);
-        return v == null ? def : v.toString();
-    }
-
     private static double num(Map<String, Object> body, String key, double def) {
         Object v = body.get(key);
         if (v == null) {
@@ -721,18 +712,6 @@ public class AlarmController {
             return Double.parseDouble(v.toString());
         } catch (NumberFormatException e) {
             throw new BadRequestException("field '" + key + "' is not a valid number: " + v);
-        }
-    }
-
-    private static long longVal(Map<String, Object> body, String key) {
-        Object v = body.get(key);
-        if (v instanceof Number) {
-            return ((Number) v).longValue();
-        }
-        try {
-            return Long.parseLong(v.toString());
-        } catch (NumberFormatException e) {
-            throw new BadRequestException("field '" + key + "' is not a valid long: " + v);
         }
     }
 }
