@@ -234,7 +234,8 @@ class ControllerErrorBodyLeakTest {
         RocController controller =
                 new RocController(seats, mock(IncidentDispatchService.class), commands);
 
-        var resp = controller.batchCommand(seatId, Map.of("action", "arm", "sysids", List.of(7)));
+        var resp = controller.batchCommand(seatId,
+                new io.aerofleet.cloud.roc.RocRequests.BatchCommand("arm", List.of(7)));
 
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
         @SuppressWarnings("unchecked")

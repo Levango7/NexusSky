@@ -4,6 +4,7 @@ import io.aerofleet.cloud.api.exception.ClientErrorBodies;
 import io.aerofleet.cloud.mission.common.DroneCommandService;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -43,11 +44,9 @@ public class RocController {
 
     @PostMapping("/seats")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> createSeat(@RequestBody Map<String, Object> body) {
-        Object name = body.get("operatorName");
-        if (!(name instanceof String s) || s.isBlank()) {
-            return ResponseEntity.badRequest().body(error("missing field 'operatorName'"));
-        }
+    public ResponseEntity<Map<String, Object>> createSeat(
+            @Valid @RequestBody RocRequests.CreateSeat req) {
+        String s = req.operatorName();
         try {
             return ResponseEntity.status(201).body(seats.create(s));
         } catch (IllegalStateException e) {
@@ -74,16 +73,8 @@ public class RocController {
     @PutMapping("/seats/{id}/fleet")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> bindFleet(@PathVariable long id,
-                                                         @RequestBody Map<String, Object> body) {
-        List<Integer> sysids = new ArrayList<>();
-        if (body.get("sysids") instanceof List<?> raw) {
-            for (Object o : raw) {
-                if (!(o instanceof Number n)) {
-                    return ResponseEntity.badRequest().body(error("sysids must be numbers"));
-                }
-                sysids.add(n.intValue());
-            }
-        }
+                                                         @Valid @RequestBody RocRequests.BindFleet req) {
+        List<Integer> sysids = req.sysids() == null ? List.of() : req.sysids();
         try {
             seats.bindFleet(id, sysids);
             return ResponseEntity.ok(seats.view(id));
@@ -99,20 +90,9 @@ public class RocController {
     @PostMapping("/seats/{id}/commands")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> batchCommand(@PathVariable long id,
-                                                            @RequestBody Map<String, Object> body) {
-        Object actionRaw = body.get("action");
-        if (!(actionRaw instanceof String action)) {
-            return ResponseEntity.badRequest().body(error("missing field 'action'"));
-        }
-        List<Integer> sysids = new ArrayList<>();
-        if (body.get("sysids") instanceof List<?> raw) {
-            for (Object o : raw) {
-                if (!(o instanceof Number n)) {
-                    return ResponseEntity.badRequest().body(error("sysids must be numbers"));
-                }
-                sysids.add(n.intValue());
-            }
-        }
+                                                            @Valid @RequestBody RocRequests.BatchCommand req) {
+        String action = req.action();
+        List<Integer> sysids = req.sysids() == null ? List.of() : req.sysids();
         try {
             List<Integer> targets = seats.targetsOf(id, sysids);
             List<Map<String, Object>> results = new ArrayList<>();
@@ -160,18 +140,11 @@ public class RocController {
     @PostMapping("/seats/{id}/incidents")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> reportIncident(@PathVariable long id,
-                                                               @RequestBody Map<String, Object> body) {
-        Object lat = body.get("lat");
-        Object lon = body.get("lon");
-        Object priority = body.get("priority");
-        if (!(lat instanceof Number la) || !(lon instanceof Number lo)
-                || !(priority instanceof String p)) {
-            return ResponseEntity.badRequest().body(error("missing fields: lat, lon, priority"));
-        }
-        String desc = body.get("description") instanceof String d ? d : "";
+                                                               @Valid @RequestBody RocRequests.ReportIncident req) {
+        String desc = req.description() == null ? "" : req.description();
         try {
             return ResponseEntity.status(201).body(
-                    incidents.report(id, la.doubleValue(), lo.doubleValue(), p, desc));
+                    incidents.report(id, req.lat(), req.lon(), req.priority(), desc));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(error(e.getMessage()));
         }
@@ -191,8 +164,8 @@ public class RocController {
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> dispatch(@PathVariable long id,
                                                         @PathVariable long incidentId,
-                                                        @RequestBody Map<String, Object> body) {
-        double holdSec = body.get("holdSec") instanceof Number n ? n.doubleValue() : 30;
+                                                        @Valid @RequestBody RocRequests.Dispatch req) {
+        double holdSec = req.holdSec() == null ? 30 : req.holdSec();
         try {
             return ResponseEntity.ok(incidents.dispatch(id, incidentId, holdSec));
         } catch (IllegalArgumentException e) {
