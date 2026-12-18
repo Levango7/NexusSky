@@ -66,6 +66,22 @@ class AdminBootstrapRunnerTest {
     }
 
     @Test
+    @DisplayName("tenant-id<=0（如 0）引导全局管理员：不写 tenantId，保住新建租户的唯一入口")
+    void zeroTenantIdBootstrapsGlobalAdmin() {
+        UserRepository repository = mock(UserRepository.class);
+        when(repository.findByUsername("admin")).thenReturn(Optional.empty());
+        org.mockito.ArgumentCaptor<UserEntity> captor = org.mockito.ArgumentCaptor.forClass(UserEntity.class);
+
+        new AdminBootstrapRunner(repository, encoder, "bootstrap-pw", "admin", 0).run(null);
+
+        verify(repository).save(captor.capture());
+        UserEntity created = captor.getValue();
+        assertThat(created.getRole()).isEqualTo("ADMIN");
+        assertThat(created.getTenantId()).isNull();
+        assertThat(encoder.matches("bootstrap-pw", created.getPasswordHash())).isTrue();
+    }
+
+    @Test
     @DisplayName("已存在同名用户时重置口令/角色/启用位，不新建第二行")
     void resetsExistingUser() {
         UserRepository repository = mock(UserRepository.class);

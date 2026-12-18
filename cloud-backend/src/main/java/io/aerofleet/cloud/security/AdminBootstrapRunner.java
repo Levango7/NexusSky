@@ -64,14 +64,18 @@ public class AdminBootstrapRunner implements ApplicationRunner {
         user.setUsername(username);
         user.setPasswordHash(passwordEncoder.encode(password));
         user.setRole(Role.ADMIN.name());
-        user.setTenantId(tenantId);
+        // tenant-id <= 0（如 0）= 引导**全局管理员**（无租户归属）：这是新建租户的唯一入口
+        // （TenantController.createTenant 要求 TenantContext.getEffectiveTenantId() == null）。
+        // 不留这个口子，全新部署会被 tenant 绑定的 bootstrap admin 锁死在"无法建第一个租户"。
+        user.setTenantId(tenantId != null && tenantId > 0 ? tenantId : null);
         user.setEnabled(true);
         if (user.getCreatedAt() == null) {
             user.setCreatedAt(Instant.now());
         }
         userRepository.save(user);
 
-        log.warn("已通过 bootstrap-admin-password 引导 ADMIN 用户: username={} tenantId={}；"
-                + "请登录改密后立刻移除该环境变量", username, tenantId);
+        log.warn("已通过 bootstrap-admin-password 引导 ADMIN 用户: username={} tenantId={}{}；"
+                        + "请登录改密后立刻移除该环境变量", username, tenantId,
+                tenantId != null && tenantId > 0 ? "" : "（全局管理员，无租户归属）");
     }
 }
