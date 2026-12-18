@@ -53,6 +53,29 @@ public class LicenseCapacityGuard {
         }
     }
 
+    /**
+     * 校验注册设备是否还有 License 名额。
+     *
+     * @param alreadyRegistered 当前已登记设备数
+     * @param adding            本次新增设备数（通常 1）
+     * @throws CapacityExceededException 超过 {@code maxDevices}
+     */
+    public void ensureDeviceSlotsAvailable(int alreadyRegistered, int adding) {
+        if (!enabled || adding <= 0) {
+            return;
+        }
+        LicenseInfo info = licenseService.getLicenseInfo();
+        if (info == null) {
+            return;
+        }
+        int max = info.getMaxDevices();
+        if (max > 0 && alreadyRegistered + adding > max) {
+            throw new CapacityExceededException(
+                    "License maxDevices=" + max + "，当前已登记 " + alreadyRegistered
+                            + " 台，本次新增 " + adding + " 台");
+        }
+    }
+
     /** 并发机队超过 License 上限（映射为 HTTP 429）。 */
     public static class CapacityExceededException extends RuntimeException {
         public CapacityExceededException(String message) {

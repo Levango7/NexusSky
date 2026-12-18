@@ -1,9 +1,11 @@
 package io.aerofleet.cloud.gateway;
 
+import io.aerofleet.cloud.license.LicenseCapacityGuard;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
 import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.cloud.security.TenantRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -49,6 +51,10 @@ public class DeviceProvisioningController {
     private final DeviceRegistry registry;
     private final TenantRepository tenantRepository;
 
+    /** 单测直接 new 时为 null（License 默认关闭）；生产由 Spring 注入。 */
+    @Autowired(required = false)
+    private LicenseCapacityGuard licenseCapacityGuard;
+
     public DeviceProvisioningController(DeviceRegistry registry,
                                         TenantRepository tenantRepository) {
         this.registry = registry;
@@ -92,6 +98,11 @@ public class DeviceProvisioningController {
         }
 
         boolean created;
+        // maxDevices 只在“新登记”时占名额；重复 provision 已知 sysid 不重复计数。
+        // 不拦遥测自动发现（安全底线：陌生机上线不能被静默丢弃）。
+        if (licenseCapacityGuard != null && !registry.isKnownDevice(sysid)) {
+            licenseCapacityGuard.ensureDeviceSlotsAvailable(registry.all().size(), 1);
+        }
         // 属主作用域（安全审查 PR3b-1）：
         //  - 已知设备不能跨租户改归属（不可见=404；挂到别租户=403）；
         //  - 未知 sysid 属于「新登记」：ADMIN 可为任意**已存在的**租户登记设备
