@@ -81,9 +81,9 @@
 |---|---|---|
 | mavlink-core | 536 | MAVLink 协议编解码、CRC 一致性 |
 | orchestration-core | 126 | M9 五阶段编排引擎、覆盖优化、优先级/重规划、机队状态端口 |
-| drone-sim | 1374 | Mesh 路由、卫星链路、视觉感知、故障模拟 |
+| drone-sim | 1372 | Mesh 路由、卫星链路、视觉感知、故障模拟 |
 | link-sim | 139 | 链路损伤、画像、控制通道 |
-| cloud-backend | 4259 | REST API、调度引擎、应急编排、安防联动、审批工作流 |
+| cloud-backend | 4261 | REST API、调度引擎、应急编排、安防联动、审批工作流 |
 | sdk-java | 60 | Java SDK |
 | regulator-sim | 41 | UOM 模拟器 |
 | **总计** | **6535** | 全部通过，0 failures |

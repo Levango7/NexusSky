@@ -54,8 +54,8 @@
 - **P3**：`FlightLogRetentionJob` 注释（pool.size=8）、`uniqueBase` 查 `.manifest.json(.part)`、manifest 先写临时文件再原子改名（不留孤儿 csv.gz）、
   `FlightLogService.recordWriteFailure` 首次失败即告警、`UomReportSink` URL 参数编码、CronJob/三个 Deployment 与原生 k8s 清单
   `automountServiceAccountToken: false` + `seccompProfile: RuntimeDefault`、`trackFor(limit<=0)` DB 路径租户谓词下推 SQL（`findTrackAsc`）。
-- **测试与文档**：Java 单测基线 6477 → **6496**（+19：Archive +6 / TenantController +3 / WS 流令牌新类 +5 / ApiKey +1 / 变异收口 +4），
-  10 篇文档同步；前端 680 → 681。未纳入：归档按租户分片与静态加密（改变清单/回灌契约，见 `docs/capacity-planning.md §3.1` 边界说明）、
+- **测试与文档**：Java 单测基线（rebase 到 master 6516 后）6516 → **6535**（+19：Archive +6 / TenantController +3 / WS 流令牌新类 +5 / ApiKey +1 / 变异收口 +4），
+  10 篇文档同步；前端 684 → 685（含 WS 测试 mock 适配 F-10 换票流程）。未纳入：归档按租户分片与静态加密（改变清单/回灌契约，见 `docs/capacity-planning.md §3.1` 边界说明）、
   `imageTag` 默认改固定 tag（CI 无稳定默认值，改为 latest 强制 Always + 文档要求 pin）、`replicaCount>1` 的分布式锁（values 注明单副本约束）。
 
 ### CI 修复（PR #421 首轮 3 项失败）
