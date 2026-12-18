@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -73,13 +74,14 @@ public class AutoDispatchController {
     })
     @PostMapping("/trigger")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> trigger(@RequestBody Map<String, Object> body) {
-        double lat = toDouble(body.get("lat"));
-        double lon = toDouble(body.get("lon"));
-        String alarmId = body.get("alarmId") == null
+    public ResponseEntity<Map<String, Object>> trigger(
+            @Valid @RequestBody AutoDispatchRequests.Trigger req) {
+        double lat = req.lat();
+        double lon = req.lon();
+        String alarmId = req.alarmId() == null
                 ? "manual-" + System.currentTimeMillis()
-                : String.valueOf(body.get("alarmId"));
-        int droneCount = toInt(body.get("droneCount"));
+                : req.alarmId();
+        int droneCount = req.droneCount() == null ? 0 : req.droneCount();
         if (licenseCapacityGuard != null) {
             licenseCapacityGuard.ensureConcurrentDronesAllowed(droneCount);
         }
@@ -175,13 +177,15 @@ public class AutoDispatchController {
     @ApiResponse(responseCode = "200", description = "更新后的配置")
     @PutMapping("/config")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> updateConfig(@RequestBody Map<String, Object> body) {
-        boolean enabled = toBool(body.get("enabled"), service.getConfig().isEnabled());
-        Integer minBatteryPct = toIntegerOrNull(body.get("minBatteryPct"));
-        Integer maxDispatchDistanceM = toIntegerOrNull(body.get("maxDispatchDistanceM"));
-        Integer defaultDroneCount = toIntegerOrNull(body.get("defaultDroneCount"));
-        Integer hoverAltitudeM = toIntegerOrNull(body.get("hoverAltitudeM"));
-        Integer hoverDurationSec = toIntegerOrNull(body.get("hoverDurationSec"));
+    public ResponseEntity<Map<String, Object>> updateConfig(
+            @Valid @RequestBody AutoDispatchRequests.Config req) {
+        boolean enabled = req.enabled() == null
+                ? service.getConfig().isEnabled() : req.enabled();
+        Integer minBatteryPct = req.minBatteryPct();
+        Integer maxDispatchDistanceM = req.maxDispatchDistanceM();
+        Integer defaultDroneCount = req.defaultDroneCount();
+        Integer hoverAltitudeM = req.hoverAltitudeM();
+        Integer hoverDurationSec = req.hoverDurationSec();
 
         AutoDispatchConfig updated = service.updateConfig(enabled, minBatteryPct,
                 maxDispatchDistanceM, defaultDroneCount, hoverAltitudeM, hoverDurationSec);
@@ -228,52 +232,5 @@ public class AutoDispatchController {
         m.put("hoverAltitudeM", c.getHoverAltitudeM());
         m.put("hoverDurationSec", c.getHoverDurationSec());
         return m;
-    }
-
-    private static double toDouble(Object o) {
-        if (o instanceof Number n) {
-            return n.doubleValue();
-        }
-        if (o instanceof String s) {
-            return Double.parseDouble(s);
-        }
-        return 0.0;
-    }
-
-    private static int toInt(Object o) {
-        if (o instanceof Number n) {
-            return n.intValue();
-        }
-        if (o instanceof String s) {
-            return Integer.parseInt(s);
-        }
-        return 0;
-    }
-
-    private static Integer toIntegerOrNull(Object o) {
-        if (o == null) {
-            return null;
-        }
-        if (o instanceof Number n) {
-            return n.intValue();
-        }
-        if (o instanceof String s) {
-            try {
-                return Integer.parseInt(s);
-            } catch (NumberFormatException e) {
-                return null;
-            }
-        }
-        return null;
-    }
-
-    private static boolean toBool(Object o, boolean defaultValue) {
-        if (o instanceof Boolean b) {
-            return b;
-        }
-        if (o instanceof String s) {
-            return Boolean.parseBoolean(s);
-        }
-        return defaultValue;
     }
 }
