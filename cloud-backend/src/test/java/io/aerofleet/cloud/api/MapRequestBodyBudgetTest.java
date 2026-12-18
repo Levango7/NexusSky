@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MapRequestBodyBudgetTest {
 
     /** 当前允许的裸 Map 请求体数量；只能下调。 */
-    private static final int BUDGET = 67;
+    private static final int BUDGET = 63;
 
     private static final Pattern RAW_MAP_BODY = Pattern.compile(
             "@RequestBody\\s+(?:java\\.util\\.)?Map\\s*<");

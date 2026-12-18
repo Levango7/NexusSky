@@ -103,37 +103,23 @@ class AlarmControllerTest {
         controller = new AlarmController(engine, store, emergencyWorkflow, oneClickResponse);
     }
 
-    private static Map<String, Object> eventBody(String deviceId, String type, String severity) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("sourceDeviceId", deviceId);
-        body.put("sourceDeviceName", "cam-" + deviceId);
-        body.put("eventType", type);
-        body.put("severity", severity);
-        body.put("description", "test alarm");
-        body.put("lat", 39.9);
-        body.put("lon", 116.3);
-        return body;
+    private static AlarmRequests.Event eventBody(String deviceId, String type, String severity) {
+        return new AlarmRequests.Event(
+                null, deviceId, "cam-" + deviceId, type, severity,
+                "test alarm", 39.9, 116.3, null, null);
     }
 
-    private static Map<String, Object> ruleBody(String id, String name, String eventType,
-                                                 String actionType, boolean enabled) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("id", id);
-        body.put("name", name);
-        body.put("enabled", enabled);
-        body.put("matchEventType", eventType);
-        body.put("matchSeverity", "INFO");
-        body.put("actionType", actionType);
-        body.put("droneCount", 2);
-        body.put("targetRadiusM", 500);
-        body.put("altitudeM", 80);
-        return body;
+    private static AlarmRequests.Rule ruleBody(String id, String name, String eventType,
+                                               String actionType, boolean enabled) {
+        return new AlarmRequests.Rule(
+                id, name, enabled, eventType, "INFO", null,
+                actionType, 2, null, null, 500.0, 80.0, null);
     }
 
     @Test
     @DisplayName("POST /events 接收报警事件并返回匹配结果")
     void receiveEventReturnsMatchResult() {
-        Map<String, Object> body = eventBody("dev-1", "FIRE", "CRITICAL");
+        AlarmRequests.Event body = eventBody("dev-1", "FIRE", "CRITICAL");
         ResponseEntity<Map<String, Object>> resp = controller.receiveEvent(body);
 
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
@@ -149,7 +135,7 @@ class AlarmControllerTest {
     @DisplayName("POST /events 匹配规则时返回联动执行结果")
     void receiveEventWithMatchingRuleReturnsExecution() {
         controller.createRule(ruleBody("r1", "fire-rule", "FIRE", "DEPLOY_DRONE", true));
-        Map<String, Object> body = eventBody("dev-1", "FIRE", "CRITICAL");
+        AlarmRequests.Event body = eventBody("dev-1", "FIRE", "CRITICAL");
 
         ResponseEntity<Map<String, Object>> resp = controller.receiveEvent(body);
         Map<String, Object> result = resp.getBody();
@@ -319,9 +305,8 @@ class AlarmControllerTest {
         String id1 = (String) e1.getBody().get("eventId");
         String id2 = (String) e2.getBody().get("eventId");
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("eventIds", List.of(id1, id2));
-        ResponseEntity<Map<String, Object>> resp = controller.acknowledgeBatch(body);
+        ResponseEntity<Map<String, Object>> resp =
+                controller.acknowledgeBatch(new AlarmRequests.AckBatch(List.of(id1, id2)));
 
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
         Map<String, Object> result = resp.getBody();
@@ -338,9 +323,8 @@ class AlarmControllerTest {
         ResponseEntity<Map<String, Object>> e1 = controller.receiveEvent(eventBody("dev-1", "FIRE", "CRITICAL"));
         String id1 = (String) e1.getBody().get("eventId");
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("eventIds", List.of(id1, "nonexistent-id"));
-        ResponseEntity<Map<String, Object>> resp = controller.acknowledgeBatch(body);
+        ResponseEntity<Map<String, Object>> resp = controller.acknowledgeBatch(
+                new AlarmRequests.AckBatch(List.of(id1, "nonexistent-id")));
 
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
         Map<String, Object> result = resp.getBody();
@@ -354,16 +338,15 @@ class AlarmControllerTest {
     @Test
     @DisplayName("POST /events/ack-batch 缺 eventIds 抛 BadRequestException")
     void acknowledgeBatchMissingEventIdsThrows() {
-        assertThatThrownBy(() -> controller.acknowledgeBatch(new LinkedHashMap<>()))
+        assertThatThrownBy(() -> controller.acknowledgeBatch(new AlarmRequests.AckBatch(null)))
                 .isInstanceOf(BadRequestException.class);
     }
 
     @Test
     @DisplayName("POST /events/ack-batch 空 eventIds 抛 BadRequestException")
     void acknowledgeBatchEmptyEventIdsThrows() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("eventIds", List.of());
-        assertThatThrownBy(() -> controller.acknowledgeBatch(body))
+        assertThatThrownBy(() -> controller.acknowledgeBatch(
+                new AlarmRequests.AckBatch(List.of())))
                 .isInstanceOf(BadRequestException.class);
     }
 
