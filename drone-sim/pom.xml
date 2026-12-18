@@ -25,6 +25,15 @@
       <groupId>io.aerofleet</groupId>
       <artifactId>aerofleet-orchestration-core</artifactId>
     </dependency>
+    <!-- 真实 UDP 损伤链路验证（AutonomyExecRealLinkValidationTest）：
+         test-scope 引入 link-sim 桥（透明 UDP 代理 + 损伤引擎），
+         不进生产类路径；link-sim 仅依赖 mavlink-core，无循环依赖。 -->
+    <dependency>
+      <groupId>io.aerofleet</groupId>
+      <artifactId>aerofleet-link-sim</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+    </dependency>
     <!-- MQTT 设备侧对端（DockSimMqttPeer）：Paho 客户端，版本由 parent pom 统一管理 -->
     <dependency>
       <groupId>org.eclipse.paho</groupId>
