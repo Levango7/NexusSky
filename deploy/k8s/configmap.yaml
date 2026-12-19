@@ -27,6 +27,9 @@ data:
   # 飞行日志目录：必须与 Deployment 的 flight-logs 卷 mountPath 一致（/app/logs），
   # 否则日志落在只读根文件系统上的临时路径，写入失败/重启即丢。
   AEROFLEET_FLIGHTLOG_DIR: "/app/logs"
+  # 冷归档目录：必须落在可写持久卷内（只读根文件系统下默认 ./flight-logs/archive
+  # 解析到 /app/flight-logs/archive 会 EROFS，归档每晚必失败、保留清理静默失效）。
+  AEROFLEET_FLIGHTLOG_ARCHIVE_DIR: "/app/logs/archive"
   # MAVLink UDP 网关绑定地址：**有意不设置**，保持 prod 默认 0.0.0.0。
   # Pod IP 每次重建都会变，绑具体 IP 会导致 UDP 网关起不来；
   # 入站收口由 networkpolicy.yaml 完成（仅放行同命名空间 → 14550/UDP）。

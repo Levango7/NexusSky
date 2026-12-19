@@ -148,8 +148,10 @@ public class WebhookService {
         }
 
         WebhookEntity entity = entityOpt.get();
-        // 租户隔离：仅允许注销当前租户的 webhook（全局管理员可注销所有）
-        if (tenantId != null && entity.getTenantId() != null && !tenantId.equals(entity.getTenantId())) {
+        // 租户隔离：仅允许注销当前租户的 webhook（全局管理员可注销所有）。
+        // 未归属租户（tenantId 为空）的 webhook 只允许全局管理员注销——
+        // 此前 `entity.getTenantId() != null` 会在 null 时跳过比对，任意租户都能删（安全审计 F-11）。
+        if (tenantId != null && !tenantId.equals(entity.getTenantId())) {
             log.warn("Webhook 注销被拒绝（租户不匹配）: id={} webhookTenantId={} currentTenantId={}",
                     id, entity.getTenantId(), tenantId);
             return false;

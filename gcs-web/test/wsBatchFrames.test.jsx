@@ -24,6 +24,9 @@ const FLUSH_MS = 100
 
 vi.mock('../src/api.js', () => ({
   getWsUrl: () => 'ws://localhost:8080/ws/telemetry',
+  // useWebSocket 换票流程（F-10）：测试走无票直连，保持原有单帧行为
+  isAuthenticated: () => false,
+  fetchStreamToken: async () => 'test-stream-token',
 }))
 
 /** 可控的假 WebSocket：与 telemetryHistory.test.jsx 同款机制。 */

@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -76,6 +77,23 @@ public class FlightLogArchiveService {
     /** 清单格式版本；回灌脚本按它判断兼容性。 */
     static final String FORMAT = "flight-log-archive/1";
 
+    /** JSONL 兜底归档清单格式版本。 */
+    static final String JSONL_FORMAT = "flight-log-jsonl-archive/1";
+
+    /** 归档文件命名中的 UTC 时间戳格式（与 FILE_STAMP 同口径）。 */
+    private static final DateTimeFormatter ARCHIVE_STAMP =
+            DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'");
+
+    /**
+     * 归档主体文件命名：csv.gz（DB 归档，带 UTC 时间戳）或 jsonl.gz（兜底文件归档，带日期）。
+     * 只认这两个形态，目录里的其他文件一律不清理。
+     */
+    private static final java.util.regex.Pattern CSV_ARCHIVE_FILE =
+            java.util.regex.Pattern.compile("^flight-log-archive-(\\d{8}T\\d{6}Z)(?:-\\d+)?\\.(csv\\.gz|manifest\\.json)$");
+
+    private static final java.util.regex.Pattern JSONL_ARCHIVE_FILE =
+            java.util.regex.Pattern.compile("^flight-log-jsonl-(\\d{4}-\\d{2}-\\d{2})(?:-\\d+)?\\.(jsonl\\.gz|manifest\\.json)$");
+
     /**
      * 归档查询。{@code ORDER BY id} 是必须的：id 即写入顺序，回灌时按原顺序重放；
      * 同时让调用方的"删 id<=maxId"与本次落盘范围严格对齐。
@@ -96,21 +114,34 @@ public class FlightLogArchiveService {
     private final Path archiveDir;
     private final boolean enabled;
     private final int fetchSize;
+    private final long maxRows;
     private final MeterRegistry meterRegistry;
 
     public FlightLogArchiveService(
             DataSource dataSource,
             ObjectMapper mapper,
-            @Value("${aerofleet.flightlog.archive.dir:./flight-logs/archive}") String archiveDir,
+            // 归档目录：application.properties 里默认派生自 aerofleet.flightlog.dir（
+            // ${aerofleet.flightlog.dir}/archive）。这里只读最终键、空值回落到同一派生默认——
+            // 嵌套占位符 ${a:${b}/c} 会让 check-config-keys 的 @Value 扫描识别不到读者。
+            @Value("${aerofleet.flightlog.archive.dir:}") String archiveDir,
             @Value("${aerofleet.flightlog.archive.enabled:true}") boolean enabled,
             @Value("${aerofleet.flightlog.archive.fetch-size:1000}") int fetchSize,
+            @Value("${aerofleet.flightlog.archive.max-rows:0}") long maxRows,
             @Autowired(required = false) MeterRegistry meterRegistry) {
         this.dataSource = dataSource;
         this.mapper = mapper;
-        this.archiveDir = Path.of(archiveDir);
+        this.archiveDir = (archiveDir == null || archiveDir.isBlank())
+                ? Path.of("./flight-logs/archive")
+                : Path.of(archiveDir);
         this.enabled = enabled;
         this.fetchSize = Math.max(1, fetchSize);
+        this.maxRows = Math.max(0, maxRows);
         this.meterRegistry = meterRegistry;
+    }
+
+    /** 归档目录（供保留任务写入 JSONL 兜底归档与清理过期归档文件）。 */
+    public Path getArchiveDir() {
+        return archiveDir;
     }
 
     /**
@@ -136,11 +167,13 @@ public class FlightLogArchiveService {
             return Optional.empty();
         }
         Files.createDirectories(archiveDir);
+        restrictDir(archiveDir);
 
         String base = uniqueBase();
         Path part = archiveDir.resolve(base + ".csv.gz.part");
         Path file = archiveDir.resolve(base + ".csv.gz");
         Path manifest = archiveDir.resolve(base + ".manifest.json");
+        Path manifestPart = archiveDir.resolve(base + ".manifest.json.part");
 
         MessageDigest digest = sha256();
         Stats stats;
@@ -164,11 +197,25 @@ public class FlightLogArchiveService {
             throw new IOException("归档文件校验失败：写入摘要 " + sha256 + "，回读摘要 " + recheck);
         }
 
-        Files.move(part, file, StandardCopyOption.ATOMIC_MOVE);
-
         ArchiveResult result = new ArchiveResult(
                 file, manifest, stats.rows, stats.maxId, stats.minTs, stats.maxTs, cutoff);
-        writeManifest(result, sha256);
+        // 先写清单临时文件，再依次原子改名 csv → manifest：
+        // 任何一步失败都不会留下"有文件无清单"或"清单指向不存在文件"的半成品。
+        createPrivateFile(manifestPart);
+        writeManifestTo(manifestPart, result, sha256);
+        try {
+            Files.move(part, file, StandardCopyOption.ATOMIC_MOVE);
+            try {
+                Files.move(manifestPart, manifest, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException e) {
+                Files.deleteIfExists(file);
+                throw e;
+            }
+        } catch (IOException e) {
+            Files.deleteIfExists(part);
+            Files.deleteIfExists(manifestPart);
+            throw e;
+        }
 
         if (meterRegistry != null) {
             meterRegistry.counter("aerofleet.flightlog.archive_rows").increment(stats.rows);
@@ -176,6 +223,163 @@ public class FlightLogArchiveService {
         log.info("飞行日志冷归档完成：{} 行（id {}-{}，时间 {} ~ {}）→ {}",
                 stats.rows, stats.firstId, stats.maxId, stats.minTs, stats.maxTs, file);
         return Optional.of(result);
+    }
+
+    /**
+     * 归档一份 JSONL 兜底文件（DB 写失败时唯一有数据的地方）：gzip + 清单后返回。
+     * <p>
+     * 调用方只在<b>本方法成功返回后</b>才删除原文件——归档失败抛异常，原文件保留。
+     * 清单格式 {@code flight-log-jsonl-archive/1}：与 CSV 归档不同，JSONL 是逐行 JSON，
+     * 回灌由人工/脚本按行解析，不承诺 SQL COPY 契约。
+     *
+     * @return 生成的 .jsonl.gz 路径
+     * @throws IOException 落盘或校验失败
+     */
+    public Path archiveJsonlFile(Path source) throws IOException {
+        Files.createDirectories(archiveDir);
+        restrictDir(archiveDir);
+        String day = source.getFileName().toString().replaceFirst("^flight-", "").replaceFirst("\\.jsonl$", "");
+        String base = "flight-log-jsonl-" + day;
+        int n = 1;
+        while (Files.exists(archiveDir.resolve(base + ".jsonl.gz"))
+                || Files.exists(archiveDir.resolve(base + ".manifest.json"))) {
+            base = "flight-log-jsonl-" + day + "-" + n++;
+        }
+        Path file = archiveDir.resolve(base + ".jsonl.gz");
+        Path manifest = archiveDir.resolve(base + ".manifest.json");
+        Path manifestPart = archiveDir.resolve(base + ".manifest.json.part");
+        Path part = archiveDir.resolve(base + ".jsonl.gz.part");
+
+        MessageDigest digest = sha256();
+        long rows = 0;
+        createPrivateFile(part);
+        try {
+            try (InputStream in = Files.newInputStream(source);
+                 OutputStream fos = Files.newOutputStream(part, StandardOpenOption.WRITE);
+                 DigestOutputStream dos = new DigestOutputStream(
+                         new BufferedOutputStream(fos, 1 << 16), digest);
+                 GZIPOutputStream gz = new GZIPOutputStream(dos, 1 << 16)) {
+                byte[] buf = new byte[1 << 16];
+                int read;
+                int last = -1;
+                while ((read = in.read(buf)) > 0) {
+                    gz.write(buf, 0, read);
+                    for (int i = 0; i < read; i++) {
+                        if (buf[i] == '\n') {
+                            rows++;
+                        }
+                        last = buf[i];
+                    }
+                }
+                if (last != -1 && last != '\n') {
+                    rows++;
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(part);
+            throw e;
+        }
+
+        String sha256 = HexFormat.of().formatHex(digest.digest());
+        String recheck = sha256Of(part);
+        if (!sha256.equals(recheck)) {
+            Files.deleteIfExists(part);
+            throw new IOException("JSONL 归档校验失败：写入摘要 " + sha256 + "，回读摘要 " + recheck);
+        }
+
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("format", JSONL_FORMAT);
+        m.put("file", file.getFileName().toString());
+        m.put("source", source.getFileName().toString());
+        m.put("rows", rows);
+        m.put("sha256", sha256);
+        m.put("archivedAt", ISO.format(Instant.now()));
+        createPrivateFile(manifestPart);
+        mapper.writerWithDefaultPrettyPrinter().writeValue(manifestPart.toFile(), m);
+
+        try {
+            Files.move(part, file, StandardCopyOption.ATOMIC_MOVE);
+            try {
+                Files.move(manifestPart, manifest, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException e) {
+                Files.deleteIfExists(file);
+                throw e;
+            }
+        } catch (IOException e) {
+            Files.deleteIfExists(part);
+            Files.deleteIfExists(manifestPart);
+            throw e;
+        }
+        return file;
+    }
+
+    /**
+     * 清理超过保留期的归档文件（csv.gz / jsonl.gz 与同名清单成对删除）。
+     * 只删本服务命名规则内的文件，不认识的文件一律不动。
+     *
+     * @param cutoff 早于该时刻的归档被删除
+     * @return 删除的归档主体文件数（不含 manifest）
+     */
+    public int purgeArchivesOlderThan(Instant cutoff) {
+        if (!Files.isDirectory(archiveDir)) {
+            return 0;
+        }
+        int deleted = 0;
+        try (var stream = Files.list(archiveDir)) {
+            for (Path p : stream.toList()) {
+                String name = p.getFileName().toString();
+                Instant archivedAt;
+                boolean isBody;
+                String baseName;
+                java.util.regex.Matcher csv = CSV_ARCHIVE_FILE.matcher(name);
+                java.util.regex.Matcher jsonl = JSONL_ARCHIVE_FILE.matcher(name);
+                if (csv.matches()) {
+                    try {
+                        archivedAt = java.time.LocalDateTime.parse(csv.group(1), ARCHIVE_STAMP)
+                                .toInstant(ZoneOffset.UTC);
+                    } catch (java.time.format.DateTimeParseException e) {
+                        continue;
+                    }
+                    isBody = csv.group(2).equals("csv.gz");
+                    baseName = name.substring(0, name.length() - csv.group(2).length() - 1);
+                } else if (jsonl.matches()) {
+                    try {
+                        archivedAt = java.time.LocalDate.parse(jsonl.group(1))
+                                .atStartOfDay(ZoneOffset.UTC).toInstant();
+                    } catch (java.time.format.DateTimeParseException e) {
+                        continue;
+                    }
+                    isBody = jsonl.group(2).equals("jsonl.gz");
+                    baseName = name.substring(0, name.length() - jsonl.group(2).length() - 1);
+                } else {
+                    continue;
+                }
+                if (!archivedAt.isBefore(cutoff)) {
+                    continue;
+                }
+                if (isBody) {
+                    // 先删主体，再删同名清单；主体删失败则保留清单避免半删
+                    try {
+                        if (Files.deleteIfExists(p)) {
+                            deleted++;
+                            Files.deleteIfExists(archiveDir.resolve(baseName + ".manifest.json"));
+                        }
+                    } catch (IOException e) {
+                        log.warn("清理过期归档失败: {} ({})", p, e.getMessage());
+                    }
+                } else {
+                    // 孤儿清单（主体已不在）：直接清掉
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (IOException e) {
+                        log.warn("清理过期归档清单失败: {} ({})", p, e.getMessage());
+                    }
+                }
+            }
+        } catch (IOException e) {
+            log.warn("归档目录不可读，跳过归档清理: {} ({})", archiveDir, e.getMessage());
+        }
+        return deleted;
     }
 
     /**
@@ -190,7 +394,9 @@ public class FlightLogArchiveService {
         String base = "flight-log-archive-" + stamp;
         int n = 1;
         while (Files.exists(archiveDir.resolve(base + ".csv.gz"))
-                || Files.exists(archiveDir.resolve(base + ".csv.gz.part"))) {
+                || Files.exists(archiveDir.resolve(base + ".csv.gz.part"))
+                || Files.exists(archiveDir.resolve(base + ".manifest.json"))
+                || Files.exists(archiveDir.resolve(base + ".manifest.json.part"))) {
             base = "flight-log-archive-" + stamp + "-" + n++;
         }
         return base;
@@ -198,17 +404,25 @@ public class FlightLogArchiveService {
 
     private Stats writeCsv(Instant cutoff, Path target, MessageDigest digest) throws IOException {
         Stats stats = new Stats();
+        // 单轮上限（maxRows>0）：首次归档面对历史积压时只导出至多 N 行，
+        // 剩余行下一轮继续；maxRows<=0 保持不限量的旧行为。
+        String sql = maxRows > 0 ? SELECT_SQL + " LIMIT ?" : SELECT_SQL;
+        // 先以 0600 建文件再打开写入（CREATE_NEW 建出的文件权限是 0644，
+        // 归档含全租户航迹与 text 字段，不能对同机其他用户可读）。
+        createPrivateFile(target);
         try (Connection c = dataSource.getConnection()) {
             boolean autoCommit = c.getAutoCommit();
             // PostgreSQL 只有在 autocommit=false 时才按 fetchSize 流式返回游标；
             // autocommit=true 会把整结果集拉进内存——千万行归档会直接把堆打爆。
             c.setAutoCommit(false);
-            try (PreparedStatement ps = c.prepareStatement(SELECT_SQL)) {
+            try (PreparedStatement ps = c.prepareStatement(sql)) {
                 ps.setFetchSize(fetchSize);
                 ps.setTimestamp(1, Timestamp.from(cutoff));
+                if (maxRows > 0) {
+                    ps.setLong(2, maxRows);
+                }
                 try (ResultSet rs = ps.executeQuery();
-                     OutputStream fos = Files.newOutputStream(target,
-                             StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                     OutputStream fos = Files.newOutputStream(target, StandardOpenOption.WRITE);
                      DigestOutputStream dos = new DigestOutputStream(
                              new BufferedOutputStream(fos, 1 << 16), digest);
                      GZIPOutputStream gz = new GZIPOutputStream(dos, 1 << 16);
@@ -217,7 +431,16 @@ public class FlightLogArchiveService {
                     csv.row(COLUMNS);
                     while (rs.next()) {
                         long id = rs.getLong(1);
-                        Instant ts = rs.getTimestamp(2).toInstant();
+                        Timestamp rawTs = rs.getTimestamp(2);
+                        if (rawTs == null) {
+                            // WHERE timestamp < ? 在 SQL 语义下不会选出 NULL（NULL 比较为 unknown），
+                            // 真出现说明数据或谓词异常。这里只跳过并告警：若抛错，一行坏数据会让
+                            // 归档永久失败、过期行永远删不掉（可用性风险）。该行不计入 stats，
+                            // 也不会被 deleteArchived 的 timestamp < cutoff 谓词删掉——留在库里待人工处理。
+                            log.warn("flight_log id={} 的 timestamp 为 NULL，跳过归档（该行不会被删除）", id);
+                            continue;
+                        }
+                        Instant ts = rawTs.toInstant();
                         csv.row(new Object[]{
                                 id,
                                 ISO.format(ts),
@@ -251,7 +474,7 @@ public class FlightLogArchiveService {
         return stats;
     }
 
-    private void writeManifest(ArchiveResult r, String sha256) throws IOException {
+    private void writeManifestTo(Path target, ArchiveResult r, String sha256) throws IOException {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("format", FORMAT);
         m.put("file", r.file().getFileName().toString());
@@ -263,7 +486,7 @@ public class FlightLogArchiveService {
         m.put("sha256", sha256);
         m.put("columns", COLUMNS);
         m.put("archivedAt", ISO.format(Instant.now()));
-        mapper.writerWithDefaultPrettyPrinter().writeValue(r.manifest().toFile(), m);
+        mapper.writerWithDefaultPrettyPrinter().writeValue(target.toFile(), m);
     }
 
     private static String sha256Of(Path p) throws IOException {
@@ -276,6 +499,36 @@ public class FlightLogArchiveService {
             }
         }
         return HexFormat.of().formatHex(md.digest());
+    }
+
+    /**
+     * 归档目录权限收紧到 0700（仅属主可读写进入）。
+     * <p>
+     * 安全审计 F-08：归档里是<b>全租户</b>的航迹与 {@code text} 字段，默认 0755 意味着
+     * 同机其他本地用户或误配的卷挂载都能直接读。尽力而为：非 POSIX 文件系统（Windows）
+     * 或目录属主不是本进程（如 k8s 挂载卷由 root/fsGroup 创建）时忽略并留 debug 日志，
+     * 不能因为权限加固失败而让归档任务整个停摆。
+     */
+    private static void restrictDir(Path dir) {
+        try {
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
+        } catch (UnsupportedOperationException | IOException e) {
+            log.debug("归档目录权限未收紧（非 POSIX 或非属主）: {} ({})", dir, e.getMessage());
+        }
+    }
+
+    /**
+     * 以 0600 权限创建一个新文件（仅属主可读写）。非 POSIX 平台退化为普通建文件。
+     *
+     * @throws java.nio.file.FileAlreadyExistsException 目标已存在（不覆盖，fail-closed）
+     */
+    private static void createPrivateFile(Path p) throws IOException {
+        try {
+            Files.createFile(p, PosixFilePermissions.asFileAttribute(
+                    PosixFilePermissions.fromString("rw-------")));
+        } catch (UnsupportedOperationException e) {
+            Files.createFile(p);
+        }
     }
 
     private static MessageDigest sha256() {

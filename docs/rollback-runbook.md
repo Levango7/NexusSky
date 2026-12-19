@@ -278,7 +278,8 @@ kubectl -n nexussky exec "$POD" -- \
 4. PG15 实测限制：分区索引必须建在**分区自己身上**（父表索引的子索引既不能
    `ALTER INDEX ... DETACH PARTITION`，也不能单 `DROP INDEX`，报
    `cannot drop index ... because index <父索引> requires it`）。蓝图里的
-   `ensure_flight_log_partition()` 已改成逐分区建 3 个索引；若库里已有父表索引，
+   `ensure_flight_log_partition()` 已改成逐分区建 4 个索引（去重 / 租户时间窗 / 按机 /
+   `(timestamp)` 归档裁剪，全检 #18）；若库里已有父表索引，
    先 `DROP INDEX` 父索引再逐分区 `promote`。
 5. 切换时**不要重命名 IDENTITY 序列**：新表序列仍叫 `flight_log_p_id_seq`，与旧表并存；
    改名会和旧表的 `flight_log_id_seq` 撞名（演练实测报错 `relation already exists`）。
@@ -311,6 +312,15 @@ COMMIT;
 INSERT INTO flight_log (timestamp,type,sysid,tenant_id,task_id,seq)
 VALUES (now(),'telemetry',1,1,'post-cutover',99999999) RETURNING id;
 ```
+
+**切换后必做（QA M2）：打开分区自动维护。** Helm 默认
+`database.partitioning.enabled: false`（切换前对非分区表跑 `ensure` 会去建 `flight_log_p`，
+所以默认关着）。切换完成后立刻改为 `true` 并 `helm upgrade`：CronJob 每天幂等执行
+`ensure_flight_log_partitions(lookaheadMonths)` 补建未来 3 个月分区（`advisory lock` 串行化，
+多副本安全）。**不打开不会立刻报错**，但下个月没有分区时当月写入会直接失败
+（`no partition of relation "flight_log" found for row`），应用侧整批降级写 JSONL 且接口仍 200，
+唯一信号是 `aerofleet_flightlog_write_errors_total{reason="no-partition"}` 与
+`FlightLogWriteFailing` 告警；手工兜底：`SELECT ensure_flight_log_partitions(3);`。
 
 ### 10.3 回滚（观察期内发现问题）
 
@@ -482,3 +492,40 @@ SELECT promote_flight_log_partition('flight_log_2026_05');
 `promote` 三个索引全部回补；降级前后 `count=20000` 不变。V51 在带 V42 索引的表上执行后，
 只剩 `flight_log_pkey` / `idx_flight_log_tenant_time` / `uq_flight_log_tenant_sysid_seq`。
 
+
+---
+
+## 12. V51 租户索引迁移窗口（大表必读，2026-12-15 上线前全检 P0-2）
+
+**问题**：`V51__flight_log_tenant_time_index.sql` 在 `flight_log` 上执行**非并发**
+`CREATE INDEX` 与 `DROP INDEX`。PG 普通 `CREATE INDEX` 持 SHARE 锁——阻塞 INSERT/UPDATE/DELETE；
+500 GB / 22.8 亿行目标下可能数十分钟，超过 Pod 启动探针预算（Helm 已由 120s 抬到 360s，
+见 `values.yaml` `cloudBackend.startupFailureThreshold`）。超时被 kubelet 杀 → Flyway 事务回滚
+→ 下次启动重来 → `CrashLoopBackOff`；期间旧 Pod 的 flight_log 写入会整批降级 JSONL。
+
+**为什么不能直接把 V51 改成 CONCURRENTLY**：`CONCURRENTLY` 不能在事务块内执行，且
+`MissionPlanPersistenceTest` 在 H2 上跑全量迁移（H2 不支持该语法）。所以 SQL 本体保持不变。
+
+**处置（表规模 > ~1000 万行时，发布前在维护窗口执行；幂等，可重复跑）**：
+
+```sql
+-- 1) 并发建新索引（不阻塞写入；失败会留下 INVALID 索引，需 DROP 后重试）
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_flight_log_tenant_time
+    ON flight_log (tenant_id, timestamp);
+
+-- 2) 确认新索引 valid 后再并发删旧索引
+SELECT c.relname, i.indisvalid
+FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+WHERE i.indrelid = 'flight_log'::regclass;
+
+DROP INDEX CONCURRENTLY IF EXISTS idx_flight_log_tenant_task_time;
+```
+
+之后部署新版本：Flyway 执行 V51 时两条语句都是 `IF [NOT] EXISTS`，自然 no-op。
+
+**若已切分区表（见 §10）**：V51 建的 `(tenant_id, timestamp)` 会成为父表索引，子索引不能单独
+`DROP`（`demote_flight_log_partition` 会报 `cannot drop index ... requires it`）。
+切换步骤必须**先 `DROP INDEX` 父索引**（`DROP INDEX CONCURRENTLY IF EXISTS idx_flight_log_tenant_time;`），
+再逐分区 `promote_flight_log_partition(<分区>)` 建回 `_tenant_time` 子索引。
+
+**回滚**：纯索引变更，回滚 = 重建旧索引 `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_flight_log_tenant_task_time ON flight_log (tenant_id, task_id, timestamp);` 再删新索引。不动行数据。

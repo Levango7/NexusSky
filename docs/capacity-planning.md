@@ -74,9 +74,22 @@
 
 **冷数据外置（已实现，2026-12-15 实测）**：`FlightLogArchiveService` 在保留任务删除前，把
 `timestamp < cutoff` 的行流式导出成 CSV.gz + 清单（sha256、行数、时间范围、列名、maxId）；
-`FlightLogRetentionJob` 只有在校验通过且 `countByTimestampBefore == 归档行数` 时才按
-`id <= maxId AND timestamp < cutoff` 范围删除——归档失败、行数不符、删除异常一律**不删**
-（fail-closed），不再有"删完才发现没备份"的窗口。
+`FlightLogRetentionJob` 只有在校验通过且同范围行数核对一致（`countArchivedRange`：
+`id <= maxId AND timestamp < cutoff` == 归档行数，单轮有 `archive.max-rows` 上限时只核对该范围）
+时才在同一 REPEATABLE READ 事务内按 `id <= maxId AND timestamp < cutoff` 删除——归档失败、
+行数不符、删除异常一律**不删**（fail-closed），不再有"删完才发现没备份"的窗口。
+
+归档文件保留 `archive.retention-days`（默认 365 天）后由同一任务清理；JSONL 兜底文件在删除前
+也先 gzip 进归档目录并写清单（失败则保留原文件）。归档文件/目录权限收紧为 0600/0700（仅属主可读，
+非 POSIX 平台忽略）。归档为**全租户单一 CSV**（清单 `columns` 固定 19 列、sha256 自校验）：
+访问控制依赖目录权限与存储卷 ACL，按租户分片 / 静态加密会改变清单与回灌契约，尚未实现。
+
+**分区形态的 `(timestamp)` 索引**：`ensure_flight_log_partition` / `promote_flight_log_partition`
+在每个分区上另建 `(timestamp)` 索引（`<分区>_timestamp`），供归档 `WHERE timestamp < ?` 与保留
+计数在"跨 cutoff 的边界月分区"上做范围扫描，避免每晚重扫该分区整月新数据；冷分区（整分区都
+早于 cutoff）由 `demote_flight_log_partition` 随其它二级索引一并删除——全分区导出本来就要顺序
+扫描。上表 235 B/行 是**非分区单表**（3 个二级索引）实测值，未含该索引；分区形态加它后索引
+体积预计上升个位数百分比（未实测，待补）。
 
 PG 15.19 实测 986,953 行（19 列，`ORDER BY id` 流式游标，fetch 1000）：
 

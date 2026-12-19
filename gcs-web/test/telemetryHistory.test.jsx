@@ -24,6 +24,9 @@ function emitAndFlush(ws, payloads) {
 // 避免测试去碰 sessionStorage / fetch。
 vi.mock('../src/api.js', () => ({
   getWsUrl: () => 'ws://localhost:8080/ws/telemetry',
+  // useWebSocket 换票流程（F-10）：测试走无票直连，保持原有单帧行为
+  isAuthenticated: () => false,
+  fetchStreamToken: async () => 'test-stream-token',
 }))
 
 /** 可控的假 WebSocket：记录实例，测试用 emit() 往 onmessage 灌数据 */

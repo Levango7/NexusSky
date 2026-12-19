@@ -713,3 +713,22 @@ CI 642 = 635+7）⇒ 是同一个变异体在两次运行里从"被杀掉"翻成
 而是把 CI 那次真值单独记进基线的 `ciObserved`（连 `runId` / `headSha` / 来源 job，可复核），
 门禁打印存活数时改与 `ciObserved` 对账——"22↔23"于是从一条每次都出现的假噪音，
 变成**只有真漂移才会亮**的账（仍不判红，但明写"别长期挂着"）。
+
+
+## 2026-12-19 的第六轮补记：security 棘轮触发与收口
+
+#432/#434/#435 向 security 包新增 82 个变异体（total 791→873，其中 44 个无测试覆盖），
+首轮实测分数 0.9473 < 棘轮 0.95，CI 门禁红。收口：给 AdminBootstrapRunner 补 3 个断言方向
+（tenant-id>0 原样写入 + 日志「全局管理员」标注的有/无双向断言），killed 701→704。
+
+rebase 到 #436 后 noCoverage 133→132：一个原未覆盖变异体（ApiKeyLastUsedTracker.safeFlush
+L90 删除 flush() 调用）进入覆盖但存活。**定性无害留档**（与第五轮同款判据）：safeFlush 本身
+就是吞异常保调度存活的兜底（scheduleWithFixedDelay 的任务抛异常会终止后续调度），删除
+flush() 调用的最坏影响是异常时少一条 warn 日志，数据面行为（下个周期重试）不变。钉死它
+只能靠让 flush() 必抛的佯装断言，不做。**（后续：rebase 到 #437 后，该线新增的
+ApiKeyLastUsedTracker 相关测试恰好覆盖到这条路径并把它杀掉，survived 35→34，
+留档条目作废，无需佯装断言。）**
+
+实测（#437 后复测）：873 total / 704 killed / 34 survived / 133 noCoverage / 2 timedOut，
+分数 0.9514 ≥ 棘轮 0.95，强度 0.9539。noCoverage 132→133：#437 的 DTO 化让另一个
+变异体失去覆盖（分数仍升，棘轮不红；记账如实）。

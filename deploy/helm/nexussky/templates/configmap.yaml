@@ -68,6 +68,10 @@ data:
   MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE: "livenessState"
   # 飞行日志目录：必须与 Deployment 的 flight-logs 卷 mountPath 一致（/app/logs）
   AEROFLEET_FLIGHTLOG_DIR: "/app/logs"
+  # 冷归档目录：必须在可写持久卷内（readOnlyRootFilesystem=true 时默认的
+  # ./flight-logs/archive 解析到 /app/flight-logs/archive 会 EROFS，归档每晚必失败、
+  # 保留清理静默失效）。放在 /app/logs 卷内，与 JSONL 共享同一 PVC。
+  AEROFLEET_FLIGHTLOG_ARCHIVE_DIR: "/app/logs/archive"
   # ===== MAVLink 发现 + vision truth（非 host 部署接线）=====
   # 后端主动把 GCS 心跳发到 drone-sim:14540（默认 127.0.0.1 在 Pod 网络下到不了独立 sim），
   # sim 收到后学会回程，遥测/命令链路在 Pod 网络内自动双向打通。

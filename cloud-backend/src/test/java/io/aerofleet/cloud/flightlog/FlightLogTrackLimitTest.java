@@ -99,17 +99,34 @@ class FlightLogTrackLimitTest {
     }
 
     @Test
-    @DisplayName("DB 默认（limit 省略/0）：仍走全天查询，行为不变")
+    @DisplayName("DB 默认（limit 省略/0）：仍走全天查询（租户谓词下推），行为不变")
     void dbDefaultKeepsWholeDay() throws Exception {
         FlightLogRepository repo = mock(FlightLogRepository.class);
-        when(repo.findByTypeAndSysidAndTimestampBetweenOrderByTimestampAscIdAsc(
-                eq("telemetry"), eq(9), any(), any()))
-                .thenReturn(List.of(row(9, 30.0, null), row(9, 31.0, null), row(9, 32.0, null)));
+        when(repo.findTrackAsc(eq("telemetry"), eq(9), any(), any(), eq(7)))
+                .thenReturn(List.of(row(9, 30.0, 7), row(9, 31.0, 7), row(9, 32.0, 7)));
 
+        TenantContext.setTenantId(7);
         List<TrackPoint> out = dbService(repo).trackFor(LocalDate.of(2026, 10, 31), 9);
 
         assertThat(out).extracting(p -> p.lat).containsExactly(30.0, 31.0, 32.0);
+        // 租户谓词必须下推 SQL（全检 #35）：不再用不带租户条件的派生方法整表拉回内存过滤
+        verify(repo).findTrackAsc(eq("telemetry"), eq(9), any(), any(), eq(7));
+        verify(repo, never())
+                .findByTypeAndSysidAndTimestampBetweenOrderByTimestampAscIdAsc(any(), eq(9), any(), any());
         verify(repo, never()).findNewestFirst(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("DB 默认（全局管理员，tenantId=null）：租户参数传 null，返回全量")
+    void dbDefaultGlobalAdminPassesNullTenant() throws Exception {
+        FlightLogRepository repo = mock(FlightLogRepository.class);
+        when(repo.findTrackAsc(eq("telemetry"), eq(9), any(), any(), eq(null)))
+                .thenReturn(List.of(row(9, 30.0, null), row(9, 31.0, 5)));
+
+        List<TrackPoint> out = dbService(repo).trackFor(LocalDate.of(2026, 10, 31), 9);
+
+        assertThat(out).extracting(p -> p.lat).containsExactly(30.0, 31.0);
+        verify(repo).findTrackAsc(eq("telemetry"), eq(9), any(), any(), eq(null));
     }
 
     @Test

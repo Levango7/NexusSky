@@ -369,8 +369,8 @@ class TenantControllerTest {
     }
 
     @Test
-    @DisplayName("deleteTenant 删除其他租户（非自己所属）正常返回 204")
-    void deleteTenant_otherTenant_returns204() {
+    @DisplayName("deleteTenant：租户 ADMIN 删他租户被收敛为 404（F-02）")
+    void deleteTenant_otherTenant_asTenantAdmin_returns404() {
         TenantEntity tenant = new TenantEntity(2, "租户B", "CODE_B", true, Instant.now());
         when(tenantRepository.findById(2)).thenReturn(Optional.of(tenant));
         when(userRepository.findByTenantId(2)).thenReturn(List.of());
@@ -378,6 +378,47 @@ class TenantControllerTest {
 
         ResponseEntity<?> resp = controller.deleteTenant(2, new MockHttpServletRequest());
 
+        assertThat(resp.getStatusCode().value()).isEqualTo(404);
+        verify(tenantRepository, org.mockito.Mockito.never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("deleteTenant：全局管理员（无租户域）可删他租户返回 204")
+    void deleteTenant_otherTenant_asGlobalAdmin_returns204() {
+        TenantEntity tenant = new TenantEntity(2, "租户B", "CODE_B", true, Instant.now());
+        when(tenantRepository.findById(2)).thenReturn(Optional.of(tenant));
+        when(userRepository.findByTenantId(2)).thenReturn(List.of());
+
+        ResponseEntity<?> resp = controller.deleteTenant(2, new MockHttpServletRequest());
+
         assertThat(resp.getStatusCode().value()).isEqualTo(204);
+    }
+
+    @Test
+    @DisplayName("listTenants：租户 ADMIN 只看到自己所属租户（F-02）")
+    void listTenants_tenantAdminSeesOwnTenantOnly() {
+        TenantEntity own = new TenantEntity(1, "租户A", "CODE_A", true, Instant.now());
+        when(tenantRepository.findById(1)).thenReturn(Optional.of(own));
+        TenantContext.setTenantId(1);
+
+        ResponseEntity<List<Map<String, Object>>> resp = controller.listTenants(null);
+
+        assertThat(resp.getBody()).hasSize(1);
+        assertThat(resp.getBody().get(0).get("code")).isEqualTo("CODE_A");
+        verify(tenantRepository, org.mockito.Mockito.never()).findAll();
+    }
+
+    @Test
+    @DisplayName("createTenant：租户 ADMIN 不能新建租户（403）")
+    void createTenant_asTenantAdmin_returns403() {
+        TenantContext.setTenantId(1);
+        TenantRequest request = new TenantRequest();
+        request.setName("新租户");
+        request.setCode("NEW");
+
+        ResponseEntity<?> resp = controller.createTenant(request);
+
+        assertThat(resp.getStatusCode().value()).isEqualTo(403);
+        verify(tenantRepository, org.mockito.Mockito.never()).save(any());
     }
 }
