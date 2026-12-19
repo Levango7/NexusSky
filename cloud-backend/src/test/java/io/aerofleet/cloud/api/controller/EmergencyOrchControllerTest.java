@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.ResponseEntity;
 
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -32,15 +31,9 @@ class EmergencyOrchControllerTest {
         controller = new EmergencyOrchController(service);
     }
 
-    private static Map<String, Object> startBody(int scenarioType, int centerLat, int centerLon,
-                                                 int radius, List<Integer> droneIds) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("scenarioType", scenarioType);
-        body.put("centerLat", centerLat);
-        body.put("centerLon", centerLon);
-        body.put("radius", radius);
-        body.put("droneIds", droneIds);
-        return body;
+    private static EmergencyOrchRequests.Start startBody(int scenarioType, int centerLat, int centerLon,
+                                                         int radius, List<Integer> droneIds) {
+        return new EmergencyOrchRequests.Start(scenarioType, centerLat, centerLon, radius, droneIds);
     }
 
     @Test
@@ -118,11 +111,8 @@ class EmergencyOrchControllerTest {
     @Test
     @DisplayName("POST /scenarios/0/start 返回 planId 与 RUNNING 状态")
     void startScenarioReturnsPlanId() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("centerLat", 399000000);
-        body.put("centerLon", 1163000000);
-        body.put("radius", 5000);
-        body.put("droneIds", List.of(1, 2, 3));
+        EmergencyOrchRequests.Start body = new EmergencyOrchRequests.Start(
+                null, 399000000, 1163000000, 5000, List.of(1, 2, 3));
 
         ResponseEntity<Map<String, Object>> resp = controller.startScenario(0, body);
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
@@ -135,7 +125,8 @@ class EmergencyOrchControllerTest {
     @Test
     @DisplayName("POST /scenarios/{type}/start 不存在的类型返回 404")
     void startScenarioReturns404ForUnknownType() {
-        ResponseEntity<Map<String, Object>> resp = controller.startScenario(99, new LinkedHashMap<>());
+        ResponseEntity<Map<String, Object>> resp = controller.startScenario(99,
+                new EmergencyOrchRequests.Start(null, null, null, null, null));
         assertThat(resp.getStatusCode().value()).isEqualTo(404);
     }
 
@@ -175,10 +166,9 @@ class EmergencyOrchControllerTest {
     @DisplayName("POST /orch/{planId}/replan 返回新 planId")
     void replanReturnsNewPlanId() {
         long planId = service.start(0, 399000000, 1163000000, 5000, List.of(1, 2));
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("reason", "drone lost");
 
-        ResponseEntity<Map<String, Object>> resp = controller.replan(planId, body);
+        ResponseEntity<Map<String, Object>> resp = controller.replan(planId,
+                new EmergencyOrchRequests.Replan("drone lost"));
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
         Map<String, Object> result = resp.getBody();
         assertThat(result).isNotNull();
@@ -191,12 +181,9 @@ class EmergencyOrchControllerTest {
     @DisplayName("POST /orch/{planId}/priority 调整优先级返回结果")
     void adjustPriorityReturnsResult() {
         long planId = service.start(0, 399000000, 1163000000, 5000, List.of(1, 2));
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("taskId", 67890);
-        body.put("priority", 1);
-        body.put("reason", "search rescue");
 
-        ResponseEntity<Map<String, Object>> resp = controller.adjustPriority(planId, body);
+        ResponseEntity<Map<String, Object>> resp = controller.adjustPriority(planId,
+                new EmergencyOrchRequests.AdjustPriority(67890L, 1, "search rescue"));
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
         Map<String, Object> result = resp.getBody();
         assertThat(result).isNotNull();

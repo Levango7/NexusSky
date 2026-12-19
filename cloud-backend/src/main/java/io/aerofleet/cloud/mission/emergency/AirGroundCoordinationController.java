@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -21,8 +22,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-
-import static io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException;
 
 /**
  * 空地协同指挥 REST 端点（空地协同六阶段指挥流程）。
@@ -103,8 +102,9 @@ public class AirGroundCoordinationController {
     })
     @PostMapping("/recon")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> triggerRecon(@RequestBody Map<String, Object> body) {
-        AlarmEvent event = parseAlarmEvent(body);
+    public ResponseEntity<Map<String, Object>> triggerRecon(
+            @Valid @RequestBody AirGroundRequests.Recon req) {
+        AlarmEvent event = toAlarmEvent(req);
         long planId = coordinationService.triggerReconFromAlarm(event);
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -147,8 +147,9 @@ public class AirGroundCoordinationController {
     })
     @PostMapping("/ptz-track")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> triggerPtzTrack(@RequestBody Map<String, Object> body) {
-        GeoTarget target = parseGeoTarget(body);
+    public ResponseEntity<Map<String, Object>> triggerPtzTrack(
+            @Valid @RequestBody AirGroundRequests.PtzTrack req) {
+        GeoTarget target = toGeoTarget(req);
         String trackResult = coordinationService.triggerPtzTracking(target);
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -183,11 +184,9 @@ public class AirGroundCoordinationController {
     })
     @PostMapping("/start")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> startCoordination(@RequestBody Map<String, Object> body) {
-        String alarmEventId = str(body, "alarmEventId", "");
-        if (alarmEventId.isBlank()) {
-            throw new BadRequestException("alarmEventId is required");
-        }
+    public ResponseEntity<Map<String, Object>> startCoordination(
+            @Valid @RequestBody AirGroundRequests.Start req) {
+        String alarmEventId = req.alarmEventId();
 
         AirGroundCoordinationService.CoordinationRecord record =
                 coordinationService.startAirGroundCoordination(alarmEventId);
@@ -308,55 +307,43 @@ public class AirGroundCoordinationController {
     // 请求解析与响应转换辅助
     // =====================================================================
 
-    /** 从请求 body 解析 AlarmEvent。 */
-    private static AlarmEvent parseAlarmEvent(Map<String, Object> body) {
+    /** 从请求 DTO 构造 AlarmEvent。 */
+    private static AlarmEvent toAlarmEvent(AirGroundRequests.Recon req) {
         // 事件 id 优先用调用方给的：前端触发侦察时传的是**真实告警 id**，
         // 自己生成 UUID 会让"告警 → 侦察计划"对不上号（联动引擎按 id 关联）。
         // 没给（或给了空白）才自己生成。
-        String providedId = str(body, "eventId", "");
+        String providedId = req.eventId();
         String eventId = (providedId == null || providedId.isBlank())
                 ? java.util.UUID.randomUUID().toString()
                 : providedId;
-        String sourceDeviceId = str(body, "sourceDeviceId", "");
-        String sourceDeviceName = str(body, "sourceDeviceName", "");
-        AlarmEvent.EventType eventType = AlarmEvent.parseEventType(str(body, "eventType", "CUSTOM"));
-        AlarmEvent.Severity severity = AlarmEvent.Severity.fromString(str(body, "severity", "WARN"));
-        String description = str(body, "description", "");
-        double lat = numDouble(body, "lat", 0);
-        double lon = numDouble(body, "lon", 0);
-        double alt = numDouble(body, "alt", 0);
-        long timestampMs = numLong(body, "timestampMs", System.currentTimeMillis());
-
-        // 地理坐标范围校验
-        if (lat < -90 || lat > 90) {
-            throw new BadRequestException("lat must be in [-90, 90], got: " + lat);
-        }
-        if (lon < -180 || lon > 180) {
-            throw new BadRequestException("lon must be in [-180, 180], got: " + lon);
-        }
+        String sourceDeviceId = orDefault(req.sourceDeviceId(), "");
+        String sourceDeviceName = orDefault(req.sourceDeviceName(), "");
+        AlarmEvent.EventType eventType = AlarmEvent.parseEventType(orDefault(req.eventType(), "CUSTOM"));
+        AlarmEvent.Severity severity = AlarmEvent.Severity.fromString(orDefault(req.severity(), "WARN"));
+        String description = orDefault(req.description(), "");
+        double lat = req.lat() == null ? 0 : req.lat();
+        double lon = req.lon() == null ? 0 : req.lon();
+        double alt = req.alt() == null ? 0 : req.alt();
+        long timestampMs = req.timestampMs() == null ? System.currentTimeMillis() : req.timestampMs();
 
         return new AlarmEvent(eventId, sourceDeviceId, sourceDeviceName,
                 eventType, severity, description, lat, lon, alt, timestampMs, false);
     }
 
-    /** 从请求 body 解析 GeoTarget。 */
-    private static GeoTarget parseGeoTarget(Map<String, Object> body) {
-        double lat = numDouble(body, "lat", 0);
-        double lon = numDouble(body, "lon", 0);
-        double alt = numDouble(body, "alt", 0);
-        GeoTarget.TargetType targetType = parseTargetType(str(body, "targetType", "UNKNOWN"));
-        double confidence = numDouble(body, "confidence", 0);
-        int sourceSysid = numInt(body, "sourceSysid", 0);
-
-        // 地理坐标范围校验
-        if (lat < -90 || lat > 90) {
-            throw new BadRequestException("lat must be in [-90, 90], got: " + lat);
-        }
-        if (lon < -180 || lon > 180) {
-            throw new BadRequestException("lon must be in [-180, 180], got: " + lon);
-        }
+    /** 从请求 DTO 构造 GeoTarget。 */
+    private static GeoTarget toGeoTarget(AirGroundRequests.PtzTrack req) {
+        double lat = req.lat() == null ? 0 : req.lat();
+        double lon = req.lon() == null ? 0 : req.lon();
+        double alt = req.alt() == null ? 0 : req.alt();
+        GeoTarget.TargetType targetType = parseTargetType(req.targetType());
+        double confidence = req.confidence() == null ? 0 : req.confidence();
+        int sourceSysid = req.sourceSysid() == null ? 0 : req.sourceSysid();
 
         return new GeoTarget(lat, lon, alt, targetType, confidence, sourceSysid);
+    }
+
+    private static String orDefault(String value, String def) {
+        return value == null ? def : value;
     }
 
     /** 解析目标类型字符串。 */
@@ -481,47 +468,5 @@ public class AirGroundCoordinationController {
         m.put("coverageRate", mesh.coverageRate);
         m.put("relayNodes", new ArrayList<>(mesh.getRelayNodes()));
         return m;
-    }
-
-    // =====================================================================
-    // 通用请求解析辅助（与项目其他 Controller 一致）
-    // =====================================================================
-
-    private static String str(Map<String, Object> body, String key, String def) {
-        Object v = body.get(key);
-        return v == null ? def : v.toString();
-    }
-
-    private static int numInt(Map<String, Object> body, String key, int def) {
-        Object v = body.get(key);
-        if (v == null) return def;
-        if (v instanceof Number) return ((Number) v).intValue();
-        try {
-            return Integer.parseInt(v.toString());
-        } catch (NumberFormatException e) {
-            throw new BadRequestException("field '" + key + "' is not a valid integer: " + v);
-        }
-    }
-
-    private static long numLong(Map<String, Object> body, String key, long def) {
-        Object v = body.get(key);
-        if (v == null) return def;
-        if (v instanceof Number) return ((Number) v).longValue();
-        try {
-            return Long.parseLong(v.toString());
-        } catch (NumberFormatException e) {
-            throw new BadRequestException("field '" + key + "' is not a valid long: " + v);
-        }
-    }
-
-    private static double numDouble(Map<String, Object> body, String key, double def) {
-        Object v = body.get(key);
-        if (v == null) return def;
-        if (v instanceof Number) return ((Number) v).doubleValue();
-        try {
-            return Double.parseDouble(v.toString());
-        } catch (NumberFormatException e) {
-            throw new BadRequestException("field '" + key + "' is not a valid double: " + v);
-        }
     }
 }
