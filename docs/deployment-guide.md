@@ -317,6 +317,16 @@ flight-logs/2026-09-17.jsonl
 
 ### 6.2 数据库
 
+**形态选型（自建 PG，不用 Neon serverless）**：生产数据库采用与后端同机/同 VPC 的
+自建 PostgreSQL（试用机 `deploy/tencent-trial` 已是此形态：应用与 PG 容器同源），
+**不采用 Neon serverless**。理由：① 跨公网到 Neon 的网络往返会显著放大 Hibernate
+多轮请求与遥测批量写入的延迟，同机/同 VPC <1ms；② 全链路备份恢复 runbook、分区切换
+演练、容量实测都是针对 vanilla PG 直接执行的，自建即拿即用（Neon serverless 需改用其
+branch/PITR 方案，且自动休眠可能在维护窗口中途挂起）；③ Neon pooled proxy 解决的是
+连接churn，对长驻 Spring Boot + 固定 Hikari 池无收益，反而引入 transaction-mode 下
+prepared statement 的兼容风险；④ 低空经济数据未来大概率需境内留存，Neon 无国内 region。
+代价：备份/PITR、补丁、监控自管（起步 `pg_dump` + 云盘快照即可，见下）。
+
 **备份对象**：PostgreSQL 全量逻辑备份（`pg_dump -Fc -Z6`，自定义格式 + zlib 压缩），
 一个 dump 即可还原完整 schema 与数据。镜像/配置/密钥不在此范围内（它们进版本库或密钥管理器）。
 
