@@ -44,7 +44,7 @@ class EnvOverrideControllerTest {
                 .thenReturn(0);
 
         Map<String, Object> resp = controller.setWind(3,
-                Map.of("speedMps", 8.5, "directionDeg", 270));
+                new EnvOverrideRequests.Wind(8.5, 270.0));
 
         assertThat(resp.get("status")).isEqualTo("ok");
         verify(commands).command(3, MavEnums.MAV_CMD_NEXUS_ENV_SET_WIND,
@@ -54,11 +54,11 @@ class EnvOverrideControllerTest {
     @Test
     @DisplayName("风场覆写：风速超界/风向越界/缺字段返回 400")
     void setWindRejectsInvalidInput() {
-        assertThatThrownBy(() -> controller.setWind(3, Map.of("speedMps", 51, "directionDeg", 0)))
+        assertThatThrownBy(() -> controller.setWind(3, new EnvOverrideRequests.Wind(51.0, 0.0)))
                 .isInstanceOf(BadRequestException.class);
-        assertThatThrownBy(() -> controller.setWind(3, Map.of("speedMps", 5, "directionDeg", 360)))
+        assertThatThrownBy(() -> controller.setWind(3, new EnvOverrideRequests.Wind(5.0, 360.0)))
                 .isInstanceOf(BadRequestException.class);
-        assertThatThrownBy(() -> controller.setWind(3, Map.of("speedMps", 5)))
+        assertThatThrownBy(() -> controller.setWind(3, new EnvOverrideRequests.Wind(5.0, null)))
                 .isInstanceOf(BadRequestException.class);
         verify(commands, never()).command(anyInt(), anyInt(), anyFloat(), anyFloat(),
                 anyFloat(), anyFloat(), anyFloat(), anyFloat(), anyFloat());
@@ -72,7 +72,7 @@ class EnvOverrideControllerTest {
                 .thenReturn(0);
 
         Map<String, Object> resp = controller.setWeather(3,
-                Map.of("weatherCode", 2, "rainRate", 30));
+                new EnvOverrideRequests.Weather(2, 30));
 
         assertThat(resp.get("status")).isEqualTo("ok");
         verify(commands).command(3, MavEnums.MAV_CMD_NEXUS_ENV_SET_WEATHER,
@@ -82,9 +82,9 @@ class EnvOverrideControllerTest {
     @Test
     @DisplayName("天气覆写：weatherCode>4 或 rainRate 负数返回 400")
     void setWeatherRejectsInvalidInput() {
-        assertThatThrownBy(() -> controller.setWeather(3, Map.of("weatherCode", 5, "rainRate", 0)))
+        assertThatThrownBy(() -> controller.setWeather(3, new EnvOverrideRequests.Weather(5, 0)))
                 .isInstanceOf(BadRequestException.class);
-        assertThatThrownBy(() -> controller.setWeather(3, Map.of("weatherCode", 0, "rainRate", -1)))
+        assertThatThrownBy(() -> controller.setWeather(3, new EnvOverrideRequests.Weather(0, -1)))
                 .isInstanceOf(BadRequestException.class);
     }
 
@@ -96,7 +96,7 @@ class EnvOverrideControllerTest {
                 .thenReturn(0);
 
         Map<String, Object> resp = controller.setThresholds(3,
-                Map.of("windWarnMps", 8, "windCritMps", 12));
+                new EnvOverrideRequests.Thresholds(8.0, 12.0));
 
         assertThat(resp.get("status")).isEqualTo("ok");
         verify(commands).command(3, MavEnums.MAV_CMD_NEXUS_ENV_SET_THRESHOLDS,
@@ -107,10 +107,10 @@ class EnvOverrideControllerTest {
     @DisplayName("阈值覆写：windWarn >= windCrit 返回 400（与机载校验一致）")
     void setThresholdsRejectsInvertedRange() {
         assertThatThrownBy(() -> controller.setThresholds(3,
-                Map.of("windWarnMps", 12, "windCritMps", 8)))
+                new EnvOverrideRequests.Thresholds(12.0, 8.0)))
                 .isInstanceOf(BadRequestException.class);
         assertThatThrownBy(() -> controller.setThresholds(3,
-                Map.of("windWarnMps", 8, "windCritMps", 8)))
+                new EnvOverrideRequests.Thresholds(8.0, 8.0)))
                 .isInstanceOf(BadRequestException.class);
     }
 
@@ -122,7 +122,7 @@ class EnvOverrideControllerTest {
                 .thenThrow(new DroneCommandService.CommandException("command timed out", -1));
 
         Map<String, Object> resp = controller.setWind(3,
-                Map.of("speedMps", 5, "directionDeg", 90));
+                new EnvOverrideRequests.Wind(5.0, 90.0));
 
         assertThat(resp.get("status")).isEqualTo("error");
         assertThat((String) resp.get("result")).contains("timed out");

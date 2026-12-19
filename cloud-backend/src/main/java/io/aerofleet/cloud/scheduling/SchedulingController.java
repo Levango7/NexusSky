@@ -1,6 +1,5 @@
 package io.aerofleet.cloud.scheduling;
 
-import io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
 import jakarta.validation.Valid;
@@ -118,19 +117,11 @@ public class SchedulingController {
 
     @PostMapping("/conflicts/check")
     @RequireRole(Role.OPERATOR)
-    public ConflictAvoidanceService.ConflictResult checkConflict(@RequestBody Map<String, Number> body) {
-        // P3-fix(Minor): 缺少字段时返回 400 而非 NPE 导致的 500
-        String[] required = {"lat1", "lon1", "alt1", "v1", "h1", "lat2", "lon2", "alt2", "v2", "h2"};
-        for (String key : required) {
-            if (body.get(key) == null) {
-                throw new BadRequestException("missing required field: " + key);
-            }
-        }
+    public ConflictAvoidanceService.ConflictResult checkConflict(
+            @Valid @RequestBody SchedulingRequests.ConflictCheck req) {
         return conflictService.checkConflict(
-                body.get("lat1").doubleValue(), body.get("lon1").doubleValue(),
-                body.get("alt1").doubleValue(), body.get("v1").doubleValue(), body.get("h1").doubleValue(),
-                body.get("lat2").doubleValue(), body.get("lon2").doubleValue(),
-                body.get("alt2").doubleValue(), body.get("v2").doubleValue(), body.get("h2").doubleValue());
+                req.lat1(), req.lon1(), req.alt1(), req.v1(), req.h1(),
+                req.lat2(), req.lon2(), req.alt2(), req.v2(), req.h2());
     }
 
     /**
@@ -166,19 +157,13 @@ public class SchedulingController {
      */
     @PostMapping("/reservations")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> reserveAirspace(@RequestBody Map<String, Number> body) {
-        String[] required = {"sysid", "lat", "lon", "alt", "startTime", "endTime", "radius"};
-        for (String key : required) {
-            if (body.get(key) == null) {
-                throw new BadRequestException("missing required field: " + key);
-            }
-        }
-        int sysid = body.get("sysid").intValue();
-        double startTime = body.get("startTime").doubleValue();
+    public ResponseEntity<Map<String, Object>> reserveAirspace(
+            @Valid @RequestBody SchedulingRequests.Reservation req) {
+        int sysid = req.sysid();
+        double startTime = req.startTime();
         ConflictAvoidanceService.ReservationAttempt attempt = conflictService.tryReserve(sysid,
-                body.get("lat").doubleValue(), body.get("lon").doubleValue(),
-                body.get("alt").doubleValue(), startTime,
-                body.get("endTime").doubleValue(), body.get("radius").doubleValue());
+                req.lat(), req.lon(), req.alt(), startTime,
+                req.endTime(), req.radius());
         if (!attempt.accepted()) {
             conflictScanService.publishAirspaceConflict(sysid, attempt.conflictSysid(),
                     attempt.conflictHorizontalDistanceM(),

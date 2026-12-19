@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -79,20 +80,8 @@ public class VoiceCommandController {
     })
     @PostMapping("/parse")
     @RequireRole(Role.OPERATOR)
-    public ParsedCommand parse(@RequestBody Map<String, String> body) {
-        if (body == null) {
-            throw new io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException(
-                    "request body must not be null");
-        }
-        String text = body.get("text");
-        if (text == null || text.isBlank()) {
-            throw new io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException(
-                    "body must contain a non-empty 'text' field");
-        }
-        if (text.length() > MAX_TEXT_CHARS) {
-            throw new io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException(
-                    "'text' must not exceed " + MAX_TEXT_CHARS + " characters");
-        }
+    public ParsedCommand parse(@Valid @RequestBody VoiceCommandRequests.ParseRequest req) {
+        String text = req.text();
         log.info("Parsing voice text: '{}'", text);
         return parser.parse(text);
     }
@@ -153,17 +142,9 @@ public class VoiceCommandController {
     @PostMapping("/broadcast/{sysid}")
     @RequireRole(Role.OPERATOR)
     public BroadcastResult broadcast(@PathVariable("sysid") int sysid,
-                                     @RequestBody Map<String, String> body) {
+                                     @Valid @RequestBody VoiceCommandRequests.BroadcastRequest req) {
         requireRegistered(sysid);
-        if (body == null) {
-            throw new io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException(
-                    "request body must not be null");
-        }
-        String text = body.get("text");
-        if (text == null || text.isBlank()) {
-            throw new io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException(
-                    "body must contain a non-empty 'text' field");
-        }
+        String text = req.text();
         log.info("Broadcasting to sysid={}: '{}'", sysid, text);
         return broadcaster.broadcast(text, sysid);
     }
