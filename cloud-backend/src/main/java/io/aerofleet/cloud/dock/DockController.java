@@ -93,13 +93,12 @@ public class DockController {
     @PutMapping("/{id}/tenant")
     @RequireRole(Role.ADMIN)
     public ResponseEntity<Map<String, Object>> assignTenant(@PathVariable Long id,
-                                                            @RequestBody Map<String, Object> body) {
-        if (body == null || !body.containsKey("tenantId")) {
+                                                            @Valid @RequestBody DockRequests.AssignTenant req) {
+        if (!req.tenantIdProvided()) {
             return ResponseEntity.badRequest()
                     .body(error("tenantId is required (null to unassign)"));
         }
-        Object raw = body.get("tenantId");
-        String tenantId = raw == null ? null : String.valueOf(raw);
+        String tenantId = req.tenantId();
         if (tenantId != null && !tenantId.matches("[0-9]+")) {
             return ResponseEntity.badRequest().body(error("tenantId must be a numeric string"));
         }
@@ -130,11 +129,8 @@ public class DockController {
     @PostMapping("/{id}/commands")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> command(@PathVariable Long id,
-                                                       @RequestBody Map<String, Object> body) {
-        String method = str(body, "method");
-        if (method == null) {
-            return ResponseEntity.badRequest().body(error("missing field 'method'"));
-        }
+                                                       @Valid @RequestBody DockRequests.Command req) {
+        String method = req.method();
         DockCommand cmd;
         try {
             cmd = DockCommand.fromMethod(method);
@@ -159,13 +155,10 @@ public class DockController {
 
     @PostMapping("/osd")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> osd(@RequestBody Map<String, Object> body) {
-        String sn = str(body, "sn");
-        if (sn == null) {
-            return ResponseEntity.badRequest().body(error("missing field 'sn'"));
-        }
+    public ResponseEntity<Map<String, Object>> osd(@Valid @RequestBody DockRequests.Osd req) {
+        String sn = req.sn();
         try {
-            String rawState = str(body, "state");
+            String rawState = req.state();
             DockState reported = null;
             if (rawState != null && !rawState.isBlank()) {
                 try {
@@ -174,9 +167,9 @@ public class DockController {
                     return ResponseEntity.badRequest().body(error("unknown state: " + rawState));
                 }
             }
-            Double temperature = num(body, "temperature");
-            Integer batteryPct = body.get("batteryPct") instanceof Number n ? n.intValue() : null;
-            Integer dockedDrone = body.get("droneSysid") instanceof Number n ? n.intValue() : null;
+            Double temperature = req.temperature();
+            Integer batteryPct = req.batteryPct();
+            Integer dockedDrone = req.droneSysid();
             // 写入口先过租户可见性：不能凭 sn 写别家机巢（状态/温度/电量/绑定）。
             // 不可见与不存在同样 404（不泄露存在性）。
             docks.getVisibleBySn(sn);
@@ -209,21 +202,15 @@ public class DockController {
     @PostMapping("/{id}/schedules")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> createSchedule(@PathVariable Long id,
-                                                              @RequestBody Map<String, Object> body) {
-        String name = str(body, "name");
-        String cron = str(body, "cron");
-        if (name == null || cron == null) {
-            return ResponseEntity.badRequest().body(error("missing field 'name' or 'cron'"));
-        }
+                                                              @Valid @RequestBody DockRequests.CreateSchedule req) {
+        String name = req.name();
+        String cron = req.cron();
         if (!org.springframework.scheduling.support.CronExpression.isValidExpression(cron)) {
             // cron 语法错误是请求侧问题（400）；机巢不存在才是 404——两者不能混
             return ResponseEntity.badRequest().body(error("invalid cron expression: " + cron));
         }
-        String templateId = str(body, "templateId");
-        if (templateId == null) {
-            templateId = str(body, "inspectionTemplateId");
-        }
-        Object wp = body.get("waypoints");
+        String templateId = firstNonBlank(req.templateId(), req.inspectionTemplateId());
+        Object wp = req.waypoints();
         String wpJson = null;
         if (wp != null) {
             try {
@@ -232,7 +219,7 @@ public class DockController {
                 return ResponseEntity.badRequest().body(error("waypoints not serializable"));
             }
         }
-        boolean enabled = !(body.get("enabled") instanceof Boolean b) || b;
+        boolean enabled = req.enabled() == null || req.enabled();
         try {
             DockScheduleEntity s = docks.createSchedule(id, name, cron, wpJson, templateId, enabled);
             return ResponseEntity.status(201).body(scheduleView(s));
@@ -268,8 +255,8 @@ public class DockController {
     @RequireRole(Role.ADMIN)
     public ResponseEntity<Map<String, Object>> enableSchedule(@PathVariable Long id,
                                                               @PathVariable Long sid,
-                                                              @RequestBody Map<String, Object> body) {
-        boolean enabled = !(body.get("enabled") instanceof Boolean b) || b;
+                                                              @Valid @RequestBody DockRequests.SetScheduleEnabled req) {
+        boolean enabled = req.enabled() == null || req.enabled();
         try {
             return ResponseEntity.ok(scheduleView(docks.setScheduleEnabled(id, sid, enabled)));
         } catch (IllegalArgumentException e) {
@@ -342,13 +329,10 @@ public class DockController {
         return m;
     }
 
-    private static String str(Map<String, Object> body, String key) {
-        Object v = body.get(key);
-        return v instanceof String s && !s.isBlank() ? s : null;
-    }
-
-    private static Double num(Map<String, Object> body, String key) {
-        Object v = body.get(key);
-        return v instanceof Number n ? n.doubleValue() : null;
+    private static String firstNonBlank(String first, String second) {
+        if (first != null && !first.isBlank()) {
+            return first;
+        }
+        return second != null && !second.isBlank() ? second : null;
     }
 }
