@@ -135,4 +135,74 @@ class MeshTopologyServiceTest {
         assertThat(snap.neighbors.get(2).quality()).isEqualTo("FAIR");
         assertThat(snap.neighbors.get(3).quality()).isEqualTo("POOR");
     }
+
+    private static MeshNeighborTableMsg reportWithRssi(int sysid, int[][] neighborSysidRssi) {
+        List<MeshNeighborTableMsg.NeighborInfo> infos = new java.util.ArrayList<>();
+        for (int[] nr : neighborSysidRssi) {
+            infos.add(new MeshNeighborTableMsg.NeighborInfo(nr[0], nr[1], 1));
+        }
+        return new MeshNeighborTableMsg(sysid, 0L, infos);
+    }
+
+    @Test
+    @DisplayName("deriveRoutes 线性链 1-2-3：到 2 下一跳 2，到 3 下一跳 2 跳数 2")
+    void deriveRoutesLinearChain() {
+        MeshTopologyService svc = new MeshTopologyService();
+        svc.onNeighborTable(1, reportWithRssi(1, new int[][]{{2, -65}}));
+        svc.onNeighborTable(2, reportWithRssi(2, new int[][]{{1, -65}, {3, -65}}));
+        svc.onNeighborTable(3, reportWithRssi(3, new int[][]{{2, -65}}));
+
+        List<MeshNodeSnapshot.RouteEntryDto> routes = svc.deriveRoutes(1, 1_000L);
+        assertThat(routes).hasSize(2);
+        assertThat(routes.get(0).targetSysId()).isEqualTo(2);
+        assertThat(routes.get(0).nextHop()).isEqualTo(2);
+        assertThat(routes.get(0).hopCount()).isEqualTo(1);
+        assertThat(routes.get(1).targetSysId()).isEqualTo(3);
+        assertThat(routes.get(1).nextHop()).isEqualTo(2);
+        assertThat(routes.get(1).hopCount()).isEqualTo(2);
+        assertThat(routes.get(1).metric()).isGreaterThan(routes.get(0).metric());
+    }
+
+    @Test
+    @DisplayName("deriveRoutes 选更低成本路径（信号更好）")
+    void deriveRoutesPrefersLowerCostPath() {
+        MeshTopologyService svc = new MeshTopologyService();
+        // 1-2 与 2-4 用差信号(-80)，1-3 与 3-4 用好信号(-40)
+        svc.onNeighborTable(1, reportWithRssi(1, new int[][]{{2, -80}, {3, -40}}));
+        svc.onNeighborTable(2, reportWithRssi(2, new int[][]{{1, -80}, {4, -80}}));
+        svc.onNeighborTable(3, reportWithRssi(3, new int[][]{{1, -40}, {4, -40}}));
+        svc.onNeighborTable(4, reportWithRssi(4, new int[][]{{2, -80}, {3, -40}}));
+
+        List<MeshNodeSnapshot.RouteEntryDto> routes = svc.deriveRoutes(1, 1_000L);
+        MeshNodeSnapshot.RouteEntryDto to4 = routes.stream()
+                .filter(r -> r.targetSysId() == 4).findFirst().orElseThrow();
+        assertThat(to4.nextHop()).isEqualTo(3);
+        assertThat(to4.hopCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("deriveRoutes 孤立节点返回空列表")
+    void deriveRoutesIsolatedNodeEmpty() {
+        MeshTopologyService svc = new MeshTopologyService();
+        svc.onNeighborTable(1, reportWithRssi(1, new int[][]{}));
+        assertThat(svc.deriveRoutes(1, 1_000L)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("deriveRoutes 未上报源返回空列表")
+    void deriveRoutesUnknownSourceEmpty() {
+        MeshTopologyService svc = new MeshTopologyService();
+        svc.onNeighborTable(2, reportWithRssi(2, new int[][]{{3, -60}}));
+        assertThat(svc.deriveRoutes(1, 1_000L)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("deriveRoutes expireAtMs = 派生时间 + TTL，isPrimary 恒真")
+    void deriveRoutesExpireAtMsFuture() {
+        MeshTopologyService svc = new MeshTopologyService();
+        svc.onNeighborTable(1, reportWithRssi(1, new int[][]{{2, -65}}));
+        List<MeshNodeSnapshot.RouteEntryDto> routes = svc.deriveRoutes(1, 1_000L);
+        assertThat(routes.get(0).expireAtMs()).isEqualTo(1_000L + 60_000L);
+        assertThat(routes.get(0).isPrimary()).isTrue();
+    }
 }

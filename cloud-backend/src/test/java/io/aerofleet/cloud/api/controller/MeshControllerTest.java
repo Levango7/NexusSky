@@ -79,13 +79,37 @@ class MeshControllerTest {
     }
 
     @Test
-    @DisplayName("GET /routes/{sysid} 返回空路由列表")
-    void getRoutesReturnsEmpty() {
+    @DisplayName("GET /routes/{sysid} 返回云端派生路由（非空）")
+    void getRoutesReturnsDerivedRoutes() {
         service.onNeighborTable(1, reportOf(1, 2));
+        service.onNeighborTable(2, reportOf(2, 1));
 
         ResponseEntity<Map<String, Object>> resp = controller.getRoutes(1);
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
-        assertThat(resp.getBody().get("routes")).isEqualTo(List.of());
+        assertThat(resp.getBody().get("sysid")).isEqualTo(1);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> routes = (List<Map<String, Object>>) resp.getBody().get("routes");
+        assertThat(routes).hasSize(1);
+        assertThat(routes.get(0).get("targetSysId")).isEqualTo(2);
+        assertThat(routes.get(0).get("nextHop")).isEqualTo(2);
+        assertThat(routes.get(0).get("hopCount")).isEqualTo(1);
+        assertThat(routes.get(0).get("isPrimary")).isEqualTo(true);
+    }
+
+    @Test
+    @DisplayName("GET /routes/{sysid} 返回 routeCount 与字段")
+    void getRoutesReturnsRouteCountAndFields() {
+        service.onNeighborTable(1, reportOf(1, 2, 3));
+        service.onNeighborTable(2, reportOf(2, 1));
+        service.onNeighborTable(3, reportOf(3, 1));
+
+        ResponseEntity<Map<String, Object>> resp = controller.getRoutes(1);
+        assertThat(resp.getStatusCode().value()).isEqualTo(200);
+        assertThat(resp.getBody().get("routeCount")).isEqualTo(2);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> routes = (List<Map<String, Object>>) resp.getBody().get("routes");
+        assertThat(routes).extracting("targetSysId").containsExactly(2, 3);
+        assertThat(routes.get(0).get("expireAtMs")).isInstanceOf(Long.class);
     }
 
     @Test

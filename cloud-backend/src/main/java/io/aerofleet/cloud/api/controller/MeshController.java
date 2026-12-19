@@ -26,7 +26,7 @@ import io.aerofleet.cloud.security.Role;
  * <pre>
  * GET /api/v1/mesh/topology           获取全网拓扑
  * GET /api/v1/mesh/topology/{sysid}   获取单节点拓扑
- * GET /api/v1/mesh/routes/{sysid}     获取单节点路由表（暂未实现，返回空）
+ * GET /api/v1/mesh/routes/{sysid}     获取单节点路由表（云端派生最短路）
  * GET /api/v1/mesh/neighbors/{sysid}  获取单节点邻居表
  * GET /api/v1/mesh/links              获取所有链路及质量分级
  * </pre>
@@ -68,7 +68,7 @@ public class MeshController {
         return ResponseEntity.ok(snapshotView(s));
     }
 
-    /** FR-28 获取单节点路由表（暂未实现，返回空）。 */
+    /** FR-28 获取单节点路由表（云端派生最短路，非节点字面 AODV 状态）。 */
     @GetMapping("/routes/{sysid}")
     public ResponseEntity<Map<String, Object>> getRoutes(@PathVariable("sysid") int sysid) {
         MeshNodeSnapshot s = topologyService.getSnapshot(sysid);
@@ -76,9 +76,22 @@ public class MeshController {
             return ResponseEntity.status(404).body(
                     Map.of("error", "sysid " + sysid + " not found in mesh topology"));
         }
+        List<MeshNodeSnapshot.RouteEntryDto> routes = topologyService.deriveRoutes(sysid);
+        List<Map<String, Object>> routeList = new ArrayList<>();
+        for (MeshNodeSnapshot.RouteEntryDto r : routes) {
+            Map<String, Object> rv = new LinkedHashMap<>();
+            rv.put("targetSysId", r.targetSysId());
+            rv.put("nextHop", r.nextHop());
+            rv.put("hopCount", r.hopCount());
+            rv.put("metric", r.metric());
+            rv.put("isPrimary", r.isPrimary());
+            rv.put("expireAtMs", r.expireAtMs());
+            routeList.add(rv);
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("sysid", sysid);
-        result.put("routes", List.of());
+        result.put("routeCount", routeList.size());
+        result.put("routes", routeList);
         return ResponseEntity.ok(result);
     }
 

@@ -913,7 +913,7 @@ curl -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/imu/data/1
 |------|------|------|--------|------|
 | GET | `/topology` | 获取全网拓扑 | - | 200 {version,nodeCount,nodes} |
 | GET | `/topology/{sysid}` | 获取单节点拓扑 | - | 200 NodeView / 404 |
-| GET | `/routes/{sysid}` | 获取单节点路由表（暂未实现，返回空） | - | 200 {sysid,routes:[]} / 404 |
+| GET | `/routes/{sysid}` | 获取单节点路由表（云端派生最短路） | - | 200 {sysid,routeCount,routes} / 404 |
 | GET | `/neighbors/{sysid}` | 获取单节点邻居表 | - | 200 {sysid,neighborCount,neighbors} / 404 |
 | GET | `/links` | 获取所有链路及质量分级（A-B 与 B-A 合并） | - | 200 {linkCount,links} |
 
