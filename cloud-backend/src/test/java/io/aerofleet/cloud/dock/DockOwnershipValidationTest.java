@@ -81,8 +81,8 @@ class DockOwnershipValidationTest {
     }
 
     @Test
-    @DisplayName("PUT /docks/{id}/tenant：租户 ADMIN 不能移入他租户（403）；非数字 400")
-    void dockTenantAssignScopeGuards() {
+    @DisplayName("PUT /docks/{id}/tenant：租户 ADMIN 不能移入他租户（403）；非数字 400；缺 tenantId 400")
+    void dockTenantAssignScopeGuards() throws Exception {
         stored.droneSysid = null;
         stored.tenantId = "1";
         DockController controller = new DockController(service,
@@ -90,15 +90,24 @@ class DockOwnershipValidationTest {
         TenantContext.setTenantId(1);
         try {
             ResponseEntity<Map<String, Object>> cross =
-                    controller.assignTenant(1L, Map.of("tenantId", "2"));
+                    controller.assignTenant(1L, assignReq("{\"tenantId\":\"2\"}"));
             assertThat(cross.getStatusCode().value()).isEqualTo(403);
 
             ResponseEntity<Map<String, Object>> bad =
-                    controller.assignTenant(1L, Map.of("tenantId", "abc"));
+                    controller.assignTenant(1L, assignReq("{\"tenantId\":\"abc\"}"));
             assertThat(bad.getStatusCode().value()).isEqualTo(400);
+
+            ResponseEntity<Map<String, Object>> missing =
+                    controller.assignTenant(1L, assignReq("{}"));
+            assertThat(missing.getStatusCode().value()).isEqualTo(400);
         } finally {
             TenantContext.clear();
         }
+    }
+
+    private static DockRequests.AssignTenant assignReq(String json) throws Exception {
+        return new com.fasterxml.jackson.databind.ObjectMapper()
+                .readValue(json, DockRequests.AssignTenant.class);
     }
 
     @Test
