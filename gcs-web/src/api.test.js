@@ -72,6 +72,12 @@ describe('getWsUrl', () => {
     expect(api.getWsUrl()).toBe('wss://h3.example.test/ws/telemetry?token=a%2Bb.c%3Dd.e')
   })
 
+  it('传入 streamToken 时优先用 ?streamToken=（不放长效 JWT 进 URL）', () => {
+    vi.stubGlobal('location', { protocol: 'https:', host: 'h4.example.test' })
+    api.setAuthToken('a+b.c=d.e')
+    expect(api.getWsUrl('s_tok+1')).toBe('wss://h4.example.test/ws/telemetry?streamToken=s_tok%2B1')
+  })
+
   it('模块级常量 wsUrl 按加载时桩环境构建', () => {
     expect(api.wsUrl).toBe('wss://gcs.example.test/ws/telemetry')
   })

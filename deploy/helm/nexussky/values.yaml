@@ -16,6 +16,11 @@
 # 存在 `latest`，但 `0.1.0` 不存在——默认 values 不可指向不存在的 tag）。
 # 回滚用 `sha-<short>`（CI `type=sha,format=short` 产物，见 docs/rollback-runbook.md §0③）：
 # 需要可回滚的部署时，`--set imageTag=sha-<short>` pin 后再用回滚命令。
+#
+# ⚠️ 生产必须 pin 不可变 tag（`sha-<short>` 或 digest），`latest` 只用于开箱试用：
+# 同 tag 内容可变 → 部署不可复现、回滚/审计无锚点（安全审计 F-14）。
+# 为降低 latest 的"节点缓存旧镜像"风险，模板在 imageTag == latest 时强制
+# imagePullPolicy=Always；非 latest 时用下面的 imagePullPolicy（IfNotPresent）。
 imageRegistry: "ghcr.io/levango7/"
 imageTag: "latest"
 imagePullPolicy: IfNotPresent
@@ -37,6 +42,10 @@ existingSecret: ""
 
 # ---- cloud-backend ----
 cloudBackend:
+  # 必须保持 1 副本：@Scheduled 任务（冷归档/保留清理/分区维护等）没有分布式锁。
+  # 扩到 2 副本会出现：两个副本同时归档同一批行 → 产出重复归档文件，后完成者
+  # 核对数变 0 触发 rows_mismatch 告警（数据不丢，但告警噪声/重复占用归档空间）。
+  # 需要多副本前先引入 ShedLock/leader election（全检 #31）。
   replicaCount: 1
   image: nexussky/cloud-backend
   port: 8080
@@ -64,6 +73,11 @@ cloudBackend:
   # 分组 include 由 configmap 模板的 MANAGEMENT_ENDPOINT_HEALTH_GROUP_* 设定）
   readinessPath: /actuator/health/readiness
   livenessPath: /actuator/health/liveness
+  # 启动探针失败阈值（× periodSeconds 10s）。默认 36 = 6 分钟：
+  # 大表上 Flyway V51 建索引（非并发，持 SHARE 锁）可能超过原 120s 预算，
+  # 超时会被 kubelet 杀 → 事务回滚 → 重启重来 → CrashLoopBackOff。
+  # 发布前仍应按 docs/rollback-runbook.md §12 先并发建好索引，让 V51 成为 no-op。
+  startupFailureThreshold: 36
   # ===== 优雅退出（2026-12-02）=====
   # preStop 先睡 N 秒让 Service endpoint 摘除传播（这期间不再有新请求进来），
   # 随后 k8s 发 SIGTERM → 应用侧 server.shutdown=graceful 收尾在途请求
@@ -286,6 +300,10 @@ database:
     # 外部 PG 必填（builtin.enabled=true 时留空即用内置 PG 服务名）
     host: ""
     database: ""
+    # 外部 PG 非默认端口 / 强制 SSL 时填写（注入 CronJob 的 PGPORT / PGSSLMODE，
+    # 留空则不注入：内置 PG 用默认 5432 且不强制 SSL）
+    port: ""
+    sslmode: ""
 
 # ---- Ingress ----
 ingress:
@@ -297,9 +315,20 @@ ingress:
   # Ingress 控制器所在命名空间：NetworkPolicy 需放行它跨命名空间转发流量到
   # cloud-backend:8080（nginx-ingress 惯例部署在 ingress-nginx）。
   controllerNamespace: ingress-nginx
+  # TLS（安全审计 F-04：此前 Ingress 无 tls 配置，JWT/口令/API Key 明文过网）。
+  # 默认开启并要求预先准备好同 namespace 的 TLS Secret（cert-manager 签发或
+  # kubectl create secret tls nexussky-tls --cert=... --key=...）。
+  # 纯内网/本地调试可 --set ingress.tls.enabled=false 显式降级（不推荐）。
+  tls:
+    enabled: true
+    secretName: nexussky-tls
 # ---- 飞行日志持久化存储 ----
 flightLogs:
-  storage: 5Gi
+  # 同一 PVC 同时承载 JSONL 兜底日志与冷归档（/app/logs + /app/logs/archive）。
+  # 容量口径（docs/capacity-planning.md §3.1）：500 GB 库按 4–6× 压缩比、30 天归档
+  # 约 5.5 GB/月；默认归档保留 365 天 ≈ 66 GB，加 JSONL 余量取 100Gi。
+  # 原 5Gi 装不下首跑 backlog 与一年归档，写满后归档失败 → fail-closed 不删 → 永久卡死。
+  storage: 100Gi
   storageClassName: standard
   # 访问模式：默认 ReadWriteOnce（与单副本部署一致）。
   # 扩到 >=2 副本时不要简单改 RWX——多副本共享同一目录写同日 JSONL 会交错；

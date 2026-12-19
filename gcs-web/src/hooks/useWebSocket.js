@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { getWsUrl } from '../api.js'
+import { getWsUrl, fetchStreamToken, isAuthenticated } from '../api.js'
 
 /** 每台机的遥测历史保留点数。与 TelemetryCharts 的 60s 窗口配套（5Hz × 60s = 300）。 */
 const HISTORY_PER_DRONE = 300
@@ -176,8 +176,18 @@ export default function useWebSocket(selectedSysidRef, setTelemetry, appendTrack
       }, SILENCE_TIMEOUT_MS)
     }
 
-    const connect = () => {
-      ws = new WebSocket(getWsUrl())
+    const connect = async () => {
+      // 握手用 60s 单次用流令牌（安全审计 F-10）：WS 握手 URL 会进 Ingress/代理访问日志，
+      // 不放长效 JWT。换票失败（未登录/网络抖动）不阻塞重连：按无票连接，由服务端拒绝后
+      // 走下方 onclose 的指数退避重试。
+      let streamToken = ''
+      if (isAuthenticated()) {
+        try {
+          streamToken = await fetchStreamToken()
+        } catch (e) { /* 无会话或网络失败：退化为无票握手 */ }
+      }
+      if (closed) return
+      ws = new WebSocket(getWsUrl(streamToken))
       wsRef.current = ws
       ws.onopen = () => {
         setWsState('open')
@@ -315,7 +325,11 @@ export default function useWebSocket(selectedSysidRef, setTelemetry, appendTrack
       flushTimerRef.current = null
       telemetryBufferRef.current = {}
       flushTelemetry()
-      ws.close()
+      // ws 在换票（await fetchStreamToken）之后才赋值：组件挂载后立刻卸载时仍可能是
+      // undefined，直接 ws.close() 会在 effect cleanup 里抛 TypeError。
+      if (ws) {
+        try { ws.close() } catch (e) { /* 已断 */ }
+      }
     }
   }, []) // WebSocket 只连接一次，selectedSysid 变化通过 ref 读取，不重连
 

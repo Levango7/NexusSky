@@ -41,10 +41,14 @@ spec:
         runAsNonRoot: true
         runAsUser: 1001
         fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      # 后端不访问 Kubernetes API：不挂 ServiceAccount token（全检 #33）
+      automountServiceAccountToken: false
       containers:
         - name: cloud-backend
           image: "{{ .Values.imageRegistry }}{{ .Values.cloudBackend.image }}:{{ .Values.imageTag }}"
-          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          imagePullPolicy: {{ if eq .Values.imageTag "latest" }}Always{{ else }}{{ .Values.imagePullPolicy }}{{ end }}
           securityContext:
             runAsNonRoot: true
             runAsUser: 1001
@@ -80,13 +84,16 @@ spec:
             periodSeconds: 15
             timeoutSeconds: 3
             failureThreshold: 3
-          # 启动探针：Spring Boot 冷启动给足宽限
+          # 启动探针：Spring Boot 冷启动给足宽限。
+          # failureThreshold 默认 36（6 分钟）：大表上 V51 建索引可能超过 120s，
+          # 120s 预算下迁移未完成即被 kubelet 杀 → 回滚 → CrashLoop。
+          # 更根本的处置见 docs/rollback-runbook.md §12（发布前并发建索引，让 V51 成为 no-op）。
           startupProbe:
             httpGet:
               path: {{ .Values.cloudBackend.livenessPath }}
               port: http
             periodSeconds: 10
-            failureThreshold: 12
+            failureThreshold: {{ .Values.cloudBackend.startupFailureThreshold | default 36 }}
           # 优雅退出：先睡 N 秒让 Service endpoint 摘除传播（这期间不再有新请求进来），
           # 随后 k8s 发 SIGTERM → 应用侧 server.shutdown=graceful 收尾在途请求
           # （REST 不截断、WebSocket 有序断开、飞行日志 JSONL 不丢尾行）。
@@ -147,10 +154,15 @@ spec:
     spec:
       # 宽限期：preStop(Ns) 之后 SIGTERM，让在途 UDP 帧发完再退出
       terminationGracePeriodSeconds: {{ .Values.droneSim.terminationGracePeriodSeconds }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      # drone-sim 不访问 Kubernetes API：不挂 ServiceAccount token（全检 #33）
+      automountServiceAccountToken: false
       containers:
         - name: drone-sim
           image: "{{ .Values.imageRegistry }}{{ .Values.droneSim.image }}:{{ .Values.imageTag }}"
-          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          imagePullPolicy: {{ if eq .Values.imageTag "latest" }}Always{{ else }}{{ .Values.imagePullPolicy }}{{ end }}
           command: ["java", "-jar", "app.jar", "--sysid={{ .Values.droneSim.sysid }}", "--port={{ .Values.droneSim.port }}", "--http-port={{ .Values.droneSim.httpPort }}", "--truth-bind={{ .Values.droneSim.truthBindIp }}"]
           ports:
             - name: mavlink
@@ -229,10 +241,14 @@ spec:
         runAsNonRoot: true
         runAsUser: 101
         fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      # nginx 不访问 Kubernetes API：不挂 ServiceAccount token（全检 #33）
+      automountServiceAccountToken: false
       containers:
         - name: gcs-web
           image: "{{ .Values.imageRegistry }}{{ .Values.gcsWeb.image }}:{{ .Values.imageTag }}"
-          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          imagePullPolicy: {{ if eq .Values.imageTag "latest" }}Always{{ else }}{{ .Values.imagePullPolicy }}{{ end }}
           # nginx 反代上游（/api、/ws、/actuator → cloud-backend）：镜像内
           # /etc/nginx/templates 在启动时经 envsubst 渲染，上游地址来自这两个
           # env（见 Dockerfile.web / deploy/docker/nginx.conf）。Service 名已

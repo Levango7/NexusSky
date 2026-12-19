@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -86,6 +87,25 @@ public interface FlightLogRepository extends JpaRepository<FlightLogEntity, Long
                                           org.springframework.data.domain.Pageable pageable);
 
     /**
+     * 不限条数的轨迹查询（{@code trackFor(day, sysid, limit<=0)} 的 DB 路径）：时间升序。
+     * <p>
+     * 与派生方法 {@link #findByTypeAndSysidAndTimestampBetweenOrderByTimestampAscIdAsc}
+     * 的区别：**租户谓词下推 SQL**（{@code null}=全局管理员不过滤）。派生方法不带租户条件，
+     * 再在内存里 {@code isVisibleTo} 过滤——租户用户的请求会把**其他租户**同一架机的
+     * 整天行都拉进堆（全检 #35）。
+     */
+    @Query("select e from FlightLogEntity e "
+            + "where e.type = :type and e.sysid = :sysid "
+            + "and e.timestamp between :start and :end "
+            + "and (:tenantId is null or e.tenantId = :tenantId) "
+            + "order by e.timestamp asc, e.id asc")
+    List<FlightLogEntity> findTrackAsc(@Param("type") String type,
+                                       @Param("sysid") int sysid,
+                                       @Param("start") Instant start,
+                                       @Param("end") Instant end,
+                                       @Param("tenantId") Integer tenantId);
+
+    /**
      * 保留策略用：删除 {@code cutoff} 之前的全部行（flight_log 无租户/类型条件，整表按时间裁剪）。
      * <p>
      * 单条 bulk DELETE，不把实体加载进持久化上下文；事务标在 Repository 方法上
@@ -109,6 +129,18 @@ public interface FlightLogRepository extends JpaRepository<FlightLogEntity, Long
     long countByTimestampBefore(@Param("cutoff") Instant cutoff);
 
     /**
+     * 归档范围内的行数核对（{@code id <= maxId AND timestamp < cutoff}，与
+     * {@link #deleteArchived(long, Instant)} 同一谓词）。
+     * <p>
+     * 与 {@link #countByTimestampBefore(Instant)} 的区别：单轮归档有上限
+     * （{@code aerofleet.flightlog.archive.max-rows}）时，库里可能还有 id 更大、
+     * 留给下一轮归档的行；拿全量计数比对会恒判 mismatch 导致永远不删。
+     * 用 id 上界圈定"本次文件应覆盖的集合"才是正确的比对口径。
+     */
+    @Query("select count(e) from FlightLogEntity e where e.id <= :maxId and e.timestamp < :cutoff")
+    long countArchivedRange(@Param("maxId") long maxId, @Param("cutoff") Instant cutoff);
+
+    /**
      * 只删除**已归档**范围内的行：{@code id <= maxId} 圈定本次落盘的最大 id，
      * {@code timestamp < cutoff} 保持与归档查询同一谓词。
      * <p>
@@ -125,4 +157,41 @@ public interface FlightLogRepository extends JpaRepository<FlightLogEntity, Long
     @Transactional
     @Query("delete from FlightLogEntity e where e.id <= :maxId and e.timestamp < :cutoff")
     int deleteArchived(@Param("maxId") long maxId, @Param("cutoff") Instant cutoff);
+
+    /**
+     * 归档范围内的「核对 + 删除」结果。
+     *
+     * @param pending 库内同谓词的行数（删除前快照计数）
+     * @param deleted 实际删除行数（核对不一致时恒为 0，未执行删除）
+     */
+    record PurgeOutcome(long pending, int deleted) {
+    }
+
+    /**
+     * 核对与删除放在<b>同一事务（REPEATABLE READ）</b>里执行——消除
+     * {@link #countArchivedRange} 与 {@link #deleteArchived} 分两次独立事务时
+     * 「核对通过后被并发写入/改写，实际删除集合已不同于核对集合」的 TOCTOU 窗口
+     * （代码审查 P1-3 / 安全审计 F-20）。
+     * <p>
+     * 语义（fail-closed）：先在同一快照下计数，只有 {@code pending == expectedRows}
+     * 才执行删除；否则只返回计数、一行不删，由调用方记 {@code rows_mismatch} 指标。
+     * 删除后调用方仍以 {@code deleted != expectedRows} 判 {@code delete_mismatch}。
+     * <p>
+     * 默认方法 + {@code @Transactional}：Spring Data 仓库代理把事务拦截器套在 default 方法上，
+     * {@link #deleteArchived} 以 REQUIRED 加入同一事务；{@code pending != expectedRows} 时直接
+     * 返回、不执行删除。集成用例（FlightLogArchiveTest）覆盖计数不符不删、删除异常记指标等行为分支。
+     *
+     * @param maxId        本次归档的最大 id（含）
+     * @param cutoff       归档截止时刻（不含）
+     * @param expectedRows 归档文件里的行数（清单 rows）
+     * @return 快照计数与实际删除数
+     */
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    default PurgeOutcome purgeArchivedRange(long maxId, Instant cutoff, long expectedRows) {
+        long pending = countArchivedRange(maxId, cutoff);
+        if (pending != expectedRows) {
+            return new PurgeOutcome(pending, 0);
+        }
+        return new PurgeOutcome(pending, deleteArchived(maxId, cutoff));
+    }
 }

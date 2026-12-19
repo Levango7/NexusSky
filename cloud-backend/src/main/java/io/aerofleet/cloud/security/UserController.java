@@ -132,11 +132,30 @@ public class UserController {
                     "invalid role, must be one of: ADMIN, OPERATOR, OBSERVER");
         }
 
+        // 租户收敛（2026-12-15 安全审计 F-01）：租户 ADMIN 不得创建全局管理员
+        // （tenantId=null + role=ADMIN 会让 JWT 无 tenant_id claim → 全局域 → 全租户数据）。
+        // 非全局管理员：只能在本租户内建号、不得指定 null/他租户、不得授予 ADMIN 角色。
+        Integer currentTenantId = TenantContext.getEffectiveTenantId();
+        if (currentTenantId != null) {
+            if (TenantContext.NO_ACCESS.equals(currentTenantId)) {
+                return errorResponse(HttpStatus.FORBIDDEN, "no tenant access");
+            }
+            if (request.getTenantId() != null && !currentTenantId.equals(request.getTenantId())) {
+                return errorResponse(HttpStatus.FORBIDDEN,
+                        "cannot create user for another tenant");
+            }
+            if (role == Role.ADMIN) {
+                return errorResponse(HttpStatus.FORBIDDEN,
+                        "tenant admin cannot grant ADMIN role");
+            }
+        }
+
         UserEntity user = new UserEntity();
         user.setUsername(request.getUsername());
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         user.setRole(role.name());
-        user.setTenantId(request.getTenantId());
+        // 非全局管理员强制落到本租户，忽略请求体里的 tenantId（null 也不行）
+        user.setTenantId(currentTenantId != null ? currentTenantId : request.getTenantId());
         user.setEnabled(request.getEnabled() != null ? request.getEnabled() : true);
         user.setCreatedAt(Instant.now());
 
@@ -175,6 +194,11 @@ public class UserController {
                             return errorResponse(HttpStatus.BAD_REQUEST,
                                     "invalid role, must be one of: ADMIN, OPERATOR, OBSERVER");
                         }
+                        // 非全局管理员不得把本租户用户提升为 ADMIN（F-01 同源）
+                        if (currentTenantId != null && Role.ADMIN.name().equals(request.getRole())) {
+                            return errorResponse(HttpStatus.FORBIDDEN,
+                                    "tenant admin cannot grant ADMIN role");
+                        }
                         user.setRole(request.getRole());
                     }
 
@@ -183,8 +207,13 @@ public class UserController {
                         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
                     }
 
-                    // 可选修改 tenantId
+                    // 可选修改 tenantId：非全局管理员不得把用户迁出本租户（含迁成 null=全局）
                     if (request.getTenantId() != null) {
+                        if (currentTenantId != null
+                                && !currentTenantId.equals(request.getTenantId())) {
+                            return errorResponse(HttpStatus.FORBIDDEN,
+                                    "cannot move user to another tenant");
+                        }
                         user.setTenantId(request.getTenantId());
                     }
 

@@ -357,6 +357,7 @@ PID_B=$(start_backend "$LOG_B" "$B_PORT" $REDIS_OVERRIDE \
     --aerofleet.security.jwt-secret="$CI_JWT_SECRET" \
     --aerofleet.security.bootstrap-admin-username="$CI_USER" \
     --aerofleet.security.bootstrap-admin-password="$CI_PASSWORD" \
+    --aerofleet.security.bootstrap-admin-tenant-id=0 \
     --aerofleet.security.device-ingest-api-key="$CI_DEVICE_KEY")
 if ! wait_ready "$PID_B" "$B_PORT" "$LOG_B" "Pass B cloud-backend"; then
     stop_backend "$PID_B" "Pass B cloud-backend"

@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -80,6 +81,11 @@ public class UomReportSink implements RegulatorReportSink {
     /** HMAC-SHA256 算法名称。 */
     private static final String HMAC_SHA256 = "HmacSHA256";
 
+    /** URL 查询参数编码：serialNo/certNo 来自外部输入，未编码时 & / # / 空格会改写查询串。 */
+    private static String encodeQuery(String value) {
+        return value == null ? "" : URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
     /** API Key 认证头名称。 */
     private static final String HEADER_API_KEY = "X-API-Key";
 
@@ -124,7 +130,7 @@ public class UomReportSink implements RegulatorReportSink {
         log.debug("verifyRealNameStatus: sysid={}, serialNo={}", request.sysid(), request.productSerialNo());
 
         String path = String.format("/api/verify?serialNo=%s&certNo=%s",
-                request.productSerialNo(), request.realNameCertNo());
+                encodeQuery(request.productSerialNo()), encodeQuery(request.realNameCertNo()));
         String url = baseUrl + path;
 
         try {

@@ -1250,10 +1250,17 @@ export const disaster = {
   getLinks: () => jsonFetch(`${DISASTER_BASE}/links`),
 }
 
-// WebSocket URL 构建函数：在 URL 中携带 token 参数
-export function getWsUrl() {
+// WebSocket URL 构建函数。
+// 鉴权优先走 ?streamToken=（60s 单次用短令牌，安全审计 F-10）：WS 握手 URL 会被
+// Ingress / 代理访问日志记录，长效 JWT 进 URL 等于把 bearer 交给所有能看日志的人。
+// 与 SSE/MJPEG 同一套 fetchStreamToken() 换票机制；未传 streamToken 时保留旧的
+// ?token=（仅兼容尚未升级的调用方）。
+export function getWsUrl(streamToken) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   const base = `${proto}://${location.host}/ws/telemetry`
+  if (streamToken) {
+    return `${base}?streamToken=${encodeURIComponent(streamToken)}`
+  }
   if (authToken) {
     return `${base}?token=${encodeURIComponent(authToken)}`
   }

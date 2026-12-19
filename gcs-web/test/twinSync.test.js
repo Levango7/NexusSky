@@ -76,6 +76,9 @@ describe('twinSyncFreshness — 5s 新鲜度分档', () => {
 
 vi.mock('../src/api.js', () => ({
   getWsUrl: () => 'ws://localhost:8080/ws/telemetry',
+  // useWebSocket 换票流程（F-10）：测试走无票直连，保持原有单帧行为
+  isAuthenticated: () => false,
+  fetchStreamToken: async () => 'test-stream-token',
 }))
 
 class FakeWebSocket {

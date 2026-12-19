@@ -61,8 +61,20 @@ public class TenantController {
     @RequireRole(Role.ADMIN)
     public ResponseEntity<List<Map<String, Object>>> listTenants(
             @RequestParam(value = "limit", required = false) Integer limit) {
+        // 租户收敛（安全审计 F-02）：非全局管理员只看得到自己所属租户；
+        // NO_ACCESS（已认证但无租户归属）返回空列表而不是全部。
+        Integer currentTenantId = TenantContext.getEffectiveTenantId();
         PageRequest page = PageRequest.of(0, ListLimits.clamp(limit));
-        List<TenantEntity> tenants = tenantRepository.findAll(page).getContent();
+        List<TenantEntity> tenants;
+        if (currentTenantId == null) {
+            tenants = tenantRepository.findAll(page).getContent();
+        } else if (TenantContext.NO_ACCESS.equals(currentTenantId)) {
+            tenants = List.of();
+        } else {
+            tenants = tenantRepository.findById(currentTenantId)
+                    .map(List::of)
+                    .orElse(List.of());
+        }
         List<Map<String, Object>> result = tenants.stream()
                 .map(this::toResponse)
                 .toList();
@@ -78,6 +90,10 @@ public class TenantController {
     @GetMapping("/{id}")
     @RequireRole(Role.ADMIN)
     public ResponseEntity<?> getTenant(@PathVariable Integer id) {
+        Integer currentTenantId = TenantContext.getEffectiveTenantId();
+        if (currentTenantId != null && !currentTenantId.equals(id)) {
+            return errorResponse(HttpStatus.NOT_FOUND, "tenant not found");
+        }
         return tenantRepository.findById(id)
                 .map(tenant -> ResponseEntity.ok(toResponse(tenant)))
                 .orElseGet(() -> errorResponse(HttpStatus.NOT_FOUND, "tenant not found"));
@@ -94,6 +110,10 @@ public class TenantController {
     @PostMapping
     @RequireRole(Role.ADMIN)
     public ResponseEntity<?> createTenant(@Valid @RequestBody TenantRequest request) {
+        // 只有全局管理员能新建租户；租户 ADMIN 不得越权创建
+        if (TenantContext.getEffectiveTenantId() != null) {
+            return errorResponse(HttpStatus.FORBIDDEN, "only global admin can create tenants");
+        }
         if (tenantRepository.findByCode(request.getCode()).isPresent()) {
             return errorResponse(HttpStatus.BAD_REQUEST, "tenant code already exists");
         }
@@ -121,6 +141,10 @@ public class TenantController {
     @RequireRole(Role.ADMIN)
     public ResponseEntity<?> updateTenant(@PathVariable Integer id,
                                           @Valid @RequestBody TenantRequest request) {
+        Integer currentTenantId = TenantContext.getEffectiveTenantId();
+        if (currentTenantId != null && !currentTenantId.equals(id)) {
+            return errorResponse(HttpStatus.NOT_FOUND, "tenant not found");
+        }
         return tenantRepository.findById(id)
                 .map(tenant -> {
                     // 检查 code 是否与其他租户冲突
@@ -156,10 +180,14 @@ public class TenantController {
     @RequireRole(Role.ADMIN)
     public ResponseEntity<?> deleteTenant(@PathVariable Integer id,
                                           HttpServletRequest request) {
+        Integer currentTenantId = TenantContext.getEffectiveTenantId();
+        // 非全局管理员不得操作他租户（含删除）；先于存在性检查，避免探测租户 ID
+        if (currentTenantId != null && !currentTenantId.equals(id)) {
+            return errorResponse(HttpStatus.NOT_FOUND, "tenant not found");
+        }
         return tenantRepository.findById(id)
                 .map(tenant -> {
                     // 不允许删除自己所属租户
-                    Integer currentTenantId = TenantContext.getEffectiveTenantId();
                     if (currentTenantId != null && currentTenantId.equals(id)) {
                         return errorResponse(HttpStatus.BAD_REQUEST,
                                 "cannot delete your own tenant");

@@ -17,7 +17,6 @@ import org.springframework.web.servlet.HandlerMapping;
 import java.io.IOException;
 
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
 
 /**
  * API 请求计量 Filter，基于 Micrometer 记录每个 API 请求的调用计数和耗时。
@@ -42,8 +41,14 @@ public class ApiMetricsFilter extends OncePerRequestFilter {
 
     private static final String GLOBAL_TENANT = "global";
 
-    /** 匹配纯数字路径段，用于 URI 归一化 */
-    private static final Pattern NUMERIC_SEGMENT_PATTERN = Pattern.compile("/\\d+(?=/|$)");
+    /**
+     * 未匹配到任何 Spring 路由模板时的统一占位（安全审计 F-15）。
+     * <p>
+     * 此前回退到原始 URI（仅替换数字段）：匿名请求任意随机路径（如
+     * {@code /api/foo-1}、{@code /api/foo-2}…）每个都会注册一个独立 meter，
+     * 无上限制造时序基数。未匹配路由统一折叠成这一个常量，基数有上界。
+     */
+    private static final String UNMATCHED_URI = "/api/{unmatched}";
 
     private final MeterRegistry meterRegistry;
 
@@ -116,13 +121,12 @@ public class ApiMetricsFilter extends OncePerRequestFilter {
      * 示例：{@code /api/v1/drones/123} → {@code /api/v1/drones/{id}}
      */
     private String resolveNormalizedUri(HttpServletRequest request, String originalUri) {
-        // 优先使用 Spring 匹配的 URI 模板
+        // 只认 Spring 匹配到的路由模板；没有模板（404/未匹配路径）一律折叠为常量，
+        // 不再回退到原始 URI——否则匿名者可用随机路径无限制造 meter 基数。
         Object bestMatchingPattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         if (bestMatchingPattern instanceof String pattern && !pattern.isBlank()) {
             return pattern;
         }
-
-        // 回退到简单归一化：将数字路径段替换为 {id}
-        return NUMERIC_SEGMENT_PATTERN.matcher(originalUri).replaceAll("/{id}");
+        return UNMATCHED_URI;
     }
 }

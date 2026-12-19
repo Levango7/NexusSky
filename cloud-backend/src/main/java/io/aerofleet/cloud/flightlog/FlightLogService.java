@@ -230,7 +230,9 @@ public class FlightLogService {
         }
         long now = System.nanoTime();
         long last = lastWriteErrorLogAt.get();
-        if (now - last >= WRITE_ERROR_LOG_INTERVAL_NANOS
+        // last==0 表示从未打过日志：必须打第一条（nanoTime 初值可能为负，
+        // 直接算 now - 0 会得到负数而永远不满足阈值，首次失败就静默）。
+        if ((last == 0L || now - last >= WRITE_ERROR_LOG_INTERVAL_NANOS)
                 && lastWriteErrorLogAt.compareAndSet(last, now)) {
             log.warn("flight_log 批量写库失败（reason={}），本批已降级写 JSONL 兜底：{}；"
                     + "若持续出现请检查数据库与月度分区（见 deploy/postgres/flight_log_partitioning.sql §10）",
@@ -650,9 +652,10 @@ public class FlightLogService {
                             org.springframework.data.domain.PageRequest.of(0, limit)));
                     Collections.reverse(entities);
                 } else {
-                    entities = flightLogRepository
-                            .findByTypeAndSysidAndTimestampBetweenOrderByTimestampAscIdAsc(
-                                    "telemetry", sysid, start, end);
+                    // 不限条数（forensics 契约）：租户谓词同样下推 SQL，避免租户用户把
+                    // 其他租户同一架机的整天行拉进堆再过滤（全检 #35）。
+                    entities = flightLogRepository.findTrackAsc(
+                            "telemetry", sysid, start, end, tenantId);
                 }
                 List<TrackPoint> pts = new ArrayList<>(entities.size());
                 for (FlightLogEntity e : entities) {

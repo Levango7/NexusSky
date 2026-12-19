@@ -301,6 +301,33 @@ class AuthControllerRateLimitTest {
                 .isEqualTo(429);
     }
 
+    @Test
+    @DisplayName("用户名维度限流：同用户名换 IP 打满 20 次后，第 21 次仍返回 429")
+    void login_usernameRateLimitedAcrossIps_returns429() {
+        int perIp = AuthController.MAX_ATTEMPTS_PER_MINUTE;
+        int perUser = AuthController.MAX_ATTEMPTS_PER_USERNAME_PER_MINUTE;
+        int ips = perUser / perIp; // 20 / 10 = 2 个 IP 打满用户名桶
+
+        for (int i = 0; i < ips; i++) {
+            String ip = "10.2.0." + (i + 1);
+            for (int n = 0; n < perIp; n++) {
+                ResponseEntity<Map<String, Object>> resp = login(request(ip));
+                assertThat(resp.getStatusCode().value())
+                        .as("IP %s 第 %d 次（IP 桶与用户名桶均未满）应当放行", ip, n + 1)
+                        .isEqualTo(200);
+            }
+        }
+
+        // 换第三个 IP（IP 桶全新）但用户名桶已满 ⇒ 必须 429。
+        // 若 isUsernameRateLimited 被改成恒 false（PIT 存活变异），这里会 200。
+        ResponseEntity<Map<String, Object>> limited = login(request("10.2.0.99"));
+        assertThat(limited.getStatusCode().value())
+                .as("用户名维度必须独立限流：换 IP 不能绕过同一账号的撞库限制")
+                .isEqualTo(429);
+        assertThat(limited.getBody())
+                .containsEntry("error", "too many login attempts, please try again later");
+    }
+
     // ===== 变异收口（P1 #7）：窗口边界 + 清理定时器（反射构造桶，零 sleep）=====
     //
     // 生存机理（A/B 实测复核过同族形状）：三个判定都用真实时钟跑，30/60 秒级的
