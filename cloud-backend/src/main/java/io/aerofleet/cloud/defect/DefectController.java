@@ -3,6 +3,7 @@ package io.aerofleet.cloud.defect;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
 import io.aerofleet.cloud.security.TenantContext;
+import jakarta.validation.Valid;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -39,21 +40,16 @@ public class DefectController {
 
     @PostMapping
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> createDefect(@RequestBody Map<String, Object> body) {
-        String kind = str(body, "kind");
-        Object latO = body.get("lat");
-        Object lonO = body.get("lon");
-        if (kind == null || !(latO instanceof Number lat) || !(lonO instanceof Number lon)) {
-            return ResponseEntity.badRequest().body(error("missing/bad fields: kind, lat, lon"));
-        }
-        double confidence = body.get("confidence") instanceof Number n ? n.doubleValue() : 0.5;
-        String towerNo = str(body, "towerNo");
+    public ResponseEntity<Map<String, Object>> createDefect(
+            @Valid @RequestBody DefectRequests.CreateDefect req) {
+        String towerNo = req.towerNo();
         if (towerNo != null && towerNo.isBlank()) {
             return ResponseEntity.badRequest().body(error("towerNo must be omitted or non-blank"));
         }
+        double confidence = req.confidence() == null ? 0.5 : req.confidence();
         try {
-            DefectEntity d = defects.createManual(kind, lat.doubleValue(), lon.doubleValue(),
-                    confidence, str(body, "note"), tenantScope(), towerNo);
+            DefectEntity d = defects.createManual(req.kind(), req.lat(), req.lon(),
+                    confidence, req.note(), tenantScope(), towerNo);
             return ResponseEntity.status(201).body(defectView(d));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(error(e.getMessage()));
@@ -91,13 +87,9 @@ public class DefectController {
     @PostMapping("/{id}/status")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> setDefectStatus(@PathVariable Long id,
-                                                               @RequestBody Map<String, Object> body) {
-        String status = str(body, "status");
-        if (status == null) {
-            return ResponseEntity.badRequest().body(error("missing field 'status'"));
-        }
+                                                               @Valid @RequestBody DefectRequests.SetStatus req) {
         try {
-            return ResponseEntity.ok(defectView(defects.setStatus(id, status, str(body, "note"))));
+            return ResponseEntity.ok(defectView(defects.setStatus(id, req.status(), req.note())));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(error(e.getMessage()));
         }
@@ -109,19 +101,11 @@ public class DefectController {
 
     @PostMapping("/work-orders")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> createWorkOrder(@RequestBody Map<String, Object> body) {
-        Object idsRaw = body.get("defectIds");
-        if (!(idsRaw instanceof List<?> rawIds) || rawIds.isEmpty()) {
-            return ResponseEntity.badRequest().body(error("missing field 'defectIds' (non-empty array)"));
-        }
-        List<Long> defectIds;
+    public ResponseEntity<Map<String, Object>> createWorkOrder(
+            @Valid @RequestBody DefectRequests.CreateWorkOrder req) {
+        List<Long> defectIds = req.defectIds();
         try {
-            defectIds = rawIds.stream().map(v -> ((Number) v).longValue()).toList();
-        } catch (ClassCastException e) {
-            return ResponseEntity.badRequest().body(error("defectIds must be numbers"));
-        }
-        try {
-            WorkOrderEntity wo = workOrders.create(str(body, "title"), str(body, "note"), defectIds,
+            WorkOrderEntity wo = workOrders.create(req.title(), req.note(), defectIds,
                     tenantScope());
             return ResponseEntity.status(201).body(workOrderView(wo, defectIds));
         } catch (IllegalArgumentException e) {
@@ -141,11 +125,8 @@ public class DefectController {
     @PostMapping("/work-orders/{id}/transition")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> transition(@PathVariable Long id,
-                                                           @RequestBody Map<String, Object> body) {
-        String action = str(body, "action");
-        if (action == null) {
-            return ResponseEntity.badRequest().body(error("missing field 'action'"));
-        }
+                                                           @Valid @RequestBody DefectRequests.Transition req) {
+        String action = req.action();
         WorkOrderStateMachine.Transition t;
         try {
             t = WorkOrderStateMachine.Transition.valueOf(action.toUpperCase());
@@ -154,7 +135,7 @@ public class DefectController {
                     + " (dispatch/start/resolve/cancel)"));
         }
         try {
-            WorkOrderEntity wo = workOrders.transition(id, t, str(body, "note"));
+            WorkOrderEntity wo = workOrders.transition(id, t, req.note());
             return ResponseEntity.ok(workOrderView(wo, workOrders.defectIdsOf(id)));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(404).body(error(e.getMessage()));
@@ -167,12 +148,9 @@ public class DefectController {
     @PostMapping("/work-orders/{id}/verify")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> verify(@PathVariable Long id,
-                                                      @RequestBody Map<String, Object> body) {
-        if (!(body.get("sysid") instanceof Number n)) {
-            return ResponseEntity.badRequest().body(error("missing field 'sysid'"));
-        }
+                                                      @Valid @RequestBody DefectRequests.Verify req) {
         try {
-            return ResponseEntity.ok(workOrders.verify(id, n.intValue()));
+            return ResponseEntity.ok(workOrders.verify(id, req.sysid()));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(404).body(error(e.getMessage()));
         } catch (IllegalWorkOrderTransitionException e) {
@@ -247,11 +225,6 @@ public class DefectController {
 
     private static Map<String, Object> error(String message) {
         return Map.of("status", "error", "result", message);
-    }
-
-    private static String str(Map<String, Object> body, String key) {
-        Object v = body.get(key);
-        return v instanceof String s && !s.isBlank() ? s : null;
     }
 
     /**
