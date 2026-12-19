@@ -11,8 +11,11 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.PriorityQueue;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -169,6 +172,110 @@ public class MeshTopologyService {
         }
         return links;
     }
+
+    /** 派生路由读模型 TTL（ms）：云端派生路由表的有效期。 */
+    private static final long DERIVED_ROUTE_TTL_MS = 60_000L;
+
+    /**
+     * 由聚合拓扑派生单节点路由表（FR-28 云端派生读模型）。
+     * <p>
+     * 在全网无向图（节点=已上报拓扑的 sysid，边=邻居关系）上以
+     * {@code sourceSysid} 为源跑 Dijkstra，得到到各可达节点的最短路径。
+     * <p>
+     * <b>语义</b>：这是云端按聚合拓扑算出的最短路，是<b>派生读模型</b>，
+     * 而非节点字面 AODV-lite 路由状态——drone 侧按需建路的实际路由表通过
+     * 邻居表间接反映在聚合拓扑里。边权镜像 drone 侧综合度量的跳数+信号项：
+     * {@code cost = 1 + (-RSSI) × 0.5}（信号越好成本越低；省略云端不可知
+     * 的端到端时延项）。
+     *
+     * @param sourceSysid 源节点 sysid
+     * @return 到各可达目标（不含源自身）的路由项，按 targetSysId 升序；
+     *         源未上报拓扑或不可达任何节点时返回空列表
+     */
+    public List<MeshNodeSnapshot.RouteEntryDto> deriveRoutes(int sourceSysid) {
+        return deriveRoutes(sourceSysid, System.currentTimeMillis());
+    }
+
+    /** 测试友好重载：显式传入派生时间戳。 */
+    List<MeshNodeSnapshot.RouteEntryDto> deriveRoutes(int sourceSysid, long nowMs) {
+        Map<Integer, List<LinkCost>> graph = buildGraph();
+        if (!graph.containsKey(sourceSysid)) {
+            return List.of();
+        }
+        Map<Integer, Double> dist = new HashMap<>();
+        Map<Integer, Integer> prev = new HashMap<>();
+        Map<Integer, Integer> hops = new HashMap<>();
+        dist.put(sourceSysid, 0.0);
+        hops.put(sourceSysid, 0);
+        PriorityQueue<NodeDist> pq = new PriorityQueue<>(Comparator.comparingDouble(nd -> nd.dist));
+        pq.offer(new NodeDist(sourceSysid, 0.0));
+        while (!pq.isEmpty()) {
+            NodeDist cur = pq.poll();
+            int u = cur.node;
+            if (cur.dist > dist.getOrDefault(u, Double.MAX_VALUE)) {
+                continue;
+            }
+            for (LinkCost e : graph.getOrDefault(u, List.of())) {
+                double nd = dist.get(u) + e.cost;
+                if (nd < dist.getOrDefault(e.to, Double.MAX_VALUE)) {
+                    dist.put(e.to, nd);
+                    prev.put(e.to, u);
+                    hops.put(e.to, hops.get(u) + 1);
+                    pq.offer(new NodeDist(e.to, nd));
+                }
+            }
+        }
+        List<MeshNodeSnapshot.RouteEntryDto> result = new ArrayList<>();
+        for (int target : dist.keySet()) {
+            if (target == sourceSysid) {
+                continue;
+            }
+            result.add(new MeshNodeSnapshot.RouteEntryDto(
+                    target, firstHop(prev, sourceSysid, target),
+                    hops.get(target), dist.get(target),
+                    true, nowMs + DERIVED_ROUTE_TTL_MS));
+        }
+        result.sort(Comparator.comparingInt(MeshNodeSnapshot.RouteEntryDto::targetSysId));
+        return result;
+    }
+
+    /** 无向图：节点 → 邻接边（含两个方向）。 */
+    private Map<Integer, List<LinkCost>> buildGraph() {
+        Map<Integer, List<LinkCost>> graph = new HashMap<>();
+        for (MeshNodeSnapshot snap : nodeSnapshots.values()) {
+            for (NeighborDto n : snap.neighbors) {
+                double cost = linkCost(n.rssiDbm());
+                graph.computeIfAbsent(snap.sysid, k -> new ArrayList<>())
+                        .add(new LinkCost(n.sysid(), cost));
+                graph.computeIfAbsent(n.sysid(), k -> new ArrayList<>())
+                        .add(new LinkCost(snap.sysid, cost));
+            }
+        }
+        return graph;
+    }
+
+    /** 链路成本：信号越好（RSSI 越接近 0）成本越低。 */
+    private static double linkCost(int rssiDbm) {
+        double rssi = Math.max(-100, Math.min(0, rssiDbm));
+        return 1.0 + (-rssi) * 0.5;
+    }
+
+    /** 从 target 沿 prev 回溯到 source 的第一跳。 */
+    private static int firstHop(Map<Integer, Integer> prev, int source, int target) {
+        int cur = target;
+        Integer p = prev.get(cur);
+        while (p != null && p != source) {
+            cur = p;
+            p = prev.get(cur);
+        }
+        return cur;
+    }
+
+    /** Dijkstra 优先队列元素。 */
+    private record NodeDist(int node, double dist) {}
+
+    /** 无向边。 */
+    private record LinkCost(int to, double cost) {}
 
     /** 链路质量序数 → 名称。 */
     private static String qualityName(int ordinal) {
