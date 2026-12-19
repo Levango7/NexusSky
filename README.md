@@ -65,8 +65,12 @@ npm run dev
 `docker-compose.yml` 三个服务**全员 host 网络**（MAVLink UDP 的发现/路由依赖同网段语义，
 bridge 网络下 backend 发往 `127.0.0.1:14540` 的探测包出不了容器——这是审查发现的实际缺陷，
 已修正）。host 模式下 `ports:` 无效，已删除。**本仓沙箱环境无法运行 Docker daemon
-（named pipe 被策略拒绝），compose 仅经过配置审查，未做 `docker compose up` 实测**；
-CI 也没有 docker runner。在有 Docker 的 Linux 机器上验证：
+（named pipe 被策略拒绝），本机不做 `docker compose up` 实测；但 CI 有 `compose-smoke`
+job（Linux ubuntu runner，`.github/workflows/ci.yml`）如实验证：`mvn package` 构建
+drone-sim/cloud-backend jar → `docker compose up` → 四断言（后端 HTTP 栈应答 /
+drone-sim 打出 "listening on UDP" / 五容器在超时窗内保持 Running / DB 登录
+`POST /api/v1/auth/login` 返回 200 带 token）→ `down`（`scripts/check-compose-smoke.sh`）。
+在有 Docker 的 Linux 机器上复跑：
 
 ```bash
 mvn -DskipTests package
