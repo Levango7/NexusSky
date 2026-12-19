@@ -1,9 +1,9 @@
 package io.aerofleet.cloud.api.controller;
 
-import io.aerofleet.cloud.api.exception.ApiExceptionHandler;
 import io.aerofleet.cloud.api.service.EmergencyOrchService;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -16,8 +16,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
-import static io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException;
 
 /**
  * 应急任务编排 REST 端点（M9 应急任务编排，FR-30）。
@@ -54,16 +52,17 @@ public class EmergencyOrchController {
      * <p>
      * 调用方需提供全部参数（scenarioType/centerLat/centerLon/radius/droneIds），
      * 适用于非预设场景的自定义编排。若需基于预设场景启动，请使用
-     * {@link #startScenario(int, Map)}（自动填充预设默认值）。
+     * {@link #startScenario(int, EmergencyOrchRequests.Start)}（自动填充预设默认值）。
      */
     @PostMapping("/orch/start")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> start(@RequestBody Map<String, Object> body) {
-        int scenarioType = numInt(body, "scenarioType", 3);
-        int centerLat = numInt(body, "centerLat", 0);
-        int centerLon = numInt(body, "centerLon", 0);
-        int radius = numInt(body, "radius", 1000);
-        List<Integer> droneIds = droneIdsOf(body);
+    public ResponseEntity<Map<String, Object>> start(
+            @Valid @RequestBody EmergencyOrchRequests.Start req) {
+        int scenarioType = req.scenarioType() == null ? 3 : req.scenarioType();
+        int centerLat = req.centerLat() == null ? 0 : req.centerLat();
+        int centerLon = req.centerLon() == null ? 0 : req.centerLon();
+        int radius = req.radius() == null ? 1000 : req.radius();
+        List<Integer> droneIds = req.droneIds() == null ? new ArrayList<>() : req.droneIds();
         long planId = service.start(scenarioType, centerLat, centerLon, radius, droneIds);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("planId", planId);
@@ -125,8 +124,8 @@ public class EmergencyOrchController {
     @PostMapping("/orch/{planId}/replan")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> replan(@PathVariable("planId") long planId,
-                                                      @RequestBody Map<String, Object> body) {
-        String reason = str(body, "reason", "");
+                                                      @Valid @RequestBody EmergencyOrchRequests.Replan req) {
+        String reason = req.reason() == null ? "" : req.reason();
         long newPlanId = service.replan(planId, reason);
         if (newPlanId < 0) {
             return ResponseEntity.status(404).body(
@@ -142,10 +141,10 @@ public class EmergencyOrchController {
     @PostMapping("/orch/{planId}/priority")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> adjustPriority(@PathVariable("planId") long planId,
-                                                              @RequestBody Map<String, Object> body) {
-        long taskId = numLong(body, "taskId", 0);
-        int priority = numInt(body, "priority", 4);
-        String reason = str(body, "reason", "");
+                                                              @Valid @RequestBody EmergencyOrchRequests.AdjustPriority req) {
+        long taskId = req.taskId() == null ? 0 : req.taskId();
+        int priority = req.priority() == null ? 4 : req.priority();
+        String reason = req.reason() == null ? "" : req.reason();
         Map<String, Object> result = service.adjustPriority(planId, taskId, priority, reason);
         if (result == null) {
             return ResponseEntity.status(404).body(
@@ -178,17 +177,17 @@ public class EmergencyOrchController {
      * 加载预设场景并启动（预设参数模式）。
      * <p>
      * 根据 type 查找预设场景，用预设默认值填充缺失的 radius/droneIds 参数，
-     * 然后委托 {@link #start(Map)} 启动。与 start 的区别：start 要求调用方
+     * 然后委托 {@link #start(EmergencyOrchRequests.Start)} 启动。与 start 的区别：start 要求调用方
      * 提供全部参数，startScenario 自动填充预设默认值，简化常见场景的调用。
      */
     @PostMapping("/scenarios/{type}/start")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> startScenario(@PathVariable("type") int type,
-                                                             @RequestBody Map<String, Object> body) {
-        int centerLat = numInt(body, "centerLat", 0);
-        int centerLon = numInt(body, "centerLon", 0);
-        int radius = numInt(body, "radius", 0);
-        List<Integer> droneIds = droneIdsOf(body);
+                                                             @Valid @RequestBody EmergencyOrchRequests.Start req) {
+        int centerLat = req.centerLat() == null ? 0 : req.centerLat();
+        int centerLon = req.centerLon() == null ? 0 : req.centerLon();
+        int radius = req.radius() == null ? 0 : req.radius();
+        List<Integer> droneIds = req.droneIds() == null ? new ArrayList<>() : req.droneIds();
         long planId = service.startScenario(type, centerLat, centerLon, radius, droneIds);
         if (planId < 0) {
             return ResponseEntity.status(404).body(
@@ -200,76 +199,4 @@ public class EmergencyOrchController {
         return ResponseEntity.ok(result);
     }
 
-    // =====================================================================
-    // 请求解析辅助
-    // =====================================================================
-
-    /**
-     * 从 body 提取 int 值，缺失返回默认值。
-     * <p>
-     * 数值格式异常时抛出 {@link BadRequestException}（400），而非让
-     * Spring 兜底返回 500。
-     */
-    private static int numInt(Map<String, Object> body, String key, int def) {
-        Object v = body.get(key);
-        if (v == null) {
-            return def;
-        }
-        if (v instanceof Number) {
-            return ((Number) v).intValue();
-        }
-        try {
-            return Integer.parseInt(v.toString());
-        } catch (NumberFormatException e) {
-            throw new BadRequestException("field '" + key + "' is not a valid integer: " + v);
-        }
-    }
-
-    /**
-     * 从 body 提取 long 值。
-     * <p>
-     * 数值格式异常时抛出 {@link BadRequestException}（400），而非让
-     * Spring 兜底返回 500。
-     */
-    private static long numLong(Map<String, Object> body, String key, long def) {
-        Object v = body.get(key);
-        if (v == null) {
-            return def;
-        }
-        if (v instanceof Number) {
-            return ((Number) v).longValue();
-        }
-        try {
-            return Long.parseLong(v.toString());
-        } catch (NumberFormatException e) {
-            throw new BadRequestException("field '" + key + "' is not a valid long: " + v);
-        }
-    }
-
-    /** 从 body 提取 String 值。 */
-    private static String str(Map<String, Object> body, String key, String def) {
-        Object v = body.get(key);
-        return v == null ? def : v.toString();
-    }
-
-    /** 从 body 提取 droneIds 列表。 */
-    @SuppressWarnings("unchecked")
-    private static List<Integer> droneIdsOf(Map<String, Object> body) {
-        Object v = body.get("droneIds");
-        if (v == null) {
-            return new ArrayList<>();
-        }
-        if (v instanceof List) {
-            List<Integer> result = new ArrayList<>();
-            for (Object o : (List<Object>) v) {
-                if (o instanceof Number) {
-                    result.add(((Number) o).intValue());
-                } else {
-                    result.add(Integer.parseInt(o.toString()));
-                }
-            }
-            return result;
-        }
-        return new ArrayList<>();
-    }
 }

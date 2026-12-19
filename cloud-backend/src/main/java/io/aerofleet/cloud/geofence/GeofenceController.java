@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -74,8 +75,12 @@ public class GeofenceController {
     })
     @PostMapping("/zones")
     @RequireRole(Role.ADMIN)
-    public ResponseEntity<Map<String, Object>> createZone(@RequestBody Map<String, Object> body) {
-        GeofenceZone zone = parseZone(body);
+    public ResponseEntity<Map<String, Object>> createZone(
+            @Valid @RequestBody GeofenceRequests.Zone req) {
+        if (req.id() == null) {
+            throw new BadRequestException("field 'id' is required");
+        }
+        GeofenceZone zone = parseZone(req.id(), req);
         store.addZone(zone);
         log.info("Geofence zone created via API: id={} name='{}'", zone.getId(), zone.getName());
         return ResponseEntity.ok(zoneToMap(zone));
@@ -119,13 +124,12 @@ public class GeofenceController {
     @PutMapping("/zones/{id}")
     @RequireRole(Role.ADMIN)
     public ResponseEntity<Map<String, Object>> updateZone(@PathVariable("id") int id,
-                                                          @RequestBody Map<String, Object> body) {
+                                                          @Valid @RequestBody GeofenceRequests.Zone req) {
         if (store.getZone(id) == null) {
             throw new NotFoundException("geofence zone not found: " + id);
         }
-        // 强制 body 中的 id 与路径一致
-        body.put("id", id);
-        GeofenceZone zone = parseZone(body);
+        // 强制以路径 id 为准（忽略 body 里的 id）
+        GeofenceZone zone = parseZone(id, req);
         store.updateZone(zone);
         log.info("Geofence zone updated via API: id={} name='{}'", zone.getId(), zone.getName());
         return ResponseEntity.ok(zoneToMap(zone));
@@ -212,52 +216,35 @@ public class GeofenceController {
     // JSON 解析 / 序列化
     // =====================================================================
 
-    /** 从请求 body 解析围栏区域。 */
-    private GeofenceZone parseZone(Map<String, Object> body) {
-        Object idObj = body.get("id");
-        if (idObj == null) {
-            throw new BadRequestException("field 'id' is required");
-        }
-        int id = toInt(idObj);
-        String name = toStr(body.get("name"));
-        if (name == null || name.isEmpty()) {
-            throw new BadRequestException("field 'name' is required");
-        }
-        String typeStr = toStr(body.get("type"));
-        if (typeStr == null) {
-            throw new BadRequestException("field 'type' is required (CIRCLE or POLYGON)");
-        }
-        GeofenceZone.Action action = parseAction(body.get("action"));
-        boolean enabled = body.containsKey("enabled") ? toBool(body.get("enabled")) : true;
-        FenceType fenceType = parseFenceType(body.get("fenceType"));
-        int proximityBufferM = parseProximityBufferM(body.get("proximityBufferM"));
+    /** 从请求 DTO 解析围栏区域（id 由调用方决定：创建用 body.id，更新用路径 id）。 */
+    private GeofenceZone parseZone(int id, GeofenceRequests.Zone req) {
+        String name = req.name();
+        String typeStr = req.type();
+        GeofenceZone.Action action = parseAction(req.action());
+        boolean enabled = req.enabled() == null || req.enabled();
+        FenceType fenceType = parseFenceType(req.fenceType());
+        int proximityBufferM = parseProximityBufferM(req.proximityBufferM());
 
         GeofenceZone zone;
         if ("CIRCLE".equalsIgnoreCase(typeStr)) {
-            double centerLat = toDouble(body.get("centerLat"), "centerLat");
-            double centerLon = toDouble(body.get("centerLon"), "centerLon");
-            double radiusM = toDouble(body.get("radiusM"), "radiusM");
+            double centerLat = requiredDouble(req.centerLat(), "centerLat");
+            double centerLon = requiredDouble(req.centerLon(), "centerLon");
+            double radiusM = requiredDouble(req.radiusM(), "radiusM");
             zone = GeofenceZone.circleZone(id, name, centerLat, centerLon, radiusM, action, fenceType, proximityBufferM);
         } else if ("POLYGON".equalsIgnoreCase(typeStr)) {
-            Object pointsObj = body.get("points");
-            if (!(pointsObj instanceof List)) {
+            List<GeofenceRequests.GeoPoint> rawPoints = req.points();
+            if (rawPoints == null) {
                 throw new BadRequestException("field 'points' must be a list of {lat, lon} for POLYGON");
             }
-            @SuppressWarnings("unchecked")
-            List<Object> rawPoints = (List<Object>) pointsObj;
             if (rawPoints.size() < 3) {
                 throw new BadRequestException("polygon requires at least 3 points, got " + rawPoints.size());
             }
             List<GeofenceZone.GeoPoint> points = new ArrayList<>();
-            for (Object p : rawPoints) {
-                if (!(p instanceof Map)) {
+            for (GeofenceRequests.GeoPoint p : rawPoints) {
+                if (p == null) {
                     throw new BadRequestException("each point must be {lat, lon}");
                 }
-                @SuppressWarnings("unchecked")
-                Map<String, Object> pm = (Map<String, Object>) p;
-                double plat = toDouble(pm.get("lat"), "lat");
-                double plon = toDouble(pm.get("lon"), "lon");
-                points.add(new GeofenceZone.GeoPoint(plat, plon));
+                points.add(new GeofenceZone.GeoPoint(p.lat(), p.lon()));
             }
             zone = GeofenceZone.polygonZone(id, name, points, action, fenceType, proximityBufferM);
         } else {
@@ -266,11 +253,17 @@ public class GeofenceController {
         return enabled ? zone : zone.withEnabled(false);
     }
 
-    private GeofenceZone.Action parseAction(Object obj) {
-        if (obj == null) {
+    private static double requiredDouble(Double value, String fieldName) {
+        if (value == null) {
+            throw new BadRequestException("field '" + fieldName + "' is required");
+        }
+        return value;
+    }
+
+    private GeofenceZone.Action parseAction(String s) {
+        if (s == null) {
             return GeofenceZone.Action.WARN;
         }
-        String s = String.valueOf(obj);
         if ("LOCK_RTH".equalsIgnoreCase(s)) {
             return GeofenceZone.Action.LOCK_RTH;
         }
@@ -281,11 +274,10 @@ public class GeofenceController {
     }
 
     /** 解析围栏类型 fenceType，未指定时默认 KEEP_IN，非法值返回 400。 */
-    private FenceType parseFenceType(Object obj) {
-        if (obj == null) {
+    private FenceType parseFenceType(String s) {
+        if (s == null) {
             return FenceType.KEEP_IN;
         }
-        String s = String.valueOf(obj);
         if ("KEEP_IN".equalsIgnoreCase(s)) {
             return FenceType.KEEP_IN;
         }
@@ -296,20 +288,14 @@ public class GeofenceController {
     }
 
     /** 解析接近缓冲区距离 proximityBufferM，未指定时默认 100，必须 > 0。 */
-    private int parseProximityBufferM(Object obj) {
-        if (obj == null) {
+    private int parseProximityBufferM(Integer value) {
+        if (value == null) {
             return 100;
         }
-        int val;
-        if (obj instanceof Number n) {
-            val = n.intValue();
-        } else {
-            val = Integer.parseInt(String.valueOf(obj));
+        if (value <= 0) {
+            throw new BadRequestException("field 'proximityBufferM' must be > 0, got " + value);
         }
-        if (val <= 0) {
-            throw new BadRequestException("field 'proximityBufferM' must be > 0, got " + val);
-        }
-        return val;
+        return value;
     }
 
     /** 围栏区域 → JSON Map。 */
@@ -353,35 +339,4 @@ public class GeofenceController {
         return m;
     }
 
-    // ------------------------------------------------------------------
-    // 类型转换辅助
-    // ------------------------------------------------------------------
-
-    private static int toInt(Object o) {
-        if (o instanceof Number n) {
-            return n.intValue();
-        }
-        return Integer.parseInt(String.valueOf(o));
-    }
-
-    private static String toStr(Object o) {
-        return o == null ? null : String.valueOf(o);
-    }
-
-    private static boolean toBool(Object o) {
-        if (o instanceof Boolean b) {
-            return b;
-        }
-        return Boolean.parseBoolean(String.valueOf(o));
-    }
-
-    private static double toDouble(Object o, String fieldName) {
-        if (o == null) {
-            throw new BadRequestException("field '" + fieldName + "' is required");
-        }
-        if (o instanceof Number n) {
-            return n.doubleValue();
-        }
-        return Double.parseDouble(String.valueOf(o));
-    }
 }

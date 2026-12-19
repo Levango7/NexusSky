@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -65,24 +66,18 @@ public class EmergencyCommandController {
     })
     @PostMapping
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> create(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> create(
+            @Valid @RequestBody EmergencyCommandRequests.Create req) {
         EmergencyCommand.IncidentType type = EmergencyCommand.IncidentType.fromString(
-                str(body, "incidentType", "其他"));
+                orDefault(req.incidentType(), "其他"));
         EmergencyCommand.Severity severity = EmergencyCommand.Severity.fromString(
-                str(body, "severity", "INFO"));
-        double lat = numDouble(body, "lat", 0);
-        double lon = numDouble(body, "lon", 0);
-        double alt = numDouble(body, "alt", 0);
-        // 地理坐标范围校验：lat ∈ [-90,90]，lon ∈ [-180,180]
-        if (lat < -90 || lat > 90) {
-            throw new BadRequestException("lat must be in [-90, 90], got: " + lat);
-        }
-        if (lon < -180 || lon > 180) {
-            throw new BadRequestException("lon must be in [-180, 180], got: " + lon);
-        }
-        String description = str(body, "description", "");
-        String reporterName = str(body, "reporterName", "");
-        String reporterContact = str(body, "reporterContact", "");
+                orDefault(req.severity(), "INFO"));
+        double lat = req.lat() == null ? 0 : req.lat();
+        double lon = req.lon() == null ? 0 : req.lon();
+        double alt = req.alt() == null ? 0 : req.alt();
+        String description = orDefault(req.description(), "");
+        String reporterName = orDefault(req.reporterName(), "");
+        String reporterContact = orDefault(req.reporterContact(), "");
         long receiveTimeMs = System.currentTimeMillis();
 
         EmergencyCommand cmd = new EmergencyCommand(
@@ -131,9 +126,9 @@ public class EmergencyCommandController {
     @PostMapping("/{id}/assess")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> assess(@PathVariable("id") String id,
-                                                       @RequestBody Map<String, Object> body) {
-        String assessmentResult = str(body, "assessmentResult", "");
-        String operator = str(body, "operator", "system");
+                                                       @Valid @RequestBody EmergencyCommandRequests.Assess req) {
+        String assessmentResult = orDefault(req.assessmentResult(), "");
+        String operator = orDefault(req.operator(), "system");
         EmergencyCommand cmd = workflow.assess(id, assessmentResult, operator);
         if (cmd == null) {
             throw new BadRequestException("assess failed: command " + id
@@ -150,16 +145,12 @@ public class EmergencyCommandController {
     @PostMapping("/{id}/deploy")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> deploy(@PathVariable("id") String id,
-                                                       @RequestBody Map<String, Object> body) {
-        String planName = str(body, "planName", "auto-plan");
-        String strategy = str(body, "strategy", "default");
-        int duration = numInt(body, "estimatedDurationMin", 60);
-        // 预计时长必须为正数
-        if (duration <= 0) {
-            throw new BadRequestException("estimatedDurationMin must be > 0, got: " + duration);
-        }
-        String relay = str(body, "communicationRelay", "mesh");
-        String operator = str(body, "operator", "system");
+                                                       @Valid @RequestBody EmergencyCommandRequests.Deploy req) {
+        String planName = orDefault(req.planName(), "auto-plan");
+        String strategy = orDefault(req.strategy(), "default");
+        int duration = req.estimatedDurationMin() == null ? 60 : req.estimatedDurationMin();
+        String relay = orDefault(req.communicationRelay(), "mesh");
+        String operator = orDefault(req.operator(), "system");
 
         EmergencyCommand.DeploymentPlan plan = new EmergencyCommand.DeploymentPlan(
                 planName, strategy, duration, relay);
@@ -179,8 +170,8 @@ public class EmergencyCommandController {
     @PostMapping("/{id}/execute")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> execute(@PathVariable("id") String id,
-                                                        @RequestBody Map<String, Object> body) {
-        String operator = str(body, "operator", "system");
+                                                        @Valid @RequestBody EmergencyCommandRequests.Execute req) {
+        String operator = orDefault(req.operator(), "system");
         EmergencyCommand cmd = workflow.startExecution(id, operator);
         if (cmd == null) {
             throw new BadRequestException("execute failed: command " + id
@@ -197,9 +188,9 @@ public class EmergencyCommandController {
     @PostMapping("/{id}/evaluate")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> evaluate(@PathVariable("id") String id,
-                                                         @RequestBody Map<String, Object> body) {
-        String evaluationResult = str(body, "evaluationResult", "");
-        String operator = str(body, "operator", "system");
+                                                         @Valid @RequestBody EmergencyCommandRequests.Evaluate req) {
+        String evaluationResult = orDefault(req.evaluationResult(), "");
+        String operator = orDefault(req.operator(), "system");
         EmergencyCommand cmd = workflow.evaluate(id, evaluationResult, operator);
         if (cmd == null) {
             throw new BadRequestException("evaluate failed: command " + id
@@ -216,9 +207,9 @@ public class EmergencyCommandController {
     @PostMapping("/{id}/close")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> close(@PathVariable("id") String id,
-                                                      @RequestBody Map<String, Object> body) {
-        String summary = str(body, "summary", "");
-        String operator = str(body, "operator", "system");
+                                                      @Valid @RequestBody EmergencyCommandRequests.Close req) {
+        String summary = orDefault(req.summary(), "");
+        String operator = orDefault(req.operator(), "system");
         EmergencyCommand cmd = workflow.close(id, summary, operator);
         if (cmd == null) {
             throw new BadRequestException("close failed: command " + id
@@ -327,30 +318,7 @@ public class EmergencyCommandController {
         }
     }
 
-    private static String str(Map<String, Object> body, String key, String def) {
-        Object v = body.get(key);
-        return v == null ? def : v.toString();
-    }
-
-    private static int numInt(Map<String, Object> body, String key, int def) {
-        Object v = body.get(key);
-        if (v == null) return def;
-        if (v instanceof Number) return ((Number) v).intValue();
-        try {
-            return Integer.parseInt(v.toString());
-        } catch (NumberFormatException e) {
-            throw new BadRequestException("field '" + key + "' is not a valid integer: " + v);
-        }
-    }
-
-    private static double numDouble(Map<String, Object> body, String key, double def) {
-        Object v = body.get(key);
-        if (v == null) return def;
-        if (v instanceof Number) return ((Number) v).doubleValue();
-        try {
-            return Double.parseDouble(v.toString());
-        } catch (NumberFormatException e) {
-            throw new BadRequestException("field '" + key + "' is not a valid double: " + v);
-        }
+    private static String orDefault(String value, String def) {
+        return value == null ? def : value;
     }
 }
