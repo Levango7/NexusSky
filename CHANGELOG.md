@@ -12,6 +12,7 @@
 - **joystick**：`DroneController.joystick` 补 `require(sysid)`，与同控制器其他命令端点使用同一可见性口径。
 - **发布门控**：`release.yml` 新增 `verify-ci` job，轮询同一 commit 的 CI workflow（`ci.yml`）run，只有出现 `conclusion=success` 才放行；`release` job `needs: verify-ci`，CI 失败或超时拒绝发布。发布构建本身仍 `-DskipTests`，测试证据由同 SHA CI 提供。
 - **NodePort**：Helm `values.yaml` 与 `deploy/k8s/gcs-web.yaml` 的 gcs-web Service 默认改 `ClusterIP`（经 Ingress TLS），NodePort 需显式 opt-in，避免默认明文旁路。
+- **监控默认收敛**：Alertmanager 默认 receiver 指向 compose 内 `alert-sink`（`deploy/monitoring/alert-sink.py`，JSONL 落盘）；Prometheus/Alertmanager/Grafana/Loki 端口只绑 127.0.0.1；Grafana 默认口令移除，必须显式设置 `GRAFANA_ADMIN_PASSWORD`。
 - **测试/文档**：新增 8 个 cloud-backend 用例（Audit 1、MavlinkSigning 1、Regulator 2、Edge 2、Twin 1、DeviceRegistry 1）；Java 6596→**6604**，cloud-backend 4319→**4327**；当前口径文档的测试计数同步，报告 §5 状态与 §9 更新。
 - **仍未修**：API Key `scopes` 未强制；master required checks 漏项；Argo `latest`；Alertmanager receiver 空、监控默认绑定；备份默认关；Mesh/LoRa/签名时间戳等通信项。见 `docs/project-review-2026-12-20.md` §5 与 §9。
 

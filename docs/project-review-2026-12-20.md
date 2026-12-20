@@ -205,7 +205,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | release 构建用 `-DskipTests`，tag 与 CI 并行跑、不等待 CI 结论 | `release.yml:93,149`（改后行号可能偏移） | **后续 P0 已修门控**：新增 `verify-ci` job 轮询同一 SHA 的 CI workflow 成功；`release` `needs: verify-ci`；CI 失败/超时拒绝发布（`-DskipTests` 仍保留，由同 SHA CI 提供测试证据） |
 | `existingSecret` 只被 Deployment 使用，备份/分区 CronJob 与内置 PG 引用 chart 自己的 `*-secret`；external secret 模式下该对象不存在 | `_helpers.tpl`、`deployment.yaml`、`backup-cronjob.yaml`、`flight-log-partitions-cronjob.yaml`、`postgres.yaml`（基线） | **本轮已修**：统一 `nexussky.secretName` helper，探针改为断言无残留 |
 | 默认 NodePort 30080 直接暴露 gcs-web/nginx，绕开 Ingress TLS；生产默认风险 | `values.yaml:160-161`、`service.yaml:58-69`、`ingress.yaml:14-31` | **后续 P0 已修**：Helm values 与 `deploy/k8s/gcs-web.yaml` 默认改 ClusterIP，走 Ingress TLS；NodePort 需显式 opt-in |
-| Alertmanager receiver 无 webhook/email；Prometheus/Grafana/Loki 绑定 0.0.0.0；Grafana 默认 admin/nexussky | `deploy/monitoring/alertmanager.yml:18-20` 等 | **未修** |
+| Alertmanager receiver 无 webhook/email；Prometheus/Grafana/Loki 绑定 0.0.0.0；Grafana 默认 admin/nexussky | `deploy/monitoring/alertmanager.yml:18-20` 等 | **后续 P0 已修（监控）**：默认 receiver 指向同 compose 的 alert-sink（JSONL 落盘）；Prometheus/AM/Grafana/Loki 端口只绑 127.0.0.1；Grafana 默认口令移除，必须显式 `GRAFANA_ADMIN_PASSWORD`。生产仍应接真实值班平台。 |
 | Argo Rollouts 用 `:latest + IfNotPresent`，与 Helm 模板的 latest→Always 相反 | `deploy/argo-rollouts/cloud-backend-rollout.yaml:62-65` | **未修** |
 | master required checks（38）漏 `orchestration-core` 与 `e2e-dock-mqtt`；红色仍可合并 | branch protection 只读 API + `ci.yml` | **未修**（需仓库管理员补保护，不是代码） |
 | `check-release-config.py` 只验存在性，不验 tag 前缀/先测试后发布 | 本次已补 tag 前缀；其余未补 | **部分修复** |
@@ -312,6 +312,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **joystick**：补 `require(sysid)`，与同控制器其它命令端点同口径。
 - **发布**：`release.yml` 新增 `verify-ci` job 轮询同 commit 的 `ci.yml` 运行，`release` `needs: verify-ci`；无成功结论/失败/超时拒绝发布。发布构建仍 `-DskipTests`。
 - **NodePort**：Helm values 与 `deploy/k8s/gcs-web.yaml` 的 gcs-web Service 默认改 `ClusterIP`（经 Ingress TLS）；NodePort 成为显式 opt-in。
+- **监控默认收敛**：`deploy/monitoring` 的 Alertmanager 默认 webhook 指向 compose 内 `alert-sink`（`alert-sink.py`，落盘 JSONL，不再只停留在 AM UI）；Prometheus/Alertmanager/Grafana/Loki 的发布端口全部绑 `127.0.0.1`；Grafana 默认口令移除（`GRAFANA_ADMIN_PASSWORD` 必填）。告警通知接入真实值班平台仍是生产前置项。
 
 **本批验证**：
 
