@@ -59,23 +59,20 @@ public class RegulatorController {
     private final RegulatorReportSink sink;
     private final ComplianceStateManager stateManager;
     private final TelemetryReportService telemetryReportService;
-    private final DeviceRegistry deviceRegistry;
+    /**
+     * 可选：部分切片测试（NoopReportSinkProfileTest）只装配 regulator 相关 bean，不提供
+     * DeviceRegistry。生产完整上下文有该 bean，此时按租户可见性守卫；缺失时非全局上下文
+     * 会 fail-closed（见 requireVisible）。
+     */
+    @Autowired(required = false)
+    private DeviceRegistry deviceRegistry;
 
     public RegulatorController(RegulatorReportSink sink,
                                ComplianceStateManager stateManager,
                                TelemetryReportService telemetryReportService) {
-        this(sink, stateManager, telemetryReportService, null);
-    }
-
-    @Autowired
-    public RegulatorController(RegulatorReportSink sink,
-                               ComplianceStateManager stateManager,
-                               TelemetryReportService telemetryReportService,
-                               DeviceRegistry deviceRegistry) {
         this.sink = sink;
         this.stateManager = stateManager;
         this.telemetryReportService = telemetryReportService;
-        this.deviceRegistry = deviceRegistry;
     }
 
     /**

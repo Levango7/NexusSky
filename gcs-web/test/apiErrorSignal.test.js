@@ -83,6 +83,10 @@ describe('api 失败信号', () => {
 
   it('调用方主动取消 ⇒ 不发事件', async () => {
     globalThis.fetch = vi.fn((_url, opts = {}) => new Promise((_r, reject) => {
+      // await ensureFreshToken 会先让出一次微任务：调用方可能在 fetch 真正开始前
+      // 就已 abort。按浏览器 fetch 语义，已 aborted 的 signal 必须立刻拒绝，
+      // 不能只等 abort 事件（否则 5s 单测超时，真实实现也可能空转）。
+      if (opts.signal && opts.signal.aborted) { reject(abortError()); return }
       opts.signal.addEventListener('abort', () => reject(abortError()), { once: true })
     }))
     const { seen, stop } = collect()

@@ -3,7 +3,7 @@
 > 复核对象：`F:\Nexus\NexusSky`。复核基线：`origin/master` `c7d88f14`；主工作树另有本地提交 `b6150fe2`（docs/db-shape-decision）和 13 个未提交的容量日志。后续分支已 rebase 到 `origin/master` `85ae7dd4`（含 #442/#443；上游新增 10 个 Java 测试）。
 > 本轮改动在隔离工作树 `F:\nexus\nexussky-review`、分支 `review/quality-20261220`，不覆盖主工作树。
 >
-> 方法：通读产品/架构/边界文档与关键源码，6 个并行只读审计（后端、通信、前端、AI/编排、测试/CI、产品/存储），定向 Java/Vitest 测试、Python 门禁自测与 Helm 渲染。未做全量回归、未接真机、未做生产渗透测试。
+> 方法：通读产品/架构/边界文档与关键源码，6 个并行只读审计（后端、通信、前端、AI/编排、测试/CI、产品/存储），定向 Java/Vitest 测试、Python 门禁自测与 Helm 渲染。撰写时未做全量回归；2026-12-21 已补本地全量（Java 6612、Vitest 692，均 0 失败）。未接真机、未做生产渗透测试。
 >
 > 本文的“已证实”指代码/配置可定位，或本轮命令/测试实际通过；“静态证据”不等于运行时已验证。
 
@@ -257,7 +257,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - ESLint（只跑本轮改动的 10 个 JS/JSX/test 文件）：通过，无输出。
 - Python 门禁：`check-release-config.py --self-test`（self-check OK）、`check-release-config.py`（通过）、`check-doc-counts.py`（通过，docs 62 与 README 一致）、`check-repo-hygiene.py`（通过，CHANGELOG 360 节）、`check-positioning-facts.py`（通过）。
 - Helm：`bash scripts/check-deploy-secrets.sh`（Git for Windows + helm v3.14.0）**全项通过**，包括新增的 I existingSecret 断言“所有消费方都引用外部名称”；helm lint 通过。
-- **未完成**：全量 cloud-backend/前端/Playwright 回归（本地 WSL 的共享 CI runner 负载下多次超时），以及 `check-test-count-docs.py` 的完整实测（缺完整 surefire/vitest 聚合报告，计数已按增量同步，需 CI 最终核对）；GitHub Actions 基线 master run 在改前是绿色（`gh run list` 查到成功记录），本轮 change 尚未 push 触发 CI。
+- **后续已补全量（2026-12-21）**：Windows JDK 17 的 Maven 全 reactor 复跑：**6612 tests，0 failures，0 errors，0 skipped（822 个测试类）**；`gcs-web` 全量 Vitest：**692 tests，0 failures（58 个文件）**。`check-test-count-docs.py` 用本地 surefire 报告与 Vitest JSON 核对通过。首跑暴露并修复 3 个 regulator 上下文 bean 测试和 1 个 abort 单测（见 §9 末）。**仍未完成**：Playwright 全量、真机、生产渗透；本轮 change 尚未 push 触发 CI（GitHub Actions 基线 master run 改前是绿色）。
 
 ---
 
@@ -321,7 +321,8 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - 后续补的 `DeviceRegistryTenantIsolationTest`：**8 tests, 0 failures**（含新 sysid 绑定例）；编译含全部本批 main/test 改动。
 - API Key scopes 定向 8 个测试类：**106 tests, 0 failures**（`ApiKeyAuthContractTest` 4、`ApiKeyControllerDeviceKeyTest` 23、`ApiKeyFilterCachedTest` 9、`ApiKeyScopePolicyTest` 4、`AuthControllerTest` 20、`RoleInterceptorTest` 26、`StreamTokenFilterTest` 13、`TenantScopeResolutionTest` 7）；覆盖 `ingest` 只放四条摄取腿、read/write 分流、drone:/mission: 路径、未知 scope fail-closed 及签发 400。
 - `HttpAuthChainTest`（dev-mode=false + rbac-enabled=true 完整链）：**20 tests, 0 failures**，新增 2 例：①租户 ADMIN 读审计 403、全局 ADMIN 读审计 200、租户 ADMIN 轮换签名密钥 403；②regulator verify/status 与 edge/twin 读按设备租户隔离，外租户 404/空，并有本租户正向对照。
+- **本地全量回归（2026-12-21）**：Maven 全 reactor **6612/6612**（cloud-backend 4335，822 个测试类）；Vitest **692/692**（58 个文件）。首跑发现并修复：`RegulatorController` 的 `DeviceRegistry` 改 `@Autowired(required=false)` 字段注入（无 registry 的 regulator 切片上下文 `NoopReportSinkProfileTest` 3 例此前启动失败）；`apiErrorSignal.test.js` 的已取消 mock 按浏览器语义在 signal 已 aborted 时立即拒绝（`await ensureFreshToken` 让出微任务后，取消可能发生在 fetch 开始前）。测试计数未变。
 - 测试数量：cloud-backend 4319→**4335**，Java 总 **6612**；前端仍 692。
-- 本批 `check-release-config.py`、`check-doc-counts.py`、`check-repo-hygiene.py`、`check-positioning-facts.py`、Helm 门禁与 YAML 解析的最终结果见交付说明/命令输出；未跑完整 4300+ cloud-backend 测试和 Playwright。
+- 本批 `check-release-config.py`、`check-doc-counts.py`、`check-repo-hygiene.py`、`check-positioning-facts.py`、Helm 门禁、YAML 解析与 `check-test-count-docs.py --frontend-json` 均通过；仍**未跑 Playwright 全量**、未 push。
 
 **仍未闭合（不要被“已修”状态误读）**：master required checks 漏项（#442 的 DB 决策不影响此）、生产体量备份恢复演练/实测 RTO、真实值班平台的通知对接、Helm/K8s 静态清单的 latest 镜像批量改造、Mesh/LoRa/签名 timestamp/NTRIP/PendingAcks 等通信项，以及 M9 集成端口、OneClick 失败路径、调度 retry 等。下一批仍应按 §7 的 P0/P1 顺序推进，而不是扩功能。

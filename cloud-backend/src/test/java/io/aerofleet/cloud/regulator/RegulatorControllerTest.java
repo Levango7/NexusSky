@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -462,7 +463,8 @@ class RegulatorControllerTest {
         DeviceRegistry registry = new DeviceRegistry();
         registry.provision(1, 7);
         RegulatorController scoped = new RegulatorController(
-                sink, stateManager, telemetryReportService, registry);
+                sink, stateManager, telemetryReportService);
+        ReflectionTestUtils.setField(scoped, "deviceRegistry", registry);
         TenantContext.setTenantId(8);
         try {
             assertThatThrownBy(() -> scoped.verify(new VerifyRequest(1, "SN-001", "CERT-001")))
@@ -491,7 +493,8 @@ class RegulatorControllerTest {
         registry.provision(1, 7);
         registry.provision(2, 8);
         RegulatorController scoped = new RegulatorController(
-                sink, stateManager, telemetryReportService, registry);
+                sink, stateManager, telemetryReportService);
+        ReflectionTestUtils.setField(scoped, "deviceRegistry", registry);
         TenantContext.setTenantId(7);
         try {
             List<Map<String, Object>> list = scoped.getAllStatus();
