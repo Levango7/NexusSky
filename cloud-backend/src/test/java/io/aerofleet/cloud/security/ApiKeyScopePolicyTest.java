@@ -25,6 +25,8 @@ class ApiKeyScopePolicyTest {
         assertThat(ApiKeyScopes.allows("[ingest]", "POST", "/api/v1/loRa/alarm")).isTrue();
         assertThat(ApiKeyScopes.allows("[ingest]", "POST", "/api/v1/offline-alarm/batch-upload")).isTrue();
         assertThat(ApiKeyScopes.allows("[ingest]", "POST", "/api/v1/offline-alarm/flush")).isTrue();
+        // 路径归一化：摄取腿的尾部斜杠必须被剥掉，否则 ingest 会被一条等价路径挡死
+        assertThat(ApiKeyScopes.allows("[ingest]", "POST", "/api/v1/alarms/events/")).isTrue();
         assertThat(ApiKeyScopes.allows("[ingest]", "GET", "/api/v1/alarms/events")).isFalse();
         assertThat(ApiKeyScopes.allows("[ingest]", "POST", "/api/v1/drones/1/commands")).isFalse();
     }

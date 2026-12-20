@@ -455,6 +455,22 @@ class RoleInterceptorTest {
     }
 
     @Test
+    @DisplayName("直调：scope 不允许时 preHandle 返回 false（翻成 true = 拦截器放行但响应已写 403）")
+    void scopeDenialReturnsFalseFromPreHandle() throws Exception {
+        ApiKeyContext.set("nsk_ingest", 1, "[ingest]", "OPERATOR");
+        RoleInterceptor interceptor = new RoleInterceptor(mock(JwtDecoder.class), false, true);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/rbac/operator");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertThat(interceptor.preHandle(request, response, handler("operator")))
+                .as("scope 拒绝时返回值必须为 false：写 403 已 committed，MockMvc 面上翻成 true 照样绿")
+                .isFalse();
+        assertThat(response.getStatus()).isEqualTo(HttpServletResponse.SC_FORBIDDEN);
+        assertThat(response.getContentAsString())
+                .contains("forbidden: API key scope does not allow GET /rbac/operator");
+    }
+
+    @Test
     @DisplayName("直调：角色满足时 preHandle 返回 true（对照组，证明上面三个 false 不是恒 false）")
     void satisfyingRoleReturnsTrueFromPreHandle() throws Exception {
         JwtDecoder decoder = mock(JwtDecoder.class);
