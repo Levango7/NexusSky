@@ -8,11 +8,14 @@ import { api } from '../api.js'
 
 const POLL_MS = 1000
 
-const PUMP_STATE_META = {
-  IDLE: { label: '空闲', color: 'var(--dim)' },
+// 喷洒任务状态：照抄后端 SprayTask.State（PENDING/RUNNING/PAUSED/COMPLETED/FAILED）。
+// 旧常量表叫 PUMP_STATE_META、读 status.pumpState——后端从未返回该字段。
+const SPRAY_STATE_META = {
+  PENDING: { label: '待开始', color: 'var(--dim)' },
   RUNNING: { label: '喷洒中', color: 'var(--ok)' },
   PAUSED: { label: '暂停', color: 'var(--warn)' },
-  FAULT: { label: '故障', color: 'var(--crit)' },
+  COMPLETED: { label: '已完成', color: 'var(--cyan)' },
+  FAILED: { label: '失败', color: 'var(--crit)' },
 }
 
 const DELIVERY_STATE_META = {
@@ -41,11 +44,13 @@ export default function SprayPanel({ drones = [] }) {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState(null)
 
-  // 喷洒任务创建表单
+  // 喷洒任务创建表单。界面按 L / L·s⁻¹ 录入，提交时换算成后端要的 mL / mL·s⁻¹
+  // （SprayTaskRequest：targetSysid / waypoints / targetRate / capacityMl / sprayWidth）。
   const [form, setForm] = useState({
-    volume: 10, // 喷洒量 L
-    rate: 1.5, // 喷洒速率 L/s
-    segments: '22.5916,113.9345;22.5920,113.9350;22.5924,113.9345', // 航段列表
+    volume: 10, // 药箱容量 L
+    rate: 1.5, // 目标流量 L/s
+    width: 3, // 喷幅 m
+    segments: '22.5916,113.9345;22.5920,113.9350;22.5924,113.9345', // 航点列表
   })
 
   // 喷洒状态
@@ -131,17 +136,24 @@ export default function SprayPanel({ drones = [] }) {
         return { lat, lon }
       })
       .filter((p) => !Number.isNaN(p.lat) && !Number.isNaN(p.lon))
-    if (segments.length < 1) {
-      setResult({ ok: false, msg: '至少需要 1 个航段' })
+    if (segments.length < 2) {
+      setResult({ ok: false, msg: '至少需要 2 个航点（起点 + 终点）' })
+      return
+    }
+    const sprayWidth = Number(form.width)
+    if (!(sprayWidth > 0)) {
+      setResult({ ok: false, msg: '喷幅必须大于 0' })
       return
     }
     await call(
       () =>
+        // 字段名与单位照后端 SprayTaskRequest：航点 2~1024 个、{lat,lon} 有序对、mL / mL·s⁻¹
         api.createSprayTask({
-          sysid,
-          volume: Number(form.volume),
-          rate: Number(form.rate),
-          segments,
+          targetSysid: sysid,
+          waypoints: segments.map((p) => [p.lat, p.lon]),
+          targetRate: Number(form.rate) * 1000, // L/s → mL/s
+          capacityMl: Number(form.volume) * 1000, // L → mL
+          sprayWidth,
         }),
       '创建喷洒任务'
     )
@@ -161,15 +173,14 @@ export default function SprayPanel({ drones = [] }) {
 
   const upd = (k) => (e) => setForm({ ...form, [k]: e.target.value })
 
-  const pumpMeta = status?.pumpState
-    ? PUMP_STATE_META[status.pumpState] || { label: status.pumpState, color: 'var(--dim)' }
+  // 后端 /spray/by-sysid/{sysid} 真实字段：state / coveredArea / coverageRate(0~100) /
+  // remainingChemical(mL) / currentSegment / segmentCount。旧代码读的 pumpState /
+  // totalVolume / remainingVolume 后端从未返回 ⇒ 状态徽章、液量、进度条恒为占位。
+  const stateMeta = status?.state
+    ? SPRAY_STATE_META[status.state] || { label: status.state, color: 'var(--dim)' }
     : null
-
-  // 液量百分比
-  const totalVol = status?.totalVolume || form.volume
-  const remainVol = status?.remainingVolume ?? null
-  const remainPct =
-    remainVol != null && totalVol > 0 ? Math.max(0, Math.min(100, (remainVol / totalVol) * 100)) : null
+  const remainMl = typeof status?.remainingChemical === 'number' ? status.remainingChemical : null
+  const coveragePct = typeof status?.coverageRate === 'number' ? status.coverageRate : null
 
   const sites = sequence?.sites || []
 
@@ -221,7 +232,7 @@ export default function SprayPanel({ drones = [] }) {
               }}
             >
               <div>
-                <label htmlFor="spray-volume" style={labelStyle}>喷洒量 (L)</label>
+                <label htmlFor="spray-volume" style={labelStyle}>药箱容量 (L)</label>
                 <input
                   id="spray-volume"
                   style={inputStyle}
@@ -233,7 +244,7 @@ export default function SprayPanel({ drones = [] }) {
                 />
               </div>
               <div>
-                <label htmlFor="spray-rate" style={labelStyle}>喷洒速率 (L/s)</label>
+                <label htmlFor="spray-rate" style={labelStyle}>目标流量 (L/s)</label>
                 <input
                   id="spray-rate"
                   style={inputStyle}
@@ -244,9 +255,21 @@ export default function SprayPanel({ drones = [] }) {
                   onChange={upd('rate')}
                 />
               </div>
+              <div>
+                <label htmlFor="spray-width" style={labelStyle}>喷幅 (m)</label>
+                <input
+                  id="spray-width"
+                  style={inputStyle}
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={form.width}
+                  onChange={upd('width')}
+                />
+              </div>
               <div style={{ gridColumn: '1 / -1' }}>
                 <label htmlFor="spray-waypoints" style={labelStyle}>
-                  航段列表（lat,lon 用分号或换行分隔）
+                  航点列表（lat,lon 用分号或换行分隔，至少 2 个）
                 </label>
                 <textarea
                   id="spray-waypoints"
@@ -347,20 +370,20 @@ export default function SprayPanel({ drones = [] }) {
                     #{sysid}
                   </div>
                 </div>
-                {pumpMeta && (
+                {stateMeta && (
                   <span
                     className="mono"
                     style={{
                       fontSize: 11,
                       padding: '4px 10px',
                       borderRadius: 999,
-                      border: `1px solid ${pumpMeta.color}55`,
-                      color: pumpMeta.color,
+                      border: `1px solid ${stateMeta.color}55`,
+                      color: stateMeta.color,
                       background: 'var(--panel-2)',
                       letterSpacing: 0.5,
                     }}
                   >
-                    {pumpMeta.label}
+                    {stateMeta.label}
                   </span>
                 )}
               </div>
@@ -383,27 +406,27 @@ export default function SprayPanel({ drones = [] }) {
                     }}
                   >
                     <SummaryItem
-                      label="剩余液量"
-                      value={remainVol != null ? `${remainVol.toFixed(1)} L` : '--'}
+                      label="剩余药量"
+                      value={remainMl != null ? `${(remainMl / 1000).toFixed(2)} L` : '--'}
                       color="var(--cyan)"
                     />
                     <SummaryItem
-                      label="喷洒速率"
-                      value={status.rate != null ? `${status.rate.toFixed(2)} L/s` : '--'}
+                      label="覆盖率"
+                      value={coveragePct != null ? `${coveragePct.toFixed(0)}%` : '--'}
                       color="var(--ok)"
                     />
                     <SummaryItem
-                      label="已喷洒"
+                      label="航段"
                       value={
-                        status.sprayedVolume != null
-                          ? `${status.sprayedVolume.toFixed(1)} L`
+                        status.segmentCount != null
+                          ? `${status.currentSegment ?? 0}/${status.segmentCount}`
                           : '--'
                       }
                     />
                   </div>
 
-                  {/* 液量进度条 */}
-                  {remainPct != null && (
+                  {/* 覆盖进度条 */}
+                  {coveragePct != null && (
                     <div style={{ marginTop: 12 }}>
                       <div
                         style={{
@@ -414,8 +437,10 @@ export default function SprayPanel({ drones = [] }) {
                           marginBottom: 4,
                         }}
                       >
-                        <span>液量</span>
-                        <span className="mono">{remainPct.toFixed(0)}%</span>
+                        <span>覆盖率</span>
+                        <span className="mono">
+                          {Math.max(0, Math.min(100, coveragePct)).toFixed(0)}%
+                        </span>
                       </div>
                       <div
                         style={{
@@ -429,7 +454,7 @@ export default function SprayPanel({ drones = [] }) {
                         <div
                           style={{
                             height: '100%',
-                            width: `${remainPct}%`,
+                            width: `${Math.max(0, Math.min(100, coveragePct))}%`,
                             background:
                               'linear-gradient(90deg, var(--cyan), var(--ok))',
                             transition: 'width .3s',

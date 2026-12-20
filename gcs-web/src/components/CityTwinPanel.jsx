@@ -46,10 +46,14 @@ const SIM_STATUS_META = {
 }
 
 // 标绘类型 → 颜色 / 标签
+// 标绘类型：照抄后端 SituationMarker.MarkerType（POINT/LINE/POLYGON/CIRCLE/TEXT）。
+// 旧键 ROUTE / AREA 不是枚举值，选到即 400（Cannot deserialize value of type MarkerType）。
 const MARKER_TYPE_META = {
-  POINT: { color: 'var(--cyan)', label: '标记点' },
-  ROUTE: { color: 'var(--ok)', label: '路线' },
-  AREA: { color: 'var(--warn)', label: '区域' },
+  POINT: { color: 'var(--cyan)', label: '点' },
+  LINE: { color: 'var(--ok)', label: '线' },
+  POLYGON: { color: 'var(--warn)', label: '多边形' },
+  CIRCLE: { color: 'var(--ok)', label: '圆' },
+  TEXT: { color: 'var(--dim)', label: '文字' },
 }
 
 
@@ -248,10 +252,11 @@ export default function CityTwinPanel({ twinStates }) {
       setMarkerError('坐标必须为有效数字')
       return
     }
+    // 字段名照后端 SituationMarker：coordinates 是 [[lat, lon], ...]（旧代码发 lat/lon 被静默丢弃，
+    // 标绘创建出来没有坐标；显示端同样要读 coordinates[0]）
     const payload = {
       type: markerForm.type,
-      lat,
-      lon,
+      coordinates: [[lat, lon]],
       label: markerForm.label.trim() || undefined,
     }
     setCreatingMarker(true)
@@ -400,13 +405,20 @@ export default function CityTwinPanel({ twinStates }) {
                 markers.map((m, i) => {
                   const markerType = pick(m, 'type')
                   const meta = MARKER_TYPE_META[markerType] || { color: 'var(--dim)', label: markerType || '--' }
+                  // 坐标读后端真实字段 coordinates：[[lat, lon], ...]（兼容单点 [lat, lon] 形状）
+                  const coords = pick(m, 'coordinates')
+                  let lat = null
+                  let lon = null
+                  if (Array.isArray(coords) && coords.length > 0) {
+                    if (Array.isArray(coords[0])) { [lat, lon] = coords[0] } else { [lat, lon] = coords }
+                  }
                   return (
                     <div key={pick(m, 'id', 'markerId') ?? `marker-${i}`} style={{ padding: '4px 10px', borderBottom: '1px solid var(--line-2)', borderLeft: `3px solid ${meta.color}` }}>
                       <div style={{ fontSize: 9, display: 'flex', gap: 6, alignItems: 'center' }}>
                         <span style={{ color: meta.color, fontWeight: 'bold' }}>[{meta.label}]</span>
                         <span style={{ color: 'var(--text)' }}>{pick(m, 'label') || '--'}</span>
                         <span style={{ color: 'var(--dim-2)', fontFamily: 'var(--mono)' }}>
-                          {pick(m, 'lat') != null ? Number(pick(m, 'lat')).toFixed(4) : '--'}, {pick(m, 'lon') != null ? Number(pick(m, 'lon')).toFixed(4) : '--'}
+                          {lat != null ? Number(lat).toFixed(4) : '--'}, {lon != null ? Number(lon).toFixed(4) : '--'}
                         </span>
                       </div>
                     </div>

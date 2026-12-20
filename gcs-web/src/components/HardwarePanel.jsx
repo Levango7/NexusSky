@@ -8,7 +8,13 @@ import { api } from '../api.js'
 
 const POLL_MS = 1000
 
-const RADAR_MODES = ['SECTOR', 'FULL', 'STARE']
+// 后端 ScanMode 枚举（HardwareDataController.configureRadar 用 ScanMode.valueOf 解析，
+// 取值写错即 400 No enum constant）
+const RADAR_MODES = [
+  { value: 'SECTOR_SCAN', label: '扇区扫描' },
+  { value: 'STARE', label: '凝视' },
+  { value: 'TRACK_WHILE_SCAN', label: '边扫边跟' },
+]
 
 const TRACK_STATE_META = {
   INIT: { label: '初始', color: 'var(--dim)' },
@@ -35,12 +41,18 @@ export default function HardwarePanel({ drones = [] }) {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState(null)
 
-  // 雷达配置表单
+  // 雷达配置表单。字段名照后端 HardwareRequests.RadarConfig：
+  // sysid / mode / azimCenter / azimWidth / elevCenter / beamWidth / range / scanPeriodMs / enabled。
+  // 旧表单发的是 mode:'SECTOR' + azStart/azEnd/period——多项对不上契约且缺必填字段，每次提交必 400。
   const [radarForm, setRadarForm] = useState({
-    mode: 'SECTOR',
-    azStart: 0,
-    azEnd: 180,
-    period: 2, // 扫描周期 s
+    mode: 'SECTOR_SCAN',
+    azimCenter: 90, // 方位角中心 (°)
+    azimWidth: 180, // 方位角宽度 (°)
+    elevCenter: 0, // 俯仰角中心 (°)
+    beamWidth: 10, // 波束宽度 (°)
+    range: 500, // 作用距离 (m)
+    scanPeriodMs: 2000, // 扫描周期 (ms)
+    enabled: true,
   })
 
   // 物理模型
@@ -131,9 +143,13 @@ export default function HardwarePanel({ drones = [] }) {
         api.configureRadar({
           sysid,
           mode: radarForm.mode,
-          azStart: Number(radarForm.azStart),
-          azEnd: Number(radarForm.azEnd),
-          period: Number(radarForm.period),
+          azimCenter: Number(radarForm.azimCenter),
+          azimWidth: Number(radarForm.azimWidth),
+          elevCenter: Number(radarForm.elevCenter),
+          beamWidth: Number(radarForm.beamWidth),
+          range: Number(radarForm.range),
+          scanPeriodMs: Number(radarForm.scanPeriodMs),
+          enabled: Boolean(radarForm.enabled),
         }),
       '雷达配置'
     )
@@ -219,47 +235,90 @@ export default function HardwarePanel({ drones = [] }) {
                 <label htmlFor="radar-mode" style={labelStyle}>扫描模式</label>
                 <select id="radar-mode" style={inputStyle} value={radarForm.mode} onChange={updRadar('mode')}>
                   {RADAR_MODES.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
+                    <option key={m.value} value={m.value}>
+                      {m.label}
                     </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label htmlFor="radar-az-start" style={labelStyle}>方位角起始 (°)</label>
+                <label htmlFor="radar-azim-center" style={labelStyle}>方位角中心 (°)</label>
                 <input
-                  id="radar-az-start"
+                  id="radar-azim-center"
                   style={inputStyle}
                   type="number"
-                  min="0"
-                  max="359"
-                  value={radarForm.azStart}
-                  onChange={updRadar('azStart')}
+                  step="any"
+                  value={radarForm.azimCenter}
+                  onChange={updRadar('azimCenter')}
                 />
               </div>
               <div>
-                <label htmlFor="radar-az-end" style={labelStyle}>方位角终止 (°)</label>
+                <label htmlFor="radar-azim-width" style={labelStyle}>方位角宽度 (°)</label>
                 <input
-                  id="radar-az-end"
+                  id="radar-azim-width"
                   style={inputStyle}
                   type="number"
                   min="0"
-                  max="359"
-                  value={radarForm.azEnd}
-                  onChange={updRadar('azEnd')}
+                  step="any"
+                  value={radarForm.azimWidth}
+                  onChange={updRadar('azimWidth')}
                 />
               </div>
-              <div style={{ gridColumn: '1 / -1' }}>
-                <label htmlFor="radar-period" style={labelStyle}>扫描周期 (s)</label>
+              <div>
+                <label htmlFor="radar-elev-center" style={labelStyle}>俯仰角中心 (°)</label>
                 <input
-                  id="radar-period"
+                  id="radar-elev-center"
                   style={inputStyle}
                   type="number"
-                  min="0.1"
-                  step="0.1"
-                  value={radarForm.period}
-                  onChange={updRadar('period')}
+                  step="any"
+                  value={radarForm.elevCenter}
+                  onChange={updRadar('elevCenter')}
                 />
+              </div>
+              <div>
+                <label htmlFor="radar-beam-width" style={labelStyle}>波束宽度 (°)</label>
+                <input
+                  id="radar-beam-width"
+                  style={inputStyle}
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={radarForm.beamWidth}
+                  onChange={updRadar('beamWidth')}
+                />
+              </div>
+              <div>
+                <label htmlFor="radar-range" style={labelStyle}>作用距离 (m)</label>
+                <input
+                  id="radar-range"
+                  style={inputStyle}
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={radarForm.range}
+                  onChange={updRadar('range')}
+                />
+              </div>
+              <div>
+                <label htmlFor="radar-period-ms" style={labelStyle}>扫描周期 (ms)</label>
+                <input
+                  id="radar-period-ms"
+                  style={inputStyle}
+                  type="number"
+                  min="1"
+                  step="100"
+                  value={radarForm.scanPeriodMs}
+                  onChange={updRadar('scanPeriodMs')}
+                />
+              </div>
+              <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <input
+                  id="radar-enabled"
+                  type="checkbox"
+                  checked={radarForm.enabled}
+                  onChange={(e) => setRadarForm({ ...radarForm, enabled: e.target.checked })}
+                />
+                <label htmlFor="radar-enabled" style={{ ...labelStyle, marginBottom: 0 }}>启用雷达扫描</label>
               </div>
               <div style={{ gridColumn: '1 / -1' }}>
                 <button
