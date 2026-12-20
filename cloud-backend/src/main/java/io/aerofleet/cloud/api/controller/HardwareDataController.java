@@ -9,6 +9,7 @@ import io.aerofleet.mavlink.enums.ScanMode;
 import io.aerofleet.mavlink.messages.ImuDataMsg;
 import io.aerofleet.mavlink.messages.LidarDataMsg;
 import io.aerofleet.mavlink.messages.RadarTargetMsg;
+import jakarta.validation.Valid;
 
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
@@ -66,26 +67,16 @@ public class HardwareDataController {
     /** FR-24 配置雷达扫描。 */
     @PostMapping("/radar/config")
     @RequireRole(Role.ADMIN)
-    public ResponseEntity<Map<String, Object>> configureRadar(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> configureRadar(
+            @Valid @RequestBody HardwareRequests.RadarConfig req) {
         try {
-            int sysid = num(body, "sysid").intValue();
-            // FR: sysid 范围校验（MAVLink sysid 为 u8，有效范围 1~255）
-            if (sysid < 1 || sysid > 255) {
-                return ResponseEntity.badRequest().body(
-                        Map.of("error", "sysid must be in [1, 255]"));
-            }
-            ScanMode mode = ScanMode.valueOf(str(body, "mode"));
-            double azimCenter = num(body, "azimCenter").doubleValue();
-            double azimWidth = num(body, "azimWidth").doubleValue();
-            double elevCenter = num(body, "elevCenter").doubleValue();
-            double beamWidth = num(body, "beamWidth").doubleValue();
-            double range = num(body, "range").doubleValue();
-            int scanPeriodMs = num(body, "scanPeriodMs").intValue();
-            boolean enabled = body.get("enabled") instanceof Boolean b ? b : false;
+            ScanMode mode = ScanMode.valueOf(req.mode());
+            boolean enabled = Boolean.TRUE.equals(req.enabled());
 
             RadarController.RadarScanConfig cfg = new RadarController.RadarScanConfig(
-                    sysid, mode, azimCenter, azimWidth, elevCenter, beamWidth,
-                    range, scanPeriodMs, enabled);
+                    req.sysid(), mode, req.azimCenter(), req.azimWidth(),
+                    req.elevCenter(), req.beamWidth(), req.range(),
+                    req.scanPeriodMs(), enabled);
             RadarController.RadarScanConfig stored = radarController.configure(cfg);
             return ResponseEntity.ok(radarConfigView(stored));
         } catch (IllegalArgumentException e) {
@@ -140,17 +131,12 @@ public class HardwareDataController {
     /** FR-26 配置气动参数。 */
     @PostMapping("/rotor/config")
     @RequireRole(Role.ADMIN)
-    public ResponseEntity<Map<String, Object>> configureRotor(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> configureRotor(
+            @Valid @RequestBody HardwareRequests.RotorConfig req) {
         try {
-            int sysid = num(body, "sysid").intValue();
-            int rotorCount = num(body, "rotorCount").intValue();
-            double diameter = num(body, "diameter").doubleValue();
-            double pitch = num(body, "pitch").doubleValue();
-            double maxRpm = num(body, "maxRpm").doubleValue();
-            double airDensity = num(body, "airDensity").doubleValue();
-
             RotorController.RotorConfig cfg = new RotorController.RotorConfig(
-                    sysid, rotorCount, diameter, pitch, maxRpm, airDensity);
+                    req.sysid(), req.rotorCount(), req.diameter(), req.pitch(),
+                    req.maxRpm(), req.airDensity());
             RotorController.RotorConfig stored = rotorController.configure(cfg);
             return ResponseEntity.ok(rotorConfigView(stored));
         } catch (IllegalArgumentException e) {
@@ -286,15 +272,4 @@ public class HardwareDataController {
         return v;
     }
 
-    private static Number num(Map<String, Object> body, String key) {
-        Object v = body.get(key);
-        if (v instanceof Number n) return n;
-        throw new IllegalArgumentException("missing numeric field '" + key + "'");
-    }
-
-    private static String str(Map<String, Object> body, String key) {
-        Object v = body.get(key);
-        if (v instanceof String s) return s;
-        throw new IllegalArgumentException("missing string field '" + key + "'");
-    }
 }

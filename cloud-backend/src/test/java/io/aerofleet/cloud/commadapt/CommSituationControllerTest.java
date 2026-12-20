@@ -103,10 +103,8 @@ class CommSituationControllerTest {
     @Test
     @DisplayName("POST /switch/{sysid} 未注册无人机应抛出 NotFoundException")
     void switchLink_unregisteredDrone_shouldThrowNotFound() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("targetLink", "SATELLITE");
         assertThrows(io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException.class,
-                () -> controller.switchLink(999, body));
+                () -> controller.switchLink(999, new CommSituationRequests.SwitchLink("SATELLITE")));
     }
 
     @Test
@@ -116,10 +114,8 @@ class CommSituationControllerTest {
         registry.registerIfAbsent(sysid);
         monitor.collectQuality(sysid);
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("targetLink", "MESH");
-
-        ResponseEntity<Map<String, Object>> response = controller.switchLink(sysid, body);
+        ResponseEntity<Map<String, Object>> response = controller.switchLink(
+                sysid, new CommSituationRequests.SwitchLink("MESH"));
         assertEquals(HttpStatus.OK, response.getStatusCode());
 
         Map<String, Object> resultBody = response.getBody();
@@ -136,12 +132,9 @@ class CommSituationControllerTest {
         int sysid = 1;
         registry.registerIfAbsent(sysid);
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("targetLink", "INVALID_LINK");
-
         // P1-fix: 改为 BadRequestException，返回 HTTP 400 而非 500
         assertThrows(io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException.class,
-                () -> controller.switchLink(sysid, body));
+                () -> controller.switchLink(sysid, new CommSituationRequests.SwitchLink("INVALID_LINK")));
     }
 
     @Test
@@ -198,12 +191,8 @@ class CommSituationControllerTest {
     @Test
     @DisplayName("PUT /config 应更新配置字段")
     void updateConfig_shouldUpdateFields() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("switchThreshold", 70);
-        body.put("failoverThreshold", 50);
-        body.put("autoSwitchEnabled", false);
-
-        ResponseEntity<Map<String, Object>> response = controller.updateConfig(body);
+        ResponseEntity<Map<String, Object>> response = controller.updateConfig(
+                new CommSituationRequests.UpdateConfig(70, 50, null, false, null));
         assertEquals(HttpStatus.OK, response.getStatusCode());
 
         Map<String, Object> resultBody = response.getBody();
@@ -220,10 +209,8 @@ class CommSituationControllerTest {
     @DisplayName("PUT /config 部分更新应保留未提供字段的原值")
     void updateConfig_partialUpdate_shouldKeepOriginalValues() {
         // 只更新一个字段
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("switchThreshold", 80);
-
-        ResponseEntity<Map<String, Object>> response = controller.updateConfig(body);
+        ResponseEntity<Map<String, Object>> response = controller.updateConfig(
+                new CommSituationRequests.UpdateConfig(80, null, null, null, null));
         assertEquals(HttpStatus.OK, response.getStatusCode());
 
         Map<String, Object> resultBody = response.getBody();

@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -144,11 +145,10 @@ public class CommSituationController {
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> switchLink(
             @PathVariable("sysid") int sysid,
-            @RequestBody Map<String, Object> body) {
+            @Valid @RequestBody CommSituationRequests.SwitchLink req) {
         requireRegistered(sysid);
-        String targetLinkStr = body.get("targetLink") == null
-                ? null : String.valueOf(body.get("targetLink"));
-        if (targetLinkStr == null) {
+        String targetLinkStr = req.targetLink();
+        if (targetLinkStr == null || targetLinkStr.isBlank()) {
             // P1-fix: 使用 BadRequestException 替代 IllegalArgumentException，返回 HTTP 400
             throw new BadRequestException("targetLink is required");
         }
@@ -251,18 +251,14 @@ public class CommSituationController {
     @Operation(summary = "更新自适应配置", description = "字段级合并，未提供的字段保留原值")
     @PutMapping("/config")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> updateConfig(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> updateConfig(
+            @Valid @RequestBody CommSituationRequests.UpdateConfig req) {
         // P1-fix: 使用原子更新方法，避免 volatile 字段组合写非原子问题
-        Integer switchThreshold = body.containsKey("switchThreshold")
-                ? toInt(body.get("switchThreshold")) : null;
-        Integer failoverThreshold = body.containsKey("failoverThreshold")
-                ? toInt(body.get("failoverThreshold")) : null;
-        Long detectionIntervalMs = body.containsKey("detectionIntervalMs")
-                ? toLong(body.get("detectionIntervalMs")) : null;
-        Boolean autoSwitchEnabled = body.containsKey("autoSwitchEnabled")
-                ? toBool(body.get("autoSwitchEnabled")) : null;
-        Long minStableTimeMs = body.containsKey("minStableTimeMs")
-                ? toLong(body.get("minStableTimeMs")) : null;
+        Integer switchThreshold = req.switchThreshold();
+        Integer failoverThreshold = req.failoverThreshold();
+        Long detectionIntervalMs = req.detectionIntervalMs();
+        Boolean autoSwitchEnabled = req.autoSwitchEnabled();
+        Long minStableTimeMs = req.minStableTimeMs();
 
         config.updateConfig(switchThreshold, failoverThreshold,
                 detectionIntervalMs, autoSwitchEnabled, minStableTimeMs);
@@ -352,44 +348,6 @@ public class CommSituationController {
         m.put("autoSwitchEnabled", snap.autoSwitchEnabled());
         m.put("minStableTimeMs", snap.minStableTimeMs());
         return m;
-    }
-
-    private static int toInt(Object o) {
-        if (o instanceof Number n) {
-            return n.intValue();
-        }
-        if (o instanceof String s) {
-            try {
-                return Integer.parseInt(s);
-            } catch (NumberFormatException e) {
-                throw new BadRequestException("invalid integer value: " + s);
-            }
-        }
-        return 0;
-    }
-
-    private static long toLong(Object o) {
-        if (o instanceof Number n) {
-            return n.longValue();
-        }
-        if (o instanceof String s) {
-            try {
-                return Long.parseLong(s);
-            } catch (NumberFormatException e) {
-                throw new BadRequestException("invalid long value: " + s);
-            }
-        }
-        return 0L;
-    }
-
-    private static boolean toBool(Object o) {
-        if (o instanceof Boolean b) {
-            return b;
-        }
-        if (o instanceof String s) {
-            return Boolean.parseBoolean(s);
-        }
-        return false;
     }
 
     private void requireRegistered(int sysid) {

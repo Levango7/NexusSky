@@ -76,8 +76,8 @@ public class ScenarioRegistryController {
     @PutMapping("/balcony-drop-points/{id}")
     @RequireRole(Role.OPERATOR)
     public Map<String, Object> updateBalconyDropPoint(@PathVariable String id,
-                                                      @RequestBody Map<String, Object> body) {
-        return service.updateBalconyDropPoint(id, body);
+                                                      @Valid @RequestBody ScenarioRequests.BalconyDropPointUpdate req) {
+        return service.updateBalconyDropPoint(id, req.toMap());
     }
 
     @DeleteMapping("/balcony-drop-points/{id}")
@@ -89,8 +89,8 @@ public class ScenarioRegistryController {
     @PutMapping("/agri-supply-ledger/{id}")
     @RequireRole(Role.OPERATOR)
     public Map<String, Object> updateAgriSupply(@PathVariable String id,
-                                                @RequestBody Map<String, Object> body) {
-        return service.updateAgriSupply(id, body);
+                                                @Valid @RequestBody ScenarioRequests.AgriSupplyUpdate req) {
+        return service.updateAgriSupply(id, req.toMap());
     }
 
     @DeleteMapping("/agri-supply-ledger/{id}")
@@ -102,8 +102,8 @@ public class ScenarioRegistryController {
     @PutMapping("/emergency-node-roles/{id}")
     @RequireRole(Role.OPERATOR)
     public Map<String, Object> updateEmergencyRole(@PathVariable String id,
-                                                   @RequestBody Map<String, Object> body) {
-        return service.updateEmergencyRole(id, body);
+                                                   @Valid @RequestBody ScenarioRequests.EmergencyRoleUpdate req) {
+        return service.updateEmergencyRole(id, req.toMap());
     }
 
     @DeleteMapping("/emergency-node-roles/{id}")
