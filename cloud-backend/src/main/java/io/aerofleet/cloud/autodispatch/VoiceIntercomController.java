@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -110,19 +111,9 @@ public class VoiceIntercomController {
     @PostMapping("/{sysid}/broadcast")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> broadcast(@PathVariable("sysid") int sysid,
-                                                         @RequestBody Map<String, Object> body) {
-        String text = body.get("text") == null ? null : String.valueOf(body.get("text"));
-        int volume = 0;
-        Object volObj = body.get("volume");
-        if (volObj instanceof Number n) {
-            volume = n.intValue();
-        } else if (volObj instanceof String s) {
-            try {
-                volume = Integer.parseInt(s);
-            } catch (NumberFormatException ignored) {
-                // 保持 0，使用默认值
-            }
-        }
+                                                         @Valid @RequestBody VoiceIntercomRequests.Broadcast req) {
+        String text = req.text();
+        int volume = req.volume() == null ? 0 : req.volume();
 
         VoiceIntercomService.BroadcastResult result = service.broadcast(sysid, text, volume);
         Map<String, Object> resp = new LinkedHashMap<>();

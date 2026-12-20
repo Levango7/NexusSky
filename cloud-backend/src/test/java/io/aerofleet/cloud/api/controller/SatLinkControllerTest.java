@@ -160,7 +160,7 @@ class SatLinkControllerTest {
     @DisplayName("PUT /strategy 合法策略返回 200")
     void setStrategyValid() {
         ResponseEntity<Map<String, Object>> resp = controller.setStrategy(
-                Map.of("strategy", "DELAY_OPTIMAL"));
+                new SatLinkRequests.Strategy("DELAY_OPTIMAL"));
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
         assertThat(resp.getBody().get("strategy")).isEqualTo("DELAY_OPTIMAL");
         assertThat(resp.getBody().get("message")).isNotNull();
@@ -169,7 +169,8 @@ class SatLinkControllerTest {
     @Test
     @DisplayName("PUT /strategy 缺少 strategy 字段返回 400")
     void setStrategyMissingField() {
-        ResponseEntity<Map<String, Object>> resp = controller.setStrategy(Map.of());
+        ResponseEntity<Map<String, Object>> resp = controller.setStrategy(
+                new SatLinkRequests.Strategy(null));
         assertThat(resp.getStatusCode().value()).isEqualTo(400);
         assertThat(resp.getBody().get("error").toString()).contains("required");
     }
@@ -178,7 +179,7 @@ class SatLinkControllerTest {
     @DisplayName("PUT /strategy 非法策略返回 400")
     void setStrategyInvalid() {
         ResponseEntity<Map<String, Object>> resp = controller.setStrategy(
-                Map.of("strategy", "INVALID"));
+                new SatLinkRequests.Strategy("INVALID"));
         assertThat(resp.getStatusCode().value()).isEqualTo(400);
         assertThat(resp.getBody().get("error").toString()).contains("invalid");
     }

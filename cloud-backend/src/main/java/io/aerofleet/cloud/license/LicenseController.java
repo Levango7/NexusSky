@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import jakarta.validation.Valid;
 
 /**
  * License 管理 REST 端点。
@@ -57,10 +58,10 @@ public class LicenseController {
     /** 激活 License */
     @PostMapping("/activate")
     @RequireRole(Role.ADMIN)
-    public Map<String, Object> activate(@RequestBody Map<String, String> body) {
-        String activationCode = body.get("activationCode");
-        String tenantId = body.get("tenantId");
-        String machineId = body.get("machineId");
+    public Map<String, Object> activate(@Valid @RequestBody LicenseRequests.Activate req) {
+        String activationCode = req.activationCode();
+        String tenantId = req.tenantId();
+        String machineId = req.machineId();
 
         Map<String, Object> result = new LinkedHashMap<>();
         if (activationCode == null || tenantId == null || machineId == null) {
