@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import jakarta.validation.Valid;
 
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -62,13 +63,14 @@ public class WebhookController {
      */
     @PostMapping
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> register(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> register(
+            @Valid @RequestBody WebhookRequests.Register req) {
         if (webhookService == null) {
             return errorResponse(HttpStatus.SERVICE_UNAVAILABLE,
                     "Webhook service not available");
         }
 
-        String url = (String) body.get("url");
+        String url = req.url();
         if (url == null || url.isBlank()) {
             return errorResponse(HttpStatus.BAD_REQUEST, "url is required");
         }
@@ -90,10 +92,9 @@ public class WebhookController {
                     "url format is invalid: " + e.getMessage());
         }
 
-        String secret = (String) body.get("secret");
+        String secret = req.secret();
 
-        @SuppressWarnings("unchecked")
-        List<String> events = (List<String>) body.get("events");
+        List<String> events = req.events();
         if (events == null || events.isEmpty()) {
             return errorResponse(HttpStatus.BAD_REQUEST, "events is required");
         }

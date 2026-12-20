@@ -8,6 +8,7 @@ import io.aerofleet.cloud.rid.RidStateManager;
 import io.aerofleet.cloud.rid.model.RidSnapshot;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -114,18 +115,18 @@ public class UspaceController {
     @PostMapping("/flight-authorization")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> flightAuthorization(
-            @RequestBody Map<String, Object> body) {
-        Object latO = body.get("lat");
-        Object lonO = body.get("lon");
-        if (!(latO instanceof Number latN) || !(lonO instanceof Number lonN)) {
+            @Valid @RequestBody UspaceRequests.FlightAuthorization req) {
+        Double latO = req.lat();
+        Double lonO = req.lon();
+        if (latO == null || lonO == null) {
             return ResponseEntity.badRequest().body(err("missing fields: lat, lon"));
         }
-        double lat = latN.doubleValue();
-        double lon = lonN.doubleValue();
+        double lat = latO;
+        double lon = lonO;
         if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
             return ResponseEntity.badRequest().body(err("lat/lon out of range"));
         }
-        String uasId = body.get("uasId") instanceof String s ? s : "";
+        String uasId = req.uasId() == null ? "" : req.uasId();
 
         // 与限飞区求交（本仓限飞区恒为 KEEP_OUT/禁飞语义）：
         // 未相交=AUTHORIZED；相交=DENIED（附区名）。三态之 CONDITIONAL 留给

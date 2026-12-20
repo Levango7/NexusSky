@@ -4,6 +4,7 @@ import io.aerofleet.cloud.api.service.SatLinkMonitorService;
 
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -133,8 +134,9 @@ public class SatLinkController {
     /** 设置切换策略（运行时热更新，FR-4.4.2）。 */
     @PutMapping("/strategy")
     @RequireRole(Role.ADMIN)
-    public ResponseEntity<Map<String, Object>> setStrategy(@RequestBody Map<String, String> body) {
-        String strategy = body.get("strategy");
+    public ResponseEntity<Map<String, Object>> setStrategy(
+            @Valid @RequestBody SatLinkRequests.Strategy req) {
+        String strategy = req.strategy();
         if (strategy == null || strategy.isBlank()) {
             return ResponseEntity.badRequest().body(
                     Map.of("error", "strategy field is required",

@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -71,14 +72,13 @@ public class ScenarioLaunchController {
     })
     @RequireRole(Role.OPERATOR)
     public LaunchResult launch(@PathVariable("templateId") String templateId,
-                               @RequestBody Map<String, Object> body) {
+                               @Valid @RequestBody ScenarioLaunchRequests.Launch req) {
         ScenarioTemplate template = templateController.get(templateId);
-        double lat = numDouble(body, "lat", 0.0);
-        double lon = numDouble(body, "lon", 0.0);
+        double lat = req.lat() == null ? 0.0 : req.lat();
+        double lon = req.lon() == null ? 0.0 : req.lon();
 
         // 应用可选覆盖参数
-        @SuppressWarnings("unchecked")
-        Map<String, Object> overrides = (Map<String, Object>) body.get("overrides");
+        Map<String, Object> overrides = req.overrides();
         if (overrides != null) {
             template = applyOverrides(template, overrides);
         }
