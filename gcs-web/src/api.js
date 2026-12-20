@@ -155,31 +155,39 @@ async function jsonFetch(rawUrl, options = {}) {
     if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort)
   }
 
-  // 401 响应：token 过期或无效。清除令牌，并让界面切回登录态。
-  // **不整页 reload**：本前端是 SPA（视图切换不产生路由），location.pathname
-  // 永远不含 /login，旧代码那道"避免循环跳转"的守卫恒为假——于是登录输错密码
-  // 也会触发刷新，错误提示被一起毁掉（用户只见页面闪一下）；而作业中任何后台
-  // 401 又会把整个页面连现场一起刷掉。改为只发事件，由 useAuth 翻登录态，
-  // 调用方的错误信息（下面这句）照常抛给界面显示。
-  if (res.status === 401) {
-    clearAuthToken()
-    const message = '认证已过期，请重新登录'
-    window.dispatchEvent(new CustomEvent('nexus-auth-expired', { detail: { message } }))
-    throw new Error(message)
-  }
-
   let body = null
   try {
     body = await res.json()
   } catch (e) {
     body = null
   }
+
+  // 401 分两种，不能一概当「认证过期」：
+  //   · 登录接口自身的 401 = 账号或密码不对（后端 {error:"invalid credentials"}），此时没有
+  //     「过期」可言。旧实现同样清令牌 + 发过期事件，登录页于是把「认证已过期，请重新登录」
+  //     当成输错密码的提示（useAuth 收到事件后还会把它钉进 authError，盖住真实原因）。
+  //     这里按普通错误处理：把后端给的原因原样抛给登录表单。
+  //   · 其余端点的 401 = 令牌过期或无效，走下面的过期通路。
+  const isLoginCall = url === `${BASE}/auth/login`
+
+  // 401 响应：token 过期或无效。清除令牌，并让界面切回登录态。
+  // **不整页 reload**：本前端是 SPA（视图切换不产生路由），location.pathname
+  // 永远不含 /login，旧代码那道"避免循环跳转"的守卫恒为假——于是登录输错密码
+  // 也会触发刷新，错误提示被一起毁掉（用户只见页面闪一下）；而作业中任何后台
+  // 401 又会把整个页面连现场一起刷掉。改为只发事件，由 useAuth 翻登录态，
+  // 调用方的错误信息（下面这句）照常抛给界面显示。
+  if (res.status === 401 && !isLoginCall) {
+    clearAuthToken()
+    const message = '认证已过期，请重新登录'
+    window.dispatchEvent(new CustomEvent('nexus-auth-expired', { detail: { message } }))
+    throw new Error(message)
+  }
+
   if (!res.ok) {
     // 后端错误形状有两套：较早的 {error:"..."}，以及 doc/link-sim 的
     // {status:"error", result:"..."}。只认 error 会把后者显示成 "HTTP 400"，
     // 把真正的原因（"delayMs 越界"）丢掉。
     const message = (body && (body.error || body.result || body.message)) || `HTTP ${res.status}`
-    // 401 走上面的认证过期通路（有自己的 UI），不重复报全局错误。
     reportApiError(url, message, res.status)
     throw new Error(message)
   }

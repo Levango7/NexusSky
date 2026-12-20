@@ -8,6 +8,7 @@ const AUTOFOCUS_USERNAME = { autoFocus: true }
 // 登录失败时把底层错误翻译成可操作提示；原始 HTTP 403/网络错误直接展示对用户没有意义。
 function loginErrorMessage(e) {
   const msg = (e && e.message) || ''
+  if (msg === 'invalid credentials') return '用户名或密码错误'
   if (msg === 'HTTP 403') return '登录被拒绝：请检查账号权限或服务地址的跨域配置'
   if (msg === 'HTTP 429') return '尝试过于频繁，请稍后再试'
   if (msg === 'Failed to fetch' || msg === 'NetworkError when attempting to fetch resource.') {
