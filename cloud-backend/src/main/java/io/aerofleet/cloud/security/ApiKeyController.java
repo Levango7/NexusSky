@@ -23,10 +23,12 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -140,8 +142,23 @@ public class ApiKeyController {
             return errorResponse(HttpStatus.BAD_REQUEST, "name is required");
         }
 
-        @SuppressWarnings("unchecked")
-        List<String> scopesList = (List<String>) body.get("scopes");
+        Object rawScopes = body.get("scopes");
+        List<String> scopesList = null;
+        if (rawScopes != null) {
+            if (!(rawScopes instanceof List<?> scopeItems)) {
+                return errorResponse(HttpStatus.BAD_REQUEST, "scopes must be an array of strings");
+            }
+            scopesList = new ArrayList<>();
+            for (Object item : scopeItems) {
+                if (!(item instanceof String scope) || !ApiKeyScopes.isKnown(scope)) {
+                    return errorResponse(HttpStatus.BAD_REQUEST,
+                            "unknown scope: " + String.valueOf(item)
+                                    + " (allowed: ingest, read, write, drone:read, drone:write, "
+                                    + "drones:read, drones:write, mission:write, *)");
+                }
+                scopesList.add(scope.trim().toLowerCase(Locale.ROOT));
+            }
+        }
         String scopes = scopesList != null ? scopesList.toString() : "[]";
 
         // 解析过期时间（可选，默认 365 天）

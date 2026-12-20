@@ -373,6 +373,19 @@ class ApiKeyControllerDeviceKeyTest {
     }
 
     @Test
+    @DisplayName("scopes 白名单：未知 scope 在签发时 400，且不落库")
+    void unknownScopeIsRejectedAtCreation() {
+        loginAs("admin", DEVICE_TENANT, "ADMIN");
+
+        var response = controller.createApiKey(body(
+                "name", "bad-scope", "scopes", List.of("ingest", "super:admin")));
+
+        assertThat(response.getStatusCode().value()).isEqualTo(400);
+        assertThat(String.valueOf(response.getBody().get("error"))).contains("unknown scope");
+        verify(apiKeyRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("轮换：graceHours=0 立即失效且放行；=8760（上限）放行；8761 拒绝（边界三点）")
     void rotateGraceBoundaries() {
         loginAs("admin", DEVICE_TENANT, "ADMIN");

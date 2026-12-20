@@ -8,13 +8,13 @@
 - **监管**：`RegulatorController` 注入 `DeviceRegistry`；verify/activate/cancel/status 详情先按租户可见性校验（外租户 404），状态列表按可见设备过滤；不会为不可见 sysid 创建合规记录或调用上报。
 - **审计**：`AuditController` 的 `/logs` 与 `/verify` 在非全局上下文（包括租户 ADMIN）返回 403（新增 `ApiExceptionHandler.ForbiddenException` 统一 403 体）；`audit_log` 仍无 `tenant_id`，尚未做行级租户拆分。
 - **Edge / Twin**：`EdgeCoordinationController` 的 submit/all/fusion 与 `TwinController` 的 state/predict/compare 读写都按 `DeviceRegistry` 的租户可见性过滤；外租户读 404/空、写 404。未做持久化层隔离。
-- **设备 Key sysid**：`DeviceRegistry.isVisibleTo` 增加 `ApiKeyContext.getSysid()` 约束——设备 Key 只看得到绑定那一台机（同租户其他机同样不可见），`get/all` 两条路径一致。`scopes` 仍未进入授权决定（gcs/security 文档已如实注明），不能把本轮当作 scope 能力完成。
+- **设备 Key sysid + API Key scopes**：`DeviceRegistry.isVisibleTo` 增加 `ApiKeyContext.getSysid()` 约束——设备 Key 只看得到绑定那一台机（同租户其他机同样不可见），`get/all` 两条路径一致。`RoleInterceptor` 在 role 之后强制 `scopes`：空/`[]`/`*` 保留 role-only；`read`/`write`、`drone:*`、`mission:write`、`ingest` 按方法+路径限制；未知 scope fail-closed。`ApiKeyController` 签发时拒绝未知 scope（已有未知 scope 的 key 会 403，需要重建）。
 - **joystick**：`DroneController.joystick` 补 `require(sysid)`，与同控制器其他命令端点使用同一可见性口径。
 - **发布门控**：`release.yml` 新增 `verify-ci` job，轮询同一 commit 的 CI workflow（`ci.yml`）run，只有出现 `conclusion=success` 才放行；`release` job `needs: verify-ci`，CI 失败或超时拒绝发布。发布构建本身仍 `-DskipTests`，测试证据由同 SHA CI 提供。
 - **NodePort**：Helm `values.yaml` 与 `deploy/k8s/gcs-web.yaml` 的 gcs-web Service 默认改 `ClusterIP`（经 Ingress TLS），NodePort 需显式 opt-in，避免默认明文旁路。
 - **监控默认收敛**：Alertmanager 默认 receiver 指向 compose 内 `alert-sink`（`deploy/monitoring/alert-sink.py`，JSONL 落盘）；Prometheus/Alertmanager/Grafana/Loki 端口只绑 127.0.0.1；Grafana 默认口令移除，必须显式设置 `GRAFANA_ADMIN_PASSWORD`。
-- **测试/文档**：新增 8 个 cloud-backend 用例（Audit 1、MavlinkSigning 1、Regulator 2、Edge 2、Twin 1、DeviceRegistry 1）；Java 6596→**6604**，cloud-backend 4319→**4327**；当前口径文档的测试计数同步，报告 §5 状态与 §9 更新。
-- **仍未修**：API Key `scopes` 未强制；master required checks 漏项；Argo `latest`；Alertmanager receiver 空、监控默认绑定；备份默认关；Mesh/LoRa/签名时间戳等通信项。见 `docs/project-review-2026-12-20.md` §5 与 §9。
+- **测试/文档**：新增 8 个 cloud-backend 权限用例（Audit 1、MavlinkSigning 1、Regulator 2、Edge 2、Twin 1、DeviceRegistry 1）+ 6 个 API Key scope 用例（`ApiKeyScopePolicyTest` 4、`RoleInterceptorTest` 1、`ApiKeyControllerDeviceKeyTest` 1）；Java 6596→**6610**，cloud-backend 4319→**4333**；当前口径文档的测试计数同步，报告 §5 状态与 §9 更新。
+- **仍未修**：master required checks 漏项；Argo `latest`；备份默认关；真实值班平台通知；Mesh/LoRa/签名时间戳等通信项。见 `docs/project-review-2026-12-20.md` §5 与 §9。
 
 ## [Unreleased] — fix: 独立复核一轮（认证会话 / 多机寻址 / 租户默认目标 / 发布与 Helm 外部 Secret）
 

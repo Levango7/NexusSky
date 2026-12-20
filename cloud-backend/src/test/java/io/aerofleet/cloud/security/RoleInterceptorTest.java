@@ -302,6 +302,21 @@ class RoleInterceptorTest {
     }
 
     @Test
+    @DisplayName("API Key scopes 是 role 之上的限制：ingest 不能调一般 OPERATOR 端点，read 可以")
+    void apiKeyScopesRestrictRoleAccess() throws Exception {
+        ApiKeyContext.set("nsk_ingest", 1, "[ingest]", "OPERATOR");
+        mockMvc(false, true).perform(get("/rbac/operator"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value(
+                        "forbidden: API key scope does not allow GET /rbac/operator"));
+
+        ApiKeyContext.clear();
+        ApiKeyContext.set("nsk_read", 1, "[read]", "OPERATOR");
+        mockMvc(false, true).perform(get("/rbac/operator"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     @DisplayName("API Key 未记录角色（历史 Key）时受保护端点拒绝，不放行")
     void apiKeyWithoutRoleFailsClosed() throws Exception {
         ApiKeyContext.set("nsk_legacy", 1, "[]", null);

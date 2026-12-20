@@ -266,10 +266,15 @@ public Result createTask(@RequestBody TaskRequest req) { ... }
 | `lastUsedAt` | Instant | 最后使用时间 |
 | `revoked` | boolean | 是否已撤销 |
 
-> 注：`scopes` 目前只随 `ApiKeyContext` 透传，**没有任何授权判定读它**（全仓 `getScopes()`
-> 的调用面只有上下文存取与 DTO 展示）。真正的能力边界来自 `role` 列 + `@RequireRole`。
-> 设备 Key 的 `sysid` 绑定自 2026-12-20 起在 `DeviceRegistry.get/all` 的可见性判定中强制
-> （设备 Key 只能看到绑定那一台机，同租户其它机也不可见）。别把 `scopes` 当能力清单用。
+> 注（2026-12-20 起）：`scopes` 已在 `RoleInterceptor` 参与授权，是 **role 之上的进一步限制**
+> （不是能力放大器）：空/`[]`/`*` 保留历史 role-only 语义；`read`、`write`；
+> `drone:read`/`drone:write`（也接受 `drones:` 拼写，路径限 `/api/v1/drones`、`/api/v1/devices`）；
+> `mission:write`（`/api/v1/drones/.../mission`）；`ingest`（四条摄取腿的 POST：`edge/results`、
+> `loRa/alarm`、`offline-alarm/batch-upload|flush`、`alarms/events`）。
+> 未知 scope 在签发时 400，已经带未知 scope 的 key 会在授权处 403 fail-closed；
+> 既有带自由文本 scopes 的 key 需要重建为已知 scope 或空 scopes。
+> 设备 Key 的 `sysid` 绑定在 `DeviceRegistry.get/all` 的可见性判定中强制（设备 Key 只能
+> 看到绑定那一台机，同租户其它机也不可见）；它仍然是 `role` + 可见性两层约束之上的第三层。
 
 ### 3.4 设备/边缘摄取凭据的引导（`DeviceIngestKeyBootstrapRunner`）
 
