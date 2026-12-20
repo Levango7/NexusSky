@@ -156,7 +156,7 @@ class EnvOverrideE2ETest {
 
         int fromIndex = events.size();
         Map<String, Object> resp = controller.setWind(DRONE_SYSID,
-                Map.of("speedMps", 8.5, "directionDeg", 270));
+                new EnvOverrideRequests.Wind(8.5, 270.0));
 
         assertThat(resp.get("status"))
                 .as("REST 应返回 ok —— 该结果只有在机载真实回 COMMAND_ACK(ACCEPTED) 时才成立")
@@ -179,7 +179,7 @@ class EnvOverrideE2ETest {
     @DisplayName("天气覆写：REST ok（机载校验通过并回 ACCEPTED）")
     void setWeather_endToEnd_onboardAccepted() throws Exception {
         Map<String, Object> resp = controller.setWeather(DRONE_SYSID,
-                Map.of("weatherCode", 2, "rainRate", 30));
+                new EnvOverrideRequests.Weather(2, 30));
 
         // 不断言 ENVIRONMENT_STATUS.weather 的取值：机载天气按场景概率逐 tick 转移
         // （EnvScenario.weatherStability），稳态值本身就是随机的，断言它等于 2 会 flaky。
@@ -191,7 +191,7 @@ class EnvOverrideE2ETest {
     @DisplayName("阈值覆写：REST ok（机载校验通过并回 ACCEPTED）")
     void setThresholds_endToEnd_onboardAccepted() throws Exception {
         Map<String, Object> resp = controller.setThresholds(DRONE_SYSID,
-                Map.of("windWarnMps", 8, "windCritMps", 12));
+                new EnvOverrideRequests.Thresholds(8.0, 12.0));
 
         // 阈值的作用面是机载告警引擎（EnvAlert 触发），不在周期状态消息里；
         // 以 ACK=ACCEPTED 证「机载 handler 校验通过并已 overrideThresholds」。

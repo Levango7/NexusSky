@@ -7,6 +7,7 @@ import io.aerofleet.mavlink.enums.MavEnums;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -169,18 +170,18 @@ public class EnvOverrideController {
      */
     @PostMapping("/{sysid}/wind")
     public Map<String, Object> setWind(@PathVariable int sysid,
-                                       @RequestBody Map<String, Number> body) {
-        Number speed = required(body, "speedMps");
-        Number direction = required(body, "directionDeg");
-        if (speed.doubleValue() < 0 || speed.doubleValue() > 50) {
+                                       @Valid @RequestBody EnvOverrideRequests.Wind req) {
+        Double speed = required(req.speedMps(), "speedMps");
+        Double direction = required(req.directionDeg(), "directionDeg");
+        if (speed < 0 || speed > 50) {
             throw new BadRequestException("speedMps must be in [0, 50]: " + speed);
         }
-        if (direction.doubleValue() < 0 || direction.doubleValue() >= 360) {
+        if (direction < 0 || direction >= 360) {
             throw new BadRequestException("directionDeg must be in [0, 360): " + direction);
         }
         return send(sysid, MavEnums.MAV_CMD_NEXUS_ENV_SET_WIND,
                 "wind-override",
-                (float) speed.doubleValue(), (float) direction.doubleValue());
+                speed.floatValue(), direction.floatValue());
     }
 
     /**
@@ -188,18 +189,18 @@ public class EnvOverrideController {
      */
     @PostMapping("/{sysid}/weather")
     public Map<String, Object> setWeather(@PathVariable int sysid,
-                                          @RequestBody Map<String, Number> body) {
-        Number weatherCode = required(body, "weatherCode");
-        Number rainRate = required(body, "rainRate");
-        if (weatherCode.intValue() < 0 || weatherCode.intValue() > 4) {
+                                          @Valid @RequestBody EnvOverrideRequests.Weather req) {
+        Integer weatherCode = required(req.weatherCode(), "weatherCode");
+        Integer rainRate = required(req.rainRate(), "rainRate");
+        if (weatherCode < 0 || weatherCode > 4) {
             throw new BadRequestException("weatherCode must be in [0, 4]: " + weatherCode);
         }
-        if (rainRate.intValue() < 0 || rainRate.intValue() > 255) {
+        if (rainRate < 0 || rainRate > 255) {
             throw new BadRequestException("rainRate must be in [0, 255]: " + rainRate);
         }
         return send(sysid, MavEnums.MAV_CMD_NEXUS_ENV_SET_WEATHER,
                 "weather-override",
-                (float) weatherCode.intValue(), (float) rainRate.intValue());
+                weatherCode.floatValue(), rainRate.floatValue());
     }
 
     /**
@@ -208,27 +209,26 @@ public class EnvOverrideController {
      */
     @PostMapping("/{sysid}/thresholds")
     public Map<String, Object> setThresholds(@PathVariable int sysid,
-                                             @RequestBody Map<String, Number> body) {
-        Number windWarn = required(body, "windWarnMps");
-        Number windCrit = required(body, "windCritMps");
-        if (windWarn.doubleValue() < 0 || windCrit.doubleValue() < 0) {
+                                             @Valid @RequestBody EnvOverrideRequests.Thresholds req) {
+        Double windWarn = required(req.windWarnMps(), "windWarnMps");
+        Double windCrit = required(req.windCritMps(), "windCritMps");
+        if (windWarn < 0 || windCrit < 0) {
             throw new BadRequestException("thresholds must be non-negative");
         }
-        if (windWarn.doubleValue() >= windCrit.doubleValue()) {
+        if (windWarn >= windCrit) {
             throw new BadRequestException(
                     "windWarnMps must be less than windCritMps: " + windWarn + " >= " + windCrit);
         }
         return send(sysid, MavEnums.MAV_CMD_NEXUS_ENV_SET_THRESHOLDS,
                 "threshold-override",
-                (float) windWarn.doubleValue(), (float) windCrit.doubleValue());
+                windWarn.floatValue(), windCrit.floatValue());
     }
 
-    private static Number required(Map<String, Number> body, String key) {
-        Number v = body.get(key);
-        if (v == null) {
+    private static <T> T required(T value, String key) {
+        if (value == null) {
             throw new BadRequestException("missing required field: " + key);
         }
-        return v;
+        return value;
     }
 
     /** 下发命令并组装响应；失败沿 DroneController 惯例返回 status=error。 */
