@@ -284,6 +284,19 @@ class LicenseModuleCoverageTest {
     }
 
     @Test
+    @DisplayName("/api/v1/scenarios 只登记一次且归 core（基础版场景库不得被 emergency 覆盖）")
+    void scenarioPrefixRegisteredOnceAsCore() throws IOException {
+        assertThat(LicenseModuleMap.resolve("/api/v1/scenarios/launch/x"))
+                .isEqualTo(LicenseModuleMap.CORE);
+        String source = Files.readString(
+                Path.of("src/main/java/io/aerofleet/cloud/license/LicenseModuleMap.java"),
+                StandardCharsets.UTF_8);
+        assertThat(source)
+                .as("同一前缀重复登记会让后写覆盖前写，导致基础版客户全量 403")
+                .containsOnlyOnce("m.put(\"/api/v1/scenarios\"");
+    }
+
+    @Test
     @DisplayName("覆盖率基线：已登记前缀数不得低于修复时的 53（防被误删）")
     void registeredPrefixCountBaseline() {
         assertThat(LicenseModuleMap.registeredPrefixes())

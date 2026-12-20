@@ -59,7 +59,9 @@ public class ApiExceptionHandler {
             MethodArgumentTypeMismatchException.class,
             MissingServletRequestParameterException.class})
     public ResponseEntity<Object> malformed(Exception e) {
-        return body(HttpStatus.BAD_REQUEST, "malformed request: " + rootMessage(e));
+        // prod 下不回显 Jackson 原始消息（含类全名与请求值片段），与 internal() 的口径一致
+        String detail = devMode ? rootMessage(e) : "invalid or missing field";
+        return body(HttpStatus.BAD_REQUEST, "malformed request: " + detail);
     }
 
     @ExceptionHandler(NoResourceFoundException.class)

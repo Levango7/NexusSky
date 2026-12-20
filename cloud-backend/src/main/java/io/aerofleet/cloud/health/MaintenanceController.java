@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import io.aerofleet.cloud.api.ListLimits;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -101,7 +102,9 @@ public class MaintenanceController {
     @GetMapping("/records")
     public List<MaintenanceRecord> getRecords(
             @RequestParam(value = "sysid", required = false) Integer sysid,
-            @RequestParam(value = "status", required = false) String status) {
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "limit", required = false) Integer limit) {
+        int max = ListLimits.clamp(limit);
         if (repository != null) {
             MaintenanceRecord.Status parsedStatus = status == null ? null : parseStatusOrNull(status);
             if (status != null && parsedStatus == null) {
@@ -118,13 +121,20 @@ public class MaintenanceController {
                 entities = repository.findAllByOrderByIdAsc();
             }
             return entities.stream().map(MaintenanceRecordEntity::toRecord)
+                    .limit(max)
                     .collect(Collectors.toList());
         }
         return records.values().stream()
                 .filter(r -> sysid == null || r.getSysid() == sysid)
                 .filter(r -> status == null || r.getStatus().name().equalsIgnoreCase(status))
                 .sorted(Comparator.comparing(MaintenanceRecord::getId))
+                .limit(max)
                 .collect(Collectors.toList());
+    }
+
+    /** 兼容旧直接调用（无 limit）：等价于使用默认上限。 */
+    public List<MaintenanceRecord> getRecords(Integer sysid, String status) {
+        return getRecords(sysid, status, null);
     }
 
     /** status 过滤参数解析：返回 null 表示"该参数匹配不到任何东西"（不合法枚举≠500）。 */
@@ -225,13 +235,20 @@ public class MaintenanceController {
         if (body.getNotes() != null) {
             existing.setNotes(body.getNotes());
         }
-        existing.setCost(body.getCost());
+        if (body.isCostSet()) {
+            existing.setCost(body.getCost());
+        }
         if (repository != null) {
             entity.applyFrom(existing);
             repository.save(entity);
         }
         log.info("Maintenance record updated: id={} status={}", id, existing.getStatus());
         return existing;
+    }
+
+    /** 兼容旧直接调用（无 limit）：等价于使用默认上限。 */
+    public List<MaintenanceRecord> getSchedule() {
+        return getSchedule(null);
     }
 
     /**
@@ -260,7 +277,9 @@ public class MaintenanceController {
      */
     @Operation(summary = "获取维护计划", description = "返回 SCHEDULED 与 IN_PROGRESS 状态的维护记录，按计划时间升序排列。")
     @GetMapping("/schedule")
-    public List<MaintenanceRecord> getSchedule() {
+    public List<MaintenanceRecord> getSchedule(
+            @RequestParam(value = "limit", required = false) Integer limit) {
+        int max = ListLimits.clamp(limit);
         if (repository != null) {
             List<MaintenanceRecord> all = new java.util.ArrayList<>();
             all.addAll(repository.findByStatusOrderByIdAsc(MaintenanceRecord.Status.SCHEDULED)
@@ -269,13 +288,14 @@ public class MaintenanceController {
                     .stream().map(MaintenanceRecordEntity::toRecord).toList());
             all.sort(Comparator.comparing(
                     r -> r.getScheduledDate() == null ? LocalDate.MAX : r.getScheduledDate()));
-            return all;
+            return all.stream().limit(max).toList();
         }
         return records.values().stream()
                 .filter(r -> r.getStatus() == MaintenanceRecord.Status.SCHEDULED
                         || r.getStatus() == MaintenanceRecord.Status.IN_PROGRESS)
                 .sorted(Comparator.comparing(
                         r -> r.getScheduledDate() == null ? LocalDate.MAX : r.getScheduledDate()))
+                .limit(max)
                 .collect(Collectors.toList());
     }
 

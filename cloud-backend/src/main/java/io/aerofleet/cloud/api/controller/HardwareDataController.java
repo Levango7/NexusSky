@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.api.controller;
 
+import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
@@ -53,13 +54,26 @@ public class HardwareDataController {
 
     private final RadarController radarController;
     private final RotorController rotorController;
+    private final DeviceRegistry registry;
     private final ConcurrentHashMap<Integer, LidarDataMsg> lidarCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, ImuDataMsg> imuCache = new ConcurrentHashMap<>();
 
     public HardwareDataController(RadarController radarController,
-                                  RotorController rotorController) {
+                                  RotorController rotorController,
+                                  DeviceRegistry registry) {
         this.radarController = radarController;
         this.rotorController = rotorController;
+        this.registry = registry;
+    }
+
+    /** 与 DroneController.require() 同口径：不可见/不存在一律 404，不泄露存在性。 */
+    private boolean isVisible(int sysid) {
+        return registry.get(sysid) != null;
+    }
+
+    private static ResponseEntity<Map<String, Object>> unknownSysid(int sysid) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
+                Map.of("error", "sysid " + sysid + " unknown or not visible"));
     }
 
     // ===== 雷达端点 =====
@@ -69,6 +83,9 @@ public class HardwareDataController {
     @RequireRole(Role.ADMIN)
     public ResponseEntity<Map<String, Object>> configureRadar(
             @Valid @RequestBody HardwareRequests.RadarConfig req) {
+        if (!isVisible(req.sysid())) {
+            return unknownSysid(req.sysid());
+        }
         try {
             ScanMode mode = ScanMode.valueOf(req.mode());
             boolean enabled = Boolean.TRUE.equals(req.enabled());
@@ -87,6 +104,9 @@ public class HardwareDataController {
     /** FR-24 查询雷达配置。 */
     @GetMapping("/radar/config/{sysid}")
     public ResponseEntity<Map<String, Object>> getRadarConfig(@PathVariable("sysid") int sysid) {
+        if (!isVisible(sysid)) {
+            return unknownSysid(sysid);
+        }
         RadarController.RadarScanConfig cfg = radarController.getConfig(sysid);
         if (cfg == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
@@ -98,6 +118,9 @@ public class HardwareDataController {
     /** FR-24 查询扫描状态。 */
     @GetMapping("/radar/status/{sysid}")
     public ResponseEntity<Map<String, Object>> getRadarStatus(@PathVariable("sysid") int sysid) {
+        if (!isVisible(sysid)) {
+            return unknownSysid(sysid);
+        }
         RadarController.RadarScanStatus s = radarController.getStatus(sysid);
         return ResponseEntity.ok(radarStatusView(sysid, s));
     }
@@ -105,6 +128,9 @@ public class HardwareDataController {
     /** FR-25 查询目标列表。 */
     @GetMapping("/radar/targets/{sysid}")
     public ResponseEntity<Map<String, Object>> getRadarTargets(@PathVariable("sysid") int sysid) {
+        if (!isVisible(sysid)) {
+            return unknownSysid(sysid);
+        }
         List<RadarTargetMsg> targets = radarController.getTargets(sysid);
         List<Map<String, Object>> targetList = new ArrayList<>();
         for (RadarTargetMsg t : targets) {
@@ -133,6 +159,9 @@ public class HardwareDataController {
     @RequireRole(Role.ADMIN)
     public ResponseEntity<Map<String, Object>> configureRotor(
             @Valid @RequestBody HardwareRequests.RotorConfig req) {
+        if (!isVisible(req.sysid())) {
+            return unknownSysid(req.sysid());
+        }
         try {
             RotorController.RotorConfig cfg = new RotorController.RotorConfig(
                     req.sysid(), req.rotorCount(), req.diameter(), req.pitch(),
@@ -147,6 +176,9 @@ public class HardwareDataController {
     /** FR-26 查询气动遥测。 */
     @GetMapping("/rotor/telemetry/{sysid}")
     public ResponseEntity<Map<String, Object>> getRotorTelemetry(@PathVariable("sysid") int sysid) {
+        if (!isVisible(sysid)) {
+            return unknownSysid(sysid);
+        }
         RotorController.RotorTelemetry t = rotorController.getTelemetry(sysid);
         return ResponseEntity.ok(rotorTelemetryView(sysid, t));
     }
@@ -156,6 +188,9 @@ public class HardwareDataController {
     /** FR-27 查询 LiDAR 数据。 */
     @GetMapping("/lidar/data/{sysid}")
     public ResponseEntity<Map<String, Object>> getLidarData(@PathVariable("sysid") int sysid) {
+        if (!isVisible(sysid)) {
+            return unknownSysid(sysid);
+        }
         LidarDataMsg msg = lidarCache.get(sysid);
         if (msg == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
@@ -175,6 +210,9 @@ public class HardwareDataController {
     /** FR-28 查询 IMU 数据。 */
     @GetMapping("/imu/data/{sysid}")
     public ResponseEntity<Map<String, Object>> getImuData(@PathVariable("sysid") int sysid) {
+        if (!isVisible(sysid)) {
+            return unknownSysid(sysid);
+        }
         ImuDataMsg msg = imuCache.get(sysid);
         if (msg == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
