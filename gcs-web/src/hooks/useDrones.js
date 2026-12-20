@@ -38,11 +38,18 @@ export default function useDrones() {
   }, [selectedSysid])
 
   const loadTelemetry = useCallback(async (sysid) => {
+    // 请求在途时选中机被切走 ⇒ 本次结果已过期，晚到的旧机遥测/轨迹不得盖到新机上
+    // （快速连点两台机时，先发后至的那台会把地图与遥测面板切成它的数据）。
+    // 判据是「现在选中的是另一台」而非「现在选中的不是它」：未选中（null）时没有
+    // 更新的选择可被覆盖，直接调用 loadTelemetry 的用法也不该被静默丢弃。
+    const isStale = () => selectedSysidRef.current != null && selectedSysidRef.current !== sysid
     try {
       const [t, tr] = await Promise.all([api.getTelemetry(sysid), api.getTrack(sysid)])
+      if (isStale()) return
       setTelemetry(t)
       setTrack(Array.isArray(tr) ? tr : [])
     } catch (e) {
+      if (isStale()) return
       setTelemetry(null)
       setTrack([])
     }
@@ -58,6 +65,7 @@ export default function useDrones() {
     // 单开一个 try：历史不可用只该少一段历史，不该把刚拿到的实时轨迹抹成空。
     try {
       const stored = await api.getDayTrack(sysid, undefined, MAX_TRACK_POINTS)
+      if (isStale()) return
       setTrack((prev) => mergeTrack(prev, stored))
     } catch (e) {
       // flight_log 未开库 / 查询失败：保留实时轨迹，本函数不额外报错
@@ -88,9 +96,13 @@ export default function useDrones() {
   useEffect(() => {
     let timer = null
     let backoffIndex = 0
+    // 卸载（登出/令牌过期）时若有一次轮询在途，cleanup 只清得掉当前定时器；请求回来后
+    // 旧代码照样再排下一轮 ⇒ 僵尸轮询在登录页后面继续打 401。请求落地后先看是否已卸载。
+    let cancelled = false
 
     const poll = async () => {
       await refreshDrones()
+      if (cancelled) return
       // 通过 ref 读取最新 apiOk 状态，避免闭包捕获旧值
       if (!apiOkRef.current) {
         backoffIndex = Math.min(backoffIndex + 1, BACKOFF_STEPS.length - 1)
@@ -101,7 +113,10 @@ export default function useDrones() {
     }
 
     timer = setTimeout(poll, BACKOFF_STEPS[0])
-    return () => clearTimeout(timer)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [refreshDrones])
 
   useEffect(() => {

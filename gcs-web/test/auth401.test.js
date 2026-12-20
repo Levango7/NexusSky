@@ -60,4 +60,20 @@ describe('401 处理：不整页刷新，改为发事件 + 抛错', () => {
     const headers = secondInit.headers || {}
     expect(headers.Authorization).toBeUndefined()
   })
+
+  // 2026-12-21：登录接口自身的 401 是「账号或密码错误」，不是「令牌过期」。旧实现对它
+  // 同样发过期事件——useAuth 收到后把「认证已过期，请重新登录」钉进 authError，登录页
+  // 就拿这句话当输错密码的提示。
+  it('登录接口的 401：不发 nexus-auth-expired，把后端给的原因抛给登录表单', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      status: 401,
+      ok: false,
+      json: async () => ({ error: 'invalid credentials' }),
+    }))
+
+    await expect(api.login('admin', 'wrong')).rejects.toThrow('invalid credentials')
+
+    expect(reloadSpy).not.toHaveBeenCalled()
+    expect(eventCount, '登录失败不得翻成「认证过期」').toBe(0)
+  })
 })

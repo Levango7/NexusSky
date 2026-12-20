@@ -113,6 +113,19 @@ export default function App() {
   // 认证状态
   const { authed, authError, handleLoginSuccess, handleLogout } = useAuth()
 
+  // 未认证时只挂登录面板。工作台整棵子树（useDrones 轮询、useWebSocket 连接、各面板）
+  // 随登录态挂载/卸载：登出或令牌过期 ⇒ 子树卸载 ⇒ 定时器与 WS 由各自的 effect cleanup
+  // 收掉，上一会话的机队/遥测/告警等内存状态一并丢弃——同一标签页换账号登录时，
+  // 不会先显示上一位用户（可能是别的租户）的数据。
+  // 旧实现把所有 hook 提在 App 顶层、这里只做条件 return：未登录时轮询与 WS 照常启动，
+  // 登录页打开 2 秒即被轮询 401 顶出一句「认证已过期」，WS 无票被拒后无限退避重连。
+  if (!authed) {
+    return <LoginPanel onLoginSuccess={handleLoginSuccess} authError={authError} />
+  }
+  return <GcsWorkbench onLogout={handleLogout} />
+}
+
+function GcsWorkbench({ onLogout }) {
   // 无人机数据（含指数退避轮询、遥测加载）
   const {
     drones,
@@ -190,11 +203,6 @@ export default function App() {
   // 飞行统计（航程 / 时长 / 最高高度）——算法在 utils/flightStats.js，可单测。
   // maxAlt 为 null 表示"还没有可算的轨迹"，与"贴地飞过（0 米）"是两件事。
   const stats = useMemo(() => flightStatsOf(track), [track])
-
-  // 未认证时渲染登录面板
-  if (!authed) {
-    return <LoginPanel onLoginSuccess={handleLoginSuccess} authError={authError} />
-  }
 
   // 越权视图防御：视图会持久化到 localStorage（也可被手工改值），非管理员
   // 落进管理/冻结视图时不给渲染入口（连首帧也不挂载）。后端 RBAC 是最终防线（无注解即 403），
@@ -304,7 +312,7 @@ export default function App() {
           {/* 登出按钮 */}
           <button
             className="btn"
-            onClick={handleLogout}
+            onClick={onLogout}
             title="登出"
             style={{ padding: '4px 10px', fontSize: 11 }}
           >

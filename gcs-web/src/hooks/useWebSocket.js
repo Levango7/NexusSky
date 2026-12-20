@@ -39,7 +39,9 @@ const BUFFER_MAX_AGE_MS = 1_000
  * telemetryHistory 的形状是 `{ [sysid]: Point[] }`（按机分桶）——消费方应取
  * `telemetryHistory[sysid]`，不要把它当扁平数组遍历。
  *
- * 关键约束：selectedSysid 通过 ref 读取，WebSocket 只连接一次，不因 selectedSysid 变化重连
+ * 关键约束：selectedSysid 通过 ref 读取，WebSocket 只连接一次，不因 selectedSysid 变化重连。
+ * 连接的生命周期 = 宿主组件的挂载期：App 只在已登录时挂载工作台（GcsWorkbench），
+ * 所以未登录不会建连，登出/令牌过期时由本 effect 的 cleanup 关闭连接并停止重连。
  * 经验来源：2026-09-13-yjs-multi-provider-destroy-order（effect 依赖与 ref 解耦模式）
  *
  * @param {React.MutableRefObject} selectedSysidRef - 当前选中无人机的 sysid ref
@@ -331,7 +333,7 @@ export default function useWebSocket(selectedSysidRef, setTelemetry, appendTrack
         try { ws.close() } catch (e) { /* 已断 */ }
       }
     }
-  }, []) // WebSocket 只连接一次，selectedSysid 变化通过 ref 读取，不重连
+  }, []) // 只随宿主挂载连接一次（= 登录态，见文件头），selectedSysid 变化通过 ref 读取，不重连
 
   return {
     wsState,

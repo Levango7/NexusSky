@@ -30,6 +30,36 @@ const COMPONENTS = [
   { key: 'GPS', label: 'GPS' },
 ]
 
+// 维护类型：照抄后端 MaintenanceRecord.MaintenanceType 的四个取值
+const MAINTENANCE_TYPE_LABEL = {
+  REPLACE: '更换',
+  REPAIR: '维修',
+  CALIBRATE: '校准',
+  INSPECT: '检查',
+}
+
+// 维护状态：照抄后端 MaintenanceRecord.Status
+const STATUS_COLOR = {
+  SCHEDULED: 'var(--cyan)',
+  IN_PROGRESS: 'var(--warn)',
+  COMPLETED: 'var(--ok)',
+}
+
+const componentLabel = (type) =>
+  (COMPONENTS.find((c) => c.key === type) || {}).label || type || '--'
+const maintenanceTypeLabel = (type) => MAINTENANCE_TYPE_LABEL[type] || type || '--'
+
+/**
+ * 后端 scheduledDate / completedDate 是 LocalDate（Spring Boot 默认序列化成 "YYYY-MM-DD"）。
+ * 纯日期原样显示：交给 Date.parse 会按 UTC 零点解析，再经 toLocaleString 就带出
+ * 「08:00:00」这种并不存在的时间（东八区），西半球时区还会显示成前一天。
+ */
+function fmtDate(v) {
+  if (v == null || v === '') return '--'
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v
+  return fmtTime(v)
+}
+
 // 健康评分 → 颜色
 function scoreColor(score) {
   if (score == null) return 'var(--dim-2)'
@@ -88,11 +118,15 @@ export default function HealthPanel() {
   const detailAbortRef = useRef(null)
 
   // ---- 创建维护记录表单 ----
+  // 字段名照后端 MaintenanceRecord（createRecord 必填 sysid / componentType / maintenanceType）。
+  // 旧表单发的是 type / description / scheduledAt，与契约逐字段都对不上 ⇒ 每次提交必 400
+  // 「componentType is required」，界面上的「创建维护记录」实际是坏的。
   const [createForm, setCreateForm] = useState({
     sysid: '',
-    type: 'ROUTINE',
-    description: '',
-    scheduledAt: '',
+    componentType: COMPONENTS[0].key,
+    maintenanceType: 'INSPECT',
+    scheduledDate: '',
+    notes: '',
   })
   const [creating, setCreating] = useState(false)
 
@@ -179,17 +213,17 @@ export default function HealthPanel() {
     }
     const payload = {
       sysid,
-      type: createForm.type,
-      description: createForm.description.trim() || undefined,
+      componentType: createForm.componentType,
+      maintenanceType: createForm.maintenanceType,
     }
-    if (createForm.scheduledAt) {
-      const t = new Date(createForm.scheduledAt).getTime()
-      if (!isNaN(t)) payload.scheduledAt = t
-    }
+    // 计划日期可空：不传时后端默认排到明天
+    if (createForm.scheduledDate) payload.scheduledDate = createForm.scheduledDate
+    const notes = createForm.notes.trim()
+    if (notes) payload.notes = notes
     setCreating(true)
     try {
       await createMaintenanceRecord(payload)
-      setCreateForm((prev) => ({ ...prev, sysid: '', description: '', scheduledAt: '' }))
+      setCreateForm((prev) => ({ ...prev, sysid: '', scheduledDate: '', notes: '' }))
     } catch (e) {
       setFormError('创建维护记录失败：' + (e && e.message ? e.message : String(e)))
     } finally {
@@ -236,7 +270,12 @@ export default function HealthPanel() {
                   return (
                     <div
                       key={sysid}
-                      {...clickableProps(() => setSelectedSysid((prev) => (prev === sysid ? null : sysid)))}
+                      {...clickableProps(() => {
+                        const next = selectedSysid === sysid ? null : sysid
+                        setSelectedSysid(next)
+                        // 选中一架机 = 多半要为它建维护记录：把 sysid 带进表单，省一次手敲
+                        setCreateForm((prev) => ({ ...prev, sysid: next == null ? '' : String(next) }))
+                      })}
                       aria-pressed={isSel}
                       style={{
                         padding: '6px 10px', borderBottom: '1px solid var(--line-2)', cursor: 'pointer',
@@ -430,25 +469,32 @@ export default function HealthPanel() {
             <form onSubmit={handleCreateRecord} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <div style={{ flex: '0 0 90px' }}>
-                  <div style={labelStyle}>sysid</div>
-                  <input type="number" min="1" value={createForm.sysid} onChange={(e) => setCreateForm((p) => ({ ...p, sysid: e.target.value }))} style={inputStyle} placeholder="1" />
+                  <label htmlFor="maint-sysid" style={labelStyle}>sysid</label>
+                  <input id="maint-sysid" type="number" min="1" value={createForm.sysid} onChange={(e) => setCreateForm((p) => ({ ...p, sysid: e.target.value }))} style={inputStyle} placeholder="1" />
                 </div>
                 <div style={{ flex: '1 1 120px' }}>
-                  <div style={labelStyle}>类型</div>
-                  <select value={createForm.type} onChange={(e) => setCreateForm((p) => ({ ...p, type: e.target.value }))} style={inputStyle}>
-                    <option value="ROUTINE">例行维护</option>
-                    <option value="REPAIR">维修</option>
-                    <option value="REPLACE">更换</option>
-                    <option value="CALIBRATION">校准</option>
-                    <option value="INSPECTION">检查</option>
+                  <label htmlFor="maint-component" style={labelStyle}>部件</label>
+                  <select id="maint-component" value={createForm.componentType} onChange={(e) => setCreateForm((p) => ({ ...p, componentType: e.target.value }))} style={inputStyle}>
+                    {COMPONENTS.map((c) => (
+                      <option key={c.key} value={c.key}>{c.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div style={{ flex: '1 1 120px' }}>
+                  <label htmlFor="maint-type" style={labelStyle}>维护类型</label>
+                  <select id="maint-type" value={createForm.maintenanceType} onChange={(e) => setCreateForm((p) => ({ ...p, maintenanceType: e.target.value }))} style={inputStyle}>
+                    {Object.entries(MAINTENANCE_TYPE_LABEL).map(([key, label]) => (
+                      <option key={key} value={key}>{label}</option>
+                    ))}
                   </select>
                 </div>
                 <div style={{ flex: '1 1 150px' }}>
-                  <div style={labelStyle}>计划时间（可选）</div>
-                  <input type="datetime-local" value={createForm.scheduledAt} onChange={(e) => setCreateForm((p) => ({ ...p, scheduledAt: e.target.value }))} style={inputStyle} />
+                  <label htmlFor="maint-date" style={labelStyle}>计划日期（可选）</label>
+                  <input id="maint-date" type="date" value={createForm.scheduledDate} onChange={(e) => setCreateForm((p) => ({ ...p, scheduledDate: e.target.value }))} style={inputStyle} />
                 </div>
               </div>
-              <input type="text" value={createForm.description} onChange={(e) => setCreateForm((p) => ({ ...p, description: e.target.value }))} style={inputStyle} placeholder="维护描述（可选）" />
+              <label htmlFor="maint-notes" style={labelStyle}>备注</label>
+              <input id="maint-notes" type="text" value={createForm.notes} onChange={(e) => setCreateForm((p) => ({ ...p, notes: e.target.value }))} style={inputStyle} placeholder="维护备注（可选）" />
               <button type="submit" disabled={creating} style={{ ...miniBtnStyle, padding: '4px 12px', alignSelf: 'flex-start', color: 'var(--cyan)', borderColor: 'var(--cyan)', cursor: creating ? 'not-allowed' : 'pointer', opacity: creating ? 0.5 : 1 }}>
                 {creating ? '创建中…' : '创建记录'}
               </button>
@@ -471,11 +517,13 @@ export default function HealthPanel() {
                     return (
                       <div key={'s_' + sid} style={{ padding: '6px 10px', borderBottom: '1px solid var(--line-2)', borderLeft: '3px solid var(--cyan)' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 11, color: 'var(--cyan)' }}>#{pick(s, 'sysid') || '--'} · {pick(s, 'type') || '--'}</span>
-                          <span style={{ fontSize: 9, color: 'var(--dim-2)' }}>{fmtTime(pick(s, 'scheduledAt', 'time', 'date'))}</span>
+                          <span style={{ fontSize: 11, color: 'var(--cyan)' }}>
+                            #{pick(s, 'sysid') || '--'} · {componentLabel(pick(s, 'componentType'))} · {maintenanceTypeLabel(pick(s, 'maintenanceType'))}
+                          </span>
+                          <span style={{ fontSize: 9, color: 'var(--dim-2)' }}>{fmtDate(pick(s, 'scheduledDate', 'scheduledAt', 'time', 'date'))}</span>
                         </div>
-                        {pick(s, 'description', 'desc') != null && (
-                          <div style={{ fontSize: 9, color: 'var(--dim-2)', marginTop: 2 }}>{pick(s, 'description', 'desc')}</div>
+                        {pick(s, 'notes', 'description', 'desc') != null && (
+                          <div style={{ fontSize: 9, color: 'var(--dim-2)', marginTop: 2 }}>{pick(s, 'notes', 'description', 'desc')}</div>
                         )}
                       </div>
                     )
@@ -484,16 +532,19 @@ export default function HealthPanel() {
                   {records.map((r, i) => {
                     const rid = pick(r, 'id', 'recordId') ?? i
                     const st = pick(r, 'status', 'state') || 'COMPLETED'
-                    const stColor = st === 'COMPLETED' ? 'var(--ok)' : st === 'PENDING' ? 'var(--warn)' : 'var(--dim)'
+                    const stColor = STATUS_COLOR[st] || 'var(--dim)'
                     return (
                       <div key={'r_' + rid} style={{ padding: '6px 10px', borderBottom: '1px solid var(--line-2)', borderLeft: `3px solid ${stColor}` }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 11, color: 'var(--text)' }}>#{pick(r, 'sysid') || '--'} · {pick(r, 'type') || '--'}</span>
+                          <span style={{ fontSize: 11, color: 'var(--text)' }}>
+                            #{pick(r, 'sysid') || '--'} · {componentLabel(pick(r, 'componentType'))} · {maintenanceTypeLabel(pick(r, 'maintenanceType'))}
+                          </span>
                           <span style={{ fontSize: 9, padding: '1px 5px', borderRadius: 2, border: `1px solid ${stColor}`, color: stColor }}>{st}</span>
                         </div>
                         <div style={{ fontSize: 9, color: 'var(--dim-2)', marginTop: 2, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                          {pick(r, 'description', 'desc') != null && <span>{pick(r, 'description', 'desc')}</span>}
-                          <span>{fmtTime(pick(r, 'createdAt', 'timestamp', 'completedAt'))}</span>
+                          {pick(r, 'notes', 'description', 'desc') != null && <span>{pick(r, 'notes', 'description', 'desc')}</span>}
+                          {pick(r, 'scheduledDate') != null && <span>计划 {fmtDate(pick(r, 'scheduledDate'))}</span>}
+                          {pick(r, 'completedDate') != null && <span>完成 {fmtDate(pick(r, 'completedDate'))}</span>}
                         </div>
                       </div>
                     )
@@ -517,6 +568,7 @@ const cardStyle = {
 }
 
 const labelStyle = {
+  display: 'block',
   fontSize: 10,
   color: 'var(--dim-2)',
   marginBottom: 2,

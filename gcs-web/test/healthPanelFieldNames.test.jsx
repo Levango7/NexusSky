@@ -77,8 +77,9 @@ const fleetScore = (sysid) => {
   return head.children[1].children[0].textContent // 分数 span（下一个兄弟是 /100）
 }
 
-/** 部件行：标签 span → 行容器（行文本形如「电池88」） */
-const compRowText = (label) => screen.getByText(label).parentElement.textContent
+/** 部件行：标签 span → 行容器（行文本形如「电池88」）。
+ *  限定 span：创建维护记录表单的「部件」下拉里也有同名 <option>电池</option>。 */
+const compRowText = (label) => screen.getByText(label, { selector: 'span' }).parentElement.textContent
 
 /** 单机详情的「总评分」块 */
 const detailTotal = () => screen.getByText('总评分').parentElement
