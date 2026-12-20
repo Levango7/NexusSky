@@ -34,13 +34,26 @@ public class TwinController {
     public TwinState droneState(@PathVariable int sysid) { return twinService.getTwin(sysid); }
 
     @GetMapping("/predict/{sysid}")
-    public PredictionResult predict(@PathVariable int sysid, @RequestParam(defaultValue = "30") int horizon) {
+    public PredictionResult predict(@PathVariable int sysid,
+                                    @RequestParam(defaultValue = "30") int horizon,
+                                    @RequestParam(defaultValue = "false") boolean filtered) {
         TwinState s = twinService.getTwin(sysid);
         if (s == null) return new PredictionResult(sysid, Collections.emptyList(), horizon, 0);
-        PredictionResult result = predictionService.predict(
-                sysid, s.lat, s.lon, s.alt, s.heading, s.velocity, horizon);
+        PredictionResult result = filtered
+                ? toPredictionResult(predictionService.predictWithKalmanFiltered(sysid, horizon))
+                : predictionService.predict(
+                        sysid, s.lat, s.lon, s.alt, s.heading, s.velocity, horizon);
         publishPredictionFrame(result);
         return result;
+    }
+
+    /** 卡尔曼滤波预测结果 → 兼容既有帧契约的 {@link PredictionResult}（仅取位置）。 */
+    private static PredictionResult toPredictionResult(KalmanPredictionResult kr) {
+        List<double[]> pts = new ArrayList<>(kr.points.size());
+        for (TrajectoryPredictor.PredictedPoint p : kr.points) {
+            pts.add(new double[]{p.lat, p.lon, p.alt});
+        }
+        return new PredictionResult(kr.sysid, pts, kr.horizonSec, kr.confidence);
     }
 
     /**

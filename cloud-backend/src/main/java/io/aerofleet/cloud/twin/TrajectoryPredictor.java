@@ -32,11 +32,11 @@ public class TrajectoryPredictor {
     private static final double CHI2_95_DF2 = 5.9914645;
 
     /** 默认过程/测量噪声（米制） */
-    private static final double DEF_Q_POS = 0.5;      // m
-    private static final double DEF_Q_VEL = 0.5;      // m/s
-    private static final double DEF_Q_ACC = 0.2;      // m/s²
-    private static final double DEF_Q_TURN = 0.01;    // rad/s
-    private static final double DEF_R_MEAS = 3.0;     // m（GPS 精度 2-5m 取中）
+    public static final double DEF_Q_POS = 0.5;      // m
+    public static final double DEF_Q_VEL = 0.5;      // m/s
+    public static final double DEF_Q_ACC = 0.2;      // m/s²
+    public static final double DEF_Q_TURN = 0.01;    // rad/s
+    public static final double DEF_R_MEAS = 3.0;     // m（GPS 精度 2-5m 取中）
 
     // ===================== 矩阵运算工具 =====================
 
