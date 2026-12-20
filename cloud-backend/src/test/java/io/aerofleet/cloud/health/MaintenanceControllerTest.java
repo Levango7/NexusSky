@@ -7,6 +7,7 @@ import io.aerofleet.cloud.api.exception.ApiExceptionHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import static org.assertj.core.api.Assertions.assertThat;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -182,6 +183,34 @@ class MaintenanceControllerTest {
                 .andExpect(jsonPath("$.status").value("COMPLETED"))
                 .andExpect(jsonPath("$.technician").value("tech-2"))
                 .andExpect(jsonPath("$.cost").value(150.0));
+    }
+
+    @Test
+    @DisplayName("PUT /records/{id} 不含 cost 的部分更新不得把费用清零")
+    void updateRecord_omittedCostKeepsOriginal() throws Exception {
+        MaintenanceRecord created = controller.createRecord(newRecord(1, ComponentType.BATTERY,
+                MaintenanceRecord.MaintenanceType.REPLACE, MaintenanceRecord.Status.SCHEDULED));
+
+        mockMvc.perform(put("/api/v1/maintenance/records/" + created.getId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"COMPLETED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.cost").value(100.0));
+    }
+
+    @Test
+    @DisplayName("GET /records?limit=1 截断返回数量")
+    void getRecords_limitTruncates() {
+        controller.createRecord(newRecord(1, ComponentType.BATTERY,
+                MaintenanceRecord.MaintenanceType.REPLACE, MaintenanceRecord.Status.SCHEDULED));
+        controller.createRecord(newRecord(2, ComponentType.MOTOR,
+                MaintenanceRecord.MaintenanceType.REPAIR, MaintenanceRecord.Status.SCHEDULED));
+        controller.createRecord(newRecord(3, ComponentType.GPS,
+                MaintenanceRecord.MaintenanceType.INSPECT, MaintenanceRecord.Status.SCHEDULED));
+
+        assertThat(controller.getRecords(null, null, 1)).hasSize(1);
+        assertThat(controller.getRecords(null, null, 2)).hasSize(2);
     }
 
     @Test

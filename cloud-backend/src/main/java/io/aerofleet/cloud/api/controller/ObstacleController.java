@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.api.controller;
 
+import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
 import io.aerofleet.cloud.vision.ObstacleAvoidanceController;
@@ -38,9 +39,21 @@ public class ObstacleController {
 
 
     private final ObstacleAvoidanceController controller;
+    private final DeviceRegistry registry;
 
-    public ObstacleController(ObstacleAvoidanceController controller) {
+    public ObstacleController(ObstacleAvoidanceController controller, DeviceRegistry registry) {
         this.controller = controller;
+        this.registry = registry;
+    }
+
+    /** 与 DroneController.require() 同口径：不可见/不存在一律 404。 */
+    private boolean isVisible(int sysid) {
+        return registry.get(sysid) != null;
+    }
+
+    private static ResponseEntity<Map<String, Object>> unknownSysid(int sysid) {
+        return ResponseEntity.status(404).body(
+                Map.of("error", "sysid " + sysid + " unknown or not visible"));
     }
 
     /** FR-25 配置避障。 */
@@ -49,6 +62,9 @@ public class ObstacleController {
     public ResponseEntity<Map<String, Object>> configure(@RequestBody Map<String, Object> body) {
         try {
             int sysid = num(body, "sysid").intValue();
+            if (!isVisible(sysid)) {
+                return unknownSysid(sysid);
+            }
             double safetyDistanceM = num(body, "safetyDistanceM").doubleValue();
             double emergencyHoverM = num(body, "emergencyHoverM").doubleValue();
             AvoidanceMode mode = AvoidanceMode.valueOf(str(body, "mode"));
@@ -67,6 +83,9 @@ public class ObstacleController {
     /** FR-25 查询配置。 */
     @GetMapping("/config/{sysid}")
     public ResponseEntity<Map<String, Object>> getConfig(@PathVariable("sysid") int sysid) {
+        if (!isVisible(sysid)) {
+            return unknownSysid(sysid);
+        }
         ObstacleConfig cfg = controller.getConfig(sysid);
         if (cfg == null) {
             return ResponseEntity.status(404).body(
@@ -78,6 +97,9 @@ public class ObstacleController {
     /** FR-26 避障状态查询。 */
     @GetMapping("/status/{sysid}")
     public ResponseEntity<Map<String, Object>> getStatus(@PathVariable("sysid") int sysid) {
+        if (!isVisible(sysid)) {
+            return unknownSysid(sysid);
+        }
         ObstacleStatus s = controller.getStatus(sysid);
         return ResponseEntity.ok(statusView(sysid, s));
     }
@@ -86,6 +108,9 @@ public class ObstacleController {
     @PostMapping("/{sysid}/release")
     @RequireRole(Role.OPERATOR)
     public ResponseEntity<Map<String, Object>> release(@PathVariable("sysid") int sysid) {
+        if (!isVisible(sysid)) {
+            return unknownSysid(sysid);
+        }
         controller.release(sysid);
         return ResponseEntity.ok(Map.of("sysid", sysid, "released", true));
     }

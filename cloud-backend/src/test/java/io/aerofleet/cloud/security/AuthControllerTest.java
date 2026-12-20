@@ -87,6 +87,7 @@ class AuthControllerTest {
         assertThat(body.get("token").toString()).isNotBlank();
         assertThat(body.get("expiresIn")).isEqualTo(EXPIRY_SECONDS);
         assertThat(body.get("username")).isEqualTo("admin");
+        assertThat(body.get("role")).isEqualTo("OPERATOR");
     }
 
     @Test
@@ -137,6 +138,7 @@ class AuthControllerTest {
 
         assertThat(resp.getStatusCode().value()).isEqualTo(200);
         assertThat(resp.getBody().get("username")).isEqualTo("operator");
+        assertThat(resp.getBody().get("role")).isEqualTo("OPERATOR");
         assertThat(resp.getBody().get("token")).isNotNull();
     }
 

@@ -145,6 +145,10 @@ public class AuthController {
             resp.put("token", token);
             resp.put("expiresIn", expirySeconds);
             resp.put("username", username);
+            // 前端据 role/tenantId 决定管理菜单与视图门控；JWT 里有但响应不带，
+            // 会让 GCS 对所有用户都显示「观察者」且进不了租户/用户管理。
+            resp.put("role", user.getRole() == null ? null : user.getRole().name());
+            resp.put("tenantId", user.getTenantId());
             return ResponseEntity.ok(resp);
         }
 
@@ -164,6 +168,8 @@ public class AuthController {
         resp.put("token", token);
         resp.put("expiresIn", expirySeconds);
         resp.put("username", username);
+        resp.put("role", memoryUser.role() == null ? null : memoryUser.role().name());
+        resp.put("tenantId", null);
         return ResponseEntity.ok(resp);
     }
 

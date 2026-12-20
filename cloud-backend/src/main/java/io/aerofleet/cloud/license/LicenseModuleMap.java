@@ -179,7 +179,8 @@ final class LicenseModuleMap {
         // 控制器补齐后必须登记，否则面板在 prod（license.enabled=true）会被 403。
         m.put("/api/v1/video-fusion", EMERGENCY);
         m.put("/api/v1/video-stream", EMERGENCY);
-        m.put("/api/v1/scenarios", EMERGENCY);
+        // /api/v1/scenarios 已在 core 段登记（基础版场景库）。此前这里又登记为
+        // EMERGENCY，LinkedHashMap 后写覆盖前写，导致基础版客户全量 403。
         m.put("/api/v1/disaster", EMERGENCY);
         m.put("/api/v1/voice-intercom", EMERGENCY);
         m.put("/api/v1/vision", EMERGENCY);

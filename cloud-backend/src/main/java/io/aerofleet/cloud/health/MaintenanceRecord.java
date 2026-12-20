@@ -138,7 +138,16 @@ public class MaintenanceRecord {
         return cost;
     }
 
+    @com.fasterxml.jackson.annotation.JsonSetter("cost")
     public void setCost(double cost) {
         this.cost = cost;
+        this.costSet = true;
     }
+
+    /** 请求体是否显式带了 cost（部分更新不得把未提供字段清零）。 */
+    public boolean isCostSet() {
+        return costSet;
+    }
+
+    private boolean costSet;
 }
