@@ -41,7 +41,6 @@ jobs:
     if: github.repository == 'Levango7/NexusSky'
     env:
       TAG: ${{ github.ref_name }}
-      TAG_VERSION: ${{ github.ref_name }}
       # 发布仓库坐标：id 必须与 pom 里 distributionManagement 的 <id> 一致（默认 ossrh）
       REPO_ID: ${{ vars.MAVEN_REPOSITORY_ID || 'ossrh' }}
       REPO_URL: ${{ vars.MAVEN_REPOSITORY_URL }}
@@ -81,6 +80,8 @@ jobs:
           set -euo pipefail
           python3 scripts/set-release-version.py --self-test
           python3 scripts/check-release-version.py --self-test
+          # tag 以 v 开头，产物版本不带 v（set-release-version.py 只接受 X.Y.Z / X.Y.Z-后缀）。
+          TAG_VERSION="${TAG#v}"
           python3 scripts/set-release-version.py "${TAG_VERSION}"
           python3 scripts/check-release-version.py --tag "${TAG}"
           python3 scripts/check-release-version.py --check

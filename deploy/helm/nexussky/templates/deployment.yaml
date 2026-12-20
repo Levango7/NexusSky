@@ -65,7 +65,7 @@ spec:
             - configMapRef:
                 name: {{ include "nexussky.configFullname" . }}
             - secretRef:
-                name: {{ .Values.existingSecret | default (include "nexussky.secretFullname" .) }}
+                name: {{ include "nexussky.secretName" . }}
           # 就绪探针：readinessState+db 全 UP 才接流量（PG 不可达时摘流量而非重启）
           readinessProbe:
             httpGet:
@@ -310,4 +310,3 @@ spec:
           emptyDir: {}
         - name: nginx-conf
           emptyDir: {}
-

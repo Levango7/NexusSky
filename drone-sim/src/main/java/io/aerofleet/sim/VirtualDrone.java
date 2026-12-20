@@ -6,6 +6,7 @@ import io.aerofleet.mavlink.messages.AdaptivePathMsg;
 import io.aerofleet.mavlink.enums.AdjustmentReason;
 import io.aerofleet.mavlink.messages.Attitude;
 import io.aerofleet.mavlink.messages.CommandAck;
+import io.aerofleet.mavlink.messages.CommandInt;
 import io.aerofleet.mavlink.messages.CommandLong;
 import io.aerofleet.mavlink.messages.DecisionEventMsg;
 import io.aerofleet.mavlink.messages.GlobalPositionInt;
@@ -19,6 +20,8 @@ import io.aerofleet.mavlink.messages.MissionCountMsg;
 import io.aerofleet.mavlink.messages.MissionCurrent;
 import io.aerofleet.mavlink.messages.MissionItemInt;
 import io.aerofleet.mavlink.messages.MissionRequestInt;
+import io.aerofleet.mavlink.messages.MissionRequestList;
+import io.aerofleet.mavlink.messages.ManualControl;
 import io.aerofleet.mavlink.messages.Statustext;
 import io.aerofleet.mavlink.messages.RadioStatus;
 import io.aerofleet.mavlink.messages.SysStatus;
@@ -674,6 +677,27 @@ public final class VirtualDrone implements AutoCloseable {
     // inbound MAVLink frames
     // ------------------------------------------------------------------
 
+    /**
+     * 目标寻址过滤（与真实固件一致）：target_system 为 0 是广播，否则必须等于本机
+     * sysid；target_component 为 0 是广播，否则必须是自动驾驶仪组件（1）。
+     * 不带 target 字段的消息（如 HEARTBEAT、mesh 广播）不属于定向命令，照常处理。
+     */
+    private boolean isAddressedToThisVehicle(MavlinkMessage msg) {
+        if (msg instanceof CommandLong m) return isTarget(m.targetSystem, m.targetComponent);
+        if (msg instanceof CommandInt m) return isTarget(m.targetSystem, m.targetComponent);
+        if (msg instanceof ManualControl m) return isTarget(m.targetSystem, m.targetComponent);
+        if (msg instanceof MissionCountMsg m) return isTarget(m.targetSystem, m.targetComponent);
+        if (msg instanceof MissionItemInt m) return isTarget(m.targetSystem, m.targetComponent);
+        if (msg instanceof MissionRequestList m) return isTarget(m.targetSystem, m.targetComponent);
+        if (msg instanceof MissionRequestInt m) return isTarget(m.targetSystem, m.targetComponent);
+        return true;
+    }
+
+    private boolean isTarget(int targetSystem, int targetComponent) {
+        return (targetSystem == 0 || targetSystem == config.sysid)
+                && (targetComponent == 0 || targetComponent == COMPONENT_ID);
+    }
+
     private void onFrame(MavlinkFrame frame) {
         // Link-loss scenario black-holes BOTH directions, like a real radio
         // link going down: inbound GCS packets are dropped too, so the
@@ -703,6 +727,13 @@ public final class VirtualDrone implements AutoCloseable {
         if (msg == null) {
             return;
         }
+        // 只处理发给本机（或广播地址 0）的帧。PX4/ArduPilot 会按 target_system /
+        // target_component 过滤；旧实现完全忽略这两个字段 ⇒ 多机共用广播链路或网关
+        // 未学到路由而泛发时，一帧 ARM/RTL 会被所有模拟机同时执行。把这层语义补在
+        // 分发前，同一套定向测试才真正能测多机安全。
+        if (!isAddressedToThisVehicle(msg)) {
+            return;
+        }
         try {
             synchronized (this) {
                 if (msg instanceof MissionCountMsg mc) {
@@ -725,7 +756,7 @@ public final class VirtualDrone implements AutoCloseable {
                             frame.getSystemId());
                 } else if (msg instanceof CommandLong cmd) {
                     handleCommandLong(cmd, frame.getSystemId());
-                } else if (msg instanceof io.aerofleet.mavlink.messages.ManualControl mc) {
+                } else if (msg instanceof ManualControl mc) {
                     handleManualControl(mc);
                 } else if (msg instanceof Heartbeat) {
                     // A GCS heartbeat means somebody is listening: push home once.

@@ -61,12 +61,12 @@ spec:
                 - name: PGUSER
                   valueFrom:
                     secretKeyRef:
-                      name: {{ include "nexussky.secretFullname" . }}
+                      name: {{ include "nexussky.secretName" . }}
                       key: SPRING_DATASOURCE_USERNAME
                 - name: PGPASSWORD
                   valueFrom:
                     secretKeyRef:
-                      name: {{ include "nexussky.secretFullname" . }}
+                      name: {{ include "nexussky.secretName" . }}
                       key: SPRING_DATASOURCE_PASSWORD
                 - name: PGDATABASE
                   value: {{ .Values.database.builtin.database | quote }}

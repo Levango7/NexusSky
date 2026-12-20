@@ -7,6 +7,10 @@ const AUTOFOCUS_USERNAME = { autoFocus: true }
 
 // 登录失败时把底层错误翻译成可操作提示；原始 HTTP 403/网络错误直接展示对用户没有意义。
 function loginErrorMessage(e) {
+  // jsonFetch 在 HTTP 错误上带 status；先按状态码翻译，避免后端英文 error 直出。
+  if (e && e.status === 401) return '用户名或密码错误'
+  if (e && e.status === 403) return '登录被拒绝：请检查账号权限或服务地址的跨域配置'
+  if (e && e.status === 429) return '尝试过于频繁，请稍后再试'
   const msg = (e && e.message) || ''
   if (msg === 'invalid credentials') return '用户名或密码错误'
   if (msg === 'HTTP 403') return '登录被拒绝：请检查账号权限或服务地址的跨域配置'
@@ -36,11 +40,16 @@ export default function LoginPanel({ onLoginSuccess, authError }) {
     setError(null)
     try {
       const res = await api.login(username, password)
-      // 后端返回 { token, user } 或 { access_token, user } 等
+      // 后端返回 { token, expiresIn, username, role, tenantId }；兼容旧包络 {user}。
       const token = res.token || res.access_token
-      const user = res.user || { username, role: res.role, tenantId: res.tenantId }
+      const user = res.user || {
+        username: res.username || username,
+        role: res.role,
+        tenantId: res.tenantId,
+      }
       if (token) {
-        setAuthToken(token)
+        // 保存绝对过期时刻：API 层会据此在过期前刷新，而不是 1 小时后被踢回登录页。
+        setAuthToken(token, res.expiresIn)
         setCurrentUser(user)
         onLoginSuccess?.(user)
       } else {

@@ -118,6 +118,38 @@ class NexusCommandDispatchTest {
         }
     }
 
+    @Test
+    @DisplayName("target_system 不是本机的 ARM 不得执行（多机广播链路安全）")
+    void armAddressedToAnotherVehicleIsIgnored() throws Exception {
+        SimConfig config = SimConfig.parse(new String[]{
+                "--port=0", "--sysid=2", "--failsafe=off"});
+        try (VirtualDrone drone = new VirtualDrone(config);
+             DatagramSocket gcs = new DatagramSocket()) {
+            drone.start();
+            InetAddress droneAddr = InetAddress.getLoopbackAddress();
+
+            // 目标写 sysid=1，但本机是 sysid=2：必须忽略（既不 ARM、也不回 ACK）。
+            byte[] wrong = new CommandLong(1, AUTOPILOT_COMP,
+                    MavEnums.MAV_CMD_COMPONENT_ARM_DISARM, 0,
+                    1, 0, 0, 0, 0, 0, 0)
+                    .toFrame(VirtualDrone.GCS_SYSID, AUTOPILOT_COMP, 0).encodeV2();
+            gcs.send(new DatagramPacket(wrong, wrong.length, droneAddr, drone.getLocalPort()));
+            Thread.sleep(300);
+            assertThat(drone.state()).isNotEqualTo(FlightState.ARMED);
+
+            // 同一帧改写 target_system=2 后必须被接受，证明上一条是被寻址过滤而非别的原因挡住。
+            byte[] targeted = new CommandLong(2, AUTOPILOT_COMP,
+                    MavEnums.MAV_CMD_COMPONENT_ARM_DISARM, 0,
+                    1, 0, 0, 0, 0, 0, 0)
+                    .toFrame(VirtualDrone.GCS_SYSID, AUTOPILOT_COMP, 1).encodeV2();
+            gcs.send(new DatagramPacket(targeted, targeted.length, droneAddr, drone.getLocalPort()));
+            CommandAck ack = awaitAckFor(gcs, MavEnums.MAV_CMD_COMPONENT_ARM_DISARM);
+            assertThat(ack).isNotNull();
+            assertThat(ack.result).isEqualTo(MavEnums.MAV_RESULT_ACCEPTED);
+            assertThat(drone.state()).isEqualTo(FlightState.ARMED);
+        }
+    }
+
     /**
      * 在 {@link #ACK_TIMEOUT_MS} 内扫描本机收到的帧，找到回显指定命令 ID 的
      * COMMAND_ACK 则返回；超时返回 null（调用方按「路由未命中」记失败）。

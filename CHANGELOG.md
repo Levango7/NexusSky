@@ -1,5 +1,17 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix: 独立复核一轮（认证会话 / 多机寻址 / 租户默认目标 / 发布与 Helm 外部 Secret）
+
+2026-12-20 独立复核（基线 `origin/master` `c7d88f14`）。详细报告见 `docs/project-review-2026-12-20.md`。
+
+- **登录会话**：`AuthController` login/refresh 响应补 `role`/`tenantId`；`LoginPanel` 用服务端 `role` 与 `expiresIn` 建立会话（此前 ADMIN 被前端当观察者）；`jsonFetch` 的 401 区分登录失败与会话过期，登录/刷新 401 不再广播 `nexus-auth-expired`；临近过期（<60s）时单飞调用 `/auth/refresh`（`gcs-web/src/api.js`）。
+- **前端启动/切机**：认证门后才挂载 `useDrones/useWebSocket`（`App.jsx`）；`loadTelemetry` 加请求序号并换机即清旧数据；`LinkQualityPanel` 换选机清空曲线历史。
+- **多机与租户边界**：`VirtualDrone` 分发前按 `target_system/target_component` 过滤（0=广播仍接受），堵住一帧泛发 ARM 让所有模拟机执行；`DroneCommandService.resolveTarget(0)` 在租户内无在线机时拒绝，不再落到部署级默认 sysid。
+- **发布**：`release.yml` 调用 `set-release-version.py` 前执行 `TAG_VERSION="${TAG#v}"`（原值 vX.Y.Z 会被脚本判格式非法）；`check-release-config.py` 加正反例自测。
+- **Helm existingSecret**：新增 `nexussky.secretName` helper，Deployment、backup/partition CronJob、内置 PG 均指向外部 Secret；`check-deploy-secrets.sh` I 用例断言无 chart Secret 残留引用。
+- **测试/文档**：drone-sim 新增 1 例（`NexusCommandDispatchTest` 2/2），cloud 定向 `AuthControllerTest` 20 例、`DroneCommandServiceTest` 5 例均通过；前端定向 4 文件 9/9 分批通过（新增 7 例、3 个文件）；Java 6585→6586，前端 685→692，测试文件 55→58；10 篇口径文档、API 参考与 docs 篇数（61→62）同步。
+- **未修风险**：租户 ADMIN 写全局签名/监管/审计面、API Key scopes/sysid 未强制、Edge/Twin 跨租户、M9 默认关/集成端口空、发布不等 CI 等，已在复核报告 §5 列明，不能把本轮视为全量安全验收通过。
+
 ## [Unreleased] — fix: 2026-12-15 上线前全检剩余项修复（P0×3 / P1×8 / P2×15 / P3×13）
 
 依据 `deliverables/gstack/pre-launch-check-nexussky-2026-12-15.md`（三线全检，结论 No-Go）逐条收口。
@@ -4428,7 +4440,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-15 共有 359 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-20 共有 360 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4920,7 +4932,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 359 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 360 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
@@ -24975,4 +24987,3 @@ PR #107 唯一失败的那一项，是两行相邻的输出：
 批量改写在本机**无法验证**（多数需要 PostgreSQL / link-sim / SDK harness），
 
 我不盲改自己跑不了的代码。`Invoke-E2eJson` 已在公共库里就绪，供后续批次接入。
-

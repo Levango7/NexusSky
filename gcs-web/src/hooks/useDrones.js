@@ -23,6 +23,10 @@ export default function useDrones() {
   // 用 ref 跟踪 apiOk，使指数退避 effect 能读取最新值
   const apiOkRef = useRef(false)
   apiOkRef.current = apiOk
+  // 遥测请求序号：切换无人机时先发 A 后发 B，A 的迟到响应可能晚于 B 返回。
+  // 只允许最新一次请求写 telemetry/track，避免地图显示 B、遥测却来自 A。
+  const telemetryRequestRef = useRef(0)
+  const telemetryLoadedSysidRef = useRef(null)
 
   const refreshDrones = useCallback(async () => {
     try {
@@ -43,13 +47,21 @@ export default function useDrones() {
     // 判据是「现在选中的是另一台」而非「现在选中的不是它」：未选中（null）时没有
     // 更新的选择可被覆盖，直接调用 loadTelemetry 的用法也不该被静默丢弃。
     const isStale = () => selectedSysidRef.current != null && selectedSysidRef.current !== sysid
+    // 换机时立即清掉上一架的数据，而不是等网络返回——否则等待窗口内
+    // 选中项是 B、地图与 HUD 却仍显示 A。同一架的手动刷新不清屏。
+    const requestId = ++telemetryRequestRef.current
+    if (telemetryLoadedSysidRef.current !== sysid) {
+      telemetryLoadedSysidRef.current = sysid
+      setTelemetry(null)
+      setTrack([])
+    }
     try {
       const [t, tr] = await Promise.all([api.getTelemetry(sysid), api.getTrack(sysid)])
-      if (isStale()) return
+      if (isStale() || requestId !== telemetryRequestRef.current) return
       setTelemetry(t)
       setTrack(Array.isArray(tr) ? tr : [])
     } catch (e) {
-      if (isStale()) return
+      if (isStale() || requestId !== telemetryRequestRef.current) return
       setTelemetry(null)
       setTrack([])
     }
@@ -65,7 +77,7 @@ export default function useDrones() {
     // 单开一个 try：历史不可用只该少一段历史，不该把刚拿到的实时轨迹抹成空。
     try {
       const stored = await api.getDayTrack(sysid, undefined, MAX_TRACK_POINTS)
-      if (isStale()) return
+      if (isStale() || requestId !== telemetryRequestRef.current) return
       setTrack((prev) => mergeTrack(prev, stored))
     } catch (e) {
       // flight_log 未开库 / 查询失败：保留实时轨迹，本函数不额外报错

@@ -87,7 +87,7 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "nexussky.secretFullname" . }}
+                  name: {{ include "nexussky.secretName" . }}
                   key: SPRING_DATASOURCE_PASSWORD
             # PG_DATA 指到 PVC 子目录：volumeClaimTemplates 挂载点根目录归
             # storageclass provisioner 所有（非 root 无权 chown），lost+found

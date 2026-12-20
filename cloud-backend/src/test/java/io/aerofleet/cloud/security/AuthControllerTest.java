@@ -88,6 +88,8 @@ class AuthControllerTest {
         assertThat(body.get("expiresIn")).isEqualTo(EXPIRY_SECONDS);
         assertThat(body.get("username")).isEqualTo("admin");
         assertThat(body.get("role")).isEqualTo("OPERATOR");
+        assertThat(body).containsKey("tenantId");
+        assertThat(body.get("tenantId")).isNull();
     }
 
     @Test
@@ -140,6 +142,7 @@ class AuthControllerTest {
         assertThat(resp.getBody().get("username")).isEqualTo("operator");
         assertThat(resp.getBody().get("role")).isEqualTo("OPERATOR");
         assertThat(resp.getBody().get("token")).isNotNull();
+        assertThat(resp.getBody().get("role")).isEqualTo("OPERATOR");
     }
 
     // ===== /refresh =====
@@ -156,6 +159,9 @@ class AuthControllerTest {
         assertThat(body.get("token")).isNotNull();
         assertThat(body.get("token").toString()).isNotBlank();
         assertThat(body.get("expiresIn")).isEqualTo(EXPIRY_SECONDS);
+        assertThat(body.get("role")).isEqualTo("OPERATOR");
+        assertThat(body).containsKey("tenantId");
+        assertThat(body.get("tenantId")).isNull();
         // 新令牌应可验证
         assertThat(tokenProvider.validateToken(body.get("token").toString())).isTrue();
     }
@@ -193,6 +199,7 @@ class AuthControllerTest {
 
         Jwt jwt = tokenProvider.getDecoder().decode(resp.getBody().get("token").toString());
         assertThat(jwt.getClaimAsString("role")).isEqualTo("OPERATOR");
+        assertThat(resp.getBody().get("role")).isEqualTo("OPERATOR");
     }
 
     @Test
@@ -206,6 +213,7 @@ class AuthControllerTest {
 
         Jwt jwt = tokenProvider.getDecoder().decode(resp.getBody().get("token").toString());
         assertThat(jwt.getClaimAsString("role")).isEqualTo("ADMIN");
+        assertThat(resp.getBody().get("role")).isEqualTo("ADMIN");
     }
 
     @Test

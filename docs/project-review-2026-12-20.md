@@ -1,0 +1,299 @@
+# NexusSky 独立复核报告（2026-12-20）
+
+> 复核对象：`F:\Nexus\NexusSky`。基线：`origin/master` `c7d88f14`；主工作树另有一个本地提交 `b6150fe2`（docs/db-shape-decision）和 13 个未提交的容量日志。
+> 本轮改动在隔离工作树 `F:\nexus\nexussky-review`、分支 `review/quality-20261220`，不覆盖主工作树。
+>
+> 方法：通读产品/架构/边界文档与关键源码，6 个并行只读审计（后端、通信、前端、AI/编排、测试/CI、产品/存储），定向 Java/Vitest 测试、Python 门禁自测与 Helm 渲染。未做全量回归、未接真机、未做生产渗透测试。
+>
+> 本文的“已证实”指代码/配置可定位，或本轮命令/测试实际通过；“静态证据”不等于运行时已验证。
+
+## 0. 一句话结论
+
+**NexusSky 不是一架无人机的“飞控”，而是一套面向多机协同与应急组网的地面/云端调度中间件骨架：MAVLink 协议栈 + 确定性模拟器 + 云后端 + Web 地面站 + 链路/监管/硬件替身。**
+
+它的工程底盘、测试纪律与边界意识明显强于一般 PoC；但当前仍是 **T2 模拟闭环为主、T1 真机证据为 0**。离真实试点/商用还差三件硬事：
+
+1. **多租户与设备级授权边界**仍有多个可利用的横向越权面；
+2. **发布/部署链路**与部分“已闭环”宣称未闭合，真机、UOM、Mesh、卫星、机巢、ONVIF 都没有现场证据；
+3. **功能面铺得远大于当前可验证的交付面**，继续加功能会放大而不是缩小风险。
+
+本轮已修复 6 组明确、可验证的问题（见 §5），但没有、也不能把上面的全部风险在本轮消灭。**下一阶段的正确投入顺序是：先权限与发布安全，再真机试点，最后才谈功能扩展。**
+
+---
+
+## 1. 产品到底是什么（先纠正最容易误读的一点）
+
+### 1.1 定位
+
+`docs/PRODUCT-POSITIONING.md` 已经明确从“无人机飞控系统”转向：
+
+> **兼容多厂商飞控协议的多机协同调度云平台中间件**——把“几架飞机”组织成“一支可指挥、可组网、可应急的机队”。（`docs/PRODUCT-POSITIONING.md:29-40`）
+
+- **对外主打**：多机协同作业 + 应急组网指挥；配 MAVLink 中立、SDK 集成、私有化/合规三个支撑（`docs/PRODUCT-POSITIONING.md:69-79`、`docs/product-capability-map.md:17-27`）。
+- **首单付费场景**：电力/能源巡检闭环，而不是“第三个平台卖点”（`docs/product-capability-map.md:37`）。
+- **不做的**：飞控/整机/行业 SaaS 本体；不把 AI 当飞控决策者。
+- **冻结项**：M1 编队表演、M2 喷洒物流、M3 成像增强、M4 硬件抽象、M8 复杂地形、M11 自主决策、M12 边缘 AI、M13 数字孪生等已实现但不投入、不承诺（`docs/PRODUCT-POSITIONING.md:81-87`）。
+- **交互层**：四套角色工作台（飞手/调度/指挥/分析，是任务预设不是 RBAC）；46 个导航键，其中 15 个核心视图进首单（`docs/product-capability-map.md:49-50`、`README.md:31`）。
+
+### 1.2 阶段与成熟度（证据等级）
+
+`docs/product-capability-map.md` 用 T1–T4 定义证据层级：
+
+| 等级 | 含义 | 现状（复核基线） |
+|---|---|---|
+| T1 | 真机 + 真实链路闭环 | **0 项**（`docs/product-capability-map.md:60`） |
+| T2 | 模拟器/SITL/软件链路端到端 | 多机、巡检、机巢、工单、编排等主要是这一层 |
+| T3 | 协议/状态机/测试自洽，未接真实对端 | MAVLink 核心、签名、RID 形状、link-sim 一跳等 |
+| T4 | 接口/面板/占位，未联调 | ONVIF 厂商私有 SDK、真实卫星/基站、真实机巢固件、外部 CV、串口、K8s 生产验证等 |
+
+**结论**：适合做技术合作/联合试点/仿真验收；不适合按“已完成真机验证/可直接商用”表述。`stage-facts.json` 中 `as_of` 仍写 `2026-11-09`，但正文已含 12 月事实（`docs/stage-facts.json:3,131`），时间戳失真。
+
+### 1.3 文档口径冲突（必须先统一）
+
+| 冲突 | 证据 |
+|---|---|
+| README 许可写“专有软件，不是开源项目”，ROADMAP 写“开源核心 + 私有化交付” | `README.md:1178-1186` vs `ROADMAP.md:410` |
+| 冻结/不对外主打 M11–M13、M1–M4 等，但 README 仍把它们并入三档 License 模块 | `docs/PRODUCT-POSITIONING.md:81-87` vs `README.md:1186-1193` |
+| ROADMAP 称 Flyway 21 个迁移；仓库实际有 50 个迁移文件，编号到 V51 | `ROADMAP.md:315`；`cloud-backend/src/main/resources/db/migration` |
+| README 复核前同一节写 685 例、又写 684/684 | 已在本次改为 692/692（见 §5）；原基线可见 `git show c7d88f14:README.md` |
+| README 号称“无人机智能操控系统”，产品文档已改称“中间件” | `README.md:1` vs `docs/PRODUCT-POSITIONING.md:29-40` |
+
+这些不是文字美观问题：**销售、交付、授权、路线图同时指向不同产品定义**。应先做一份“当前口径”页，并让测试/文档门禁一起守。
+
+---
+
+## 2. 系统真实架构
+
+### 2.1 模块与职责
+
+| 模块 | 技术/规模 | 实际职责 | 真实边界 |
+|---|---|---|---|
+| `mavlink-core` | 纯 Java 17 | MAVLink v1/v2 帧、CRC、消息编解码、签名、UDP 传输 | 没有串口/TCP 传输；协议与官方向量有单测，不是飞控固件 |
+| `orchestration-core` | 纯 Java 17 | 应急任务编排、覆盖规划、优先级/重规划 | 宿主集成端口多为空/默认关；不能称“全流程闭环” |
+| `drone-sim` | 纯 Java 17 | 虚拟四轴、任务协议、状态机、遥测、故障/感知/编队/载荷模拟 | 仅软件模拟；真实气动/传感器/相机未验证 |
+| `link-sim` | 纯 Java 17 | 延迟/抖动/Gilbert–Elliot 丢包/带宽/分区/损伤画像/一跳静态中继 | 路由模型不是帧级多跳 mesh；卫星画像不是实星 |
+| `cloud-backend` | Spring Boot 3.5 / Java 17，656 个主源码 Java 文件 | UDP 网关、注册表、遥测/轨迹、REST、WebSocket、JWT/API Key/RBAC/租户、重组/日志/审计/监管 | 模块化单体；439 个端点、87 个 RestController；租户/授权仍有缺口 |
+| `regulator-sim` | 纯 Java + JDK HttpServer | 模拟 CAAC UOM 平台 6 个 HTTP 端点与故障注入 | 并非真实 UOM 联调 |
+| `sdk-java` / `sdk-python` | Java 11 / Python 3 | 第三方客户端 SDK | 仅覆盖部分域；不代表完整 gRPC/事件契约 |
+| `gcs-web` | React 18 + Vite + MapLibre | 地面站：4 角色、46 视图、内联 2D/3D/图表/面板 | 无路由 SPA；大量面板为演示/模拟；前后端契约门禁通过，但 UX/状态竞态仍有问题 |
+
+源码规模（实测）：1673 个 Java 文件（641 个测试文件），Java 主代码约 16.0 万行、测试约 13.0 万行；`gcs-web/src` 约 3.15 万行。数字不是质量证明，但说明这已不是“几页 demo”。
+
+### 2.2 关键链路
+
+```
+drone-sim / 真机(SITL)
+   │  MAVLink/UDP
+   ▼
+UdpGateway ── 解码/验签/限速/路由学习 ──▶ 遥测/命令事件
+   │                                         │
+   ▼                                         ▼
+DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/scheduling…）
+   │                                         │
+   ├── PostgreSQL / Flyway / JSONL ◀────────┘
+   ├── WebSocket 1Hz 批量帧（按租户扇出）
+   └── REST 439 端点（JWT/API Key/RBAC/TenantContext/License）
+                         ▲
+                         │ REST + WS
+                    gcs-web / SDK
+```
+
+- 认证：Spring Security + 流令牌 + `TenantContext` + `RoleInterceptor`；但**授权决定分散在 Controller/Service**，这是后面多个越权面的根因。
+- 数据：PostgreSQL 为主（50 个 Flyway 文件，含缺号，最新 V51）；全量遥测轨迹与 JSONL 回退；WebSocket 每秒批量推送而非 10–50Hz 原帧。
+- 构建：Maven 8-module reactor（前 7 个 Java 模块）+ pnpm/npm 前端，不在同一构建系统；CI 33 个 job 覆盖单测/E2E/集成/PIT/安全扫描/镜像/部署门禁。
+
+### 2.3 通信/延迟到底做了什么
+
+**已做**：
+
+- MAVLink v1/v2（含 CRC、16 字节签名）；UDP 发现；多机 sysid 路由；`link-sim` 的延迟、抖动、GE/随机丢包、令牌桶带宽、周期分区、7 种画像。
+- 命令 ACK 固定超时/有限重试；遥测 WS 100ms 合并刷新（前端），后端 1Hz 批量帧；心跳与 watchdog 重连。
+
+**没做/做不到**：
+
+- 没有 RTT 自适应超时、应用层重传/乱序恢复、抖动缓冲、链路 backup 自动切换的端到端时延 SLA。
+- 没有真实多跳帧级 Mesh；卫星链路（Starlink 等）是 link-sim 画像 / 占位适配器，不是实际卫星通信。
+- 没有真实串口/TCP；真机接入须外部桥接成 UDP。
+
+**结论**：“通讯延迟的解决”目前是**仿真里的损伤建模 + UI/逐段合并与有限重试**，不是可对外承诺的低时延/高可靠通信产品。真实网络指标必须等真机、现场和运营商/卫星链路测试。
+
+---
+
+## 3. 能力面结论（按用户关心的维度）
+
+| 能力面 | 当前真实状态 | 结论 |
+|---|---|---|
+| 产品定位/原型 | 定位白皮书、能力地图、路线图、决策记录齐全；但多个口径互相冲突 | 定位方向正确；**对外口径未收敛** |
+| UI/前端 | 4 角色、46 视图，首单 15 核心；关系型面板多，测试 692；核心面板可用 | 可用原型；真实飞行前仍有状态竞态、错误态、移动端问题 |
+| 架构/后端 | 模块化单体 + 事件/网关/注册表；439 端点 | 架构选择合理（不过度微服务）；租户边界必须系统化 |
+| 通信/MAVLink | 协议栈与签名自洽，有 KAT；无串口、无真实硬件 | 可作协议层资产；**不是飞控** |
+| Mesh | link-sim 静态中继 + 路由表模型/部分路由协议；有多机 mesh 测试但仅软件 | 不是生产级自组网；帧级路由/转发未闭合 |
+| 卫星/基站 | 适配器与画像/占位；SatRelay 仅上报，未接选择器 | T4 框架就绪，不能承诺 |
+| 数据链路/延迟 | link-sim 损伤；重连/超时/有限重试；无 RTT/自适应 | 只适合做实验基线；现场验收要专用指标 |
+| AI/自主 | 规则/经典 CV/投影真值；M11 建议默认开、执行默认关；M12 被动；M13 不控飞 | 定位克制是对的；避免无证据“全自动驾驶”叙述 |
+| 编排/调度 | GA/4D 冲突等算法有单测；M9 默认关闭、四集成端口空；一键应急失败仍走 EXECUTING | **不能称闭环完成** |
+| 数据存储 | PG + Flyway + JSONL；18 域有状态账；备份默认关；分区默认关；审计无 tenant_id | 有基础资产；离生产 RPO/RTO/多租户还差 |
+| 测试 | Java 6586（本轮后）、前端 692（本轮后）；33 CI jobs；门禁多，且有自测 | 强项；但“required checks”/部署/真机是缺口 |
+| CI/CD/部署 | Compose/Helm/K8s/monitoring/argo 都有；release workflow 有必败 bug（本轮修）；存在 NodePort/TLS、Alertmanager、Argo latest 等风险 | 文档丰富不等同生产就绪 |
+| 文档 | 极大量、很诚实、有边界声明；但多处过期/自相矛盾 | 需要小、准、可机器校验的当前口径 |
+| 商业/合规 | 定价/授权模块/合规上报/UOM/RID 代码在；真实 UOM 未验；计费 pending | 商业上仍需客户与合规外部输入 |
+
+---
+
+## 4. 值得保留与放大的优点
+
+1. **边界诚实**：`README.md` “已知边界”长达数百行，明确写“未与真机联调”“模拟值不是物理模型”“未验证”。这种文档文化应保留。
+2. **协议与状态机测试密度高**：MAVLink CRC/签名的官方向量、状态机/租户/并发测试、18 个状态域、前端契约与 E2E 门禁。
+3. **可无硬件复现**：`drone-sim` + `link-sim` + `regulator-sim` 使大多数链路/监管/编排实验可在一台机器重现，这是很强的研发资产。
+4. **确定性核心**：`orchestration-core` 与仿真/云解耦，算法可用单测钉住；这比把逻辑埋在 Controller 里更可维护。
+5. **工程自省**：仓库有自己的“坑记录”“门禁自测”“变异测试”“文档计数门禁”，能看见并修正自己的漂移。
+
+---
+
+## 5. 主要风险与证据（按优先级）
+
+> 标记 **[本轮已修]** 的条目在 §6 有改动与验证；其余是**未修复**的存量风险，不是本轮引入。
+
+### 5.1 安全与多租户边界（最高优先级）
+
+| 级别 | 发现 | 证据 | 状态 |
+|---|---|---|---|
+| Critical | 模拟器完全忽略 `target_system/target_component`；UDP 网关未学到路由时向所有已知地址泛发；一帧 ARM/RTL 会被全部模拟机一起执行 | `VirtualDrone.java` 的帧分发（修复前）；`UdpGateway.java:484-500` 的 `sendUnrouted` | **本轮已修模拟器寻址过滤**；网关泛发保留但接收方现在像真实固件一样只接目标帧 |
+| High | 租户 ADMIN 可改全局 MAVLink 签名密钥（只校验 ADMIN，不校验全局租户上下文） | `MavlinkSigningKeyController.java` 的 list/rotate/provisioning 端点 | **未修** |
+| High | 监管 verify/activate/cancel/status 按全局 sysid 状态，无租户可见性校验；租户 OPERATOR 可操作别家机 | `RegulatorController.java:77-115,237-262` | **未修** |
+| High | 审计日志只有 ADMIN 角色门，没有租户过滤；`audit_log` 表无 `tenant_id`；租户 ADMIN 可读全平台账号/IP/操作 | `AuditController.java:62-74`、`AuditService.java:172-180`、V21 schema | **未修** |
+| High | API Key 的 `scopes`/`sysid` 字段只入上下文，未在授权决定中强制；设备 Key 可被当同租户 OPERATOR 使用 | `ApiKeyFilter.java:124-133`、`RoleInterceptor.java:131-138` | **未修** |
+| High | `/edge/tasks`、`/fusion/{id}`、`/twin/state` 直接读全局内存表；`POST /edge/results` 可写任意 sysid | `EdgeCoordinationController.java:21-36`、`TwinController.java:30-44`、`EdgeCoordinationService.java:13,32-38` | **未修** |
+| High | `resolveTarget(0)` 在租户内无在线机时回落到部署级 defaultTargetSysid；`joystick` 又未做 `require(sysid)` | `DroneCommandService.java` `resolveTarget(0)`；`DroneController.java:130-152` | **本轮已修租户回落路径**；租户审计要求对所有 sysid 入口统一访问校验，仍建议后续抽公共 guard |
+| Medium | `PUT /users/{id}` 复用创建 DTO 的 `@NotBlank` 全字段，无法只禁用/改角色；直调 Controller 单测漏过 MVC 校验 | `UserRequest.java:16-25`、`UserController.java:177-180` | **未修**（另有 DTO 化批次在途） |
+| Medium | 审批状态落库异常被 WARN 吞，接口仍 200；重启以 DB 旧状态水合，可能丢批准或重复自动命令 | `ApprovalService.java:413-431,710-719` | **未修** |
+
+**判断**：单靠“RBAC=ADMIN/OPERATOR/OBSERVER”不足以叫多租户安全。需要把“当前租户/当前设备可达性”变成服务层强制的统一 guard，并用 `dev-mode=false` 的链级测试覆盖每个 sysid/写接口。
+
+### 5.2 多机/通信/安全正确性
+
+- **Mesh 路由并不转发载荷**：`MeshRouter.sendTo` 只返 SENT，`forwardFrame` 空转，丢弃 dest；RREP/拓扑恒发组播地址（`MeshRouter.java` 相关方法、`UdpTransportAdapter.java`）。现有测试只证明路由表/SENT，不证明双跳载荷到达。**未修**。
+- **LoRa 重组只按 8-bit frameId，无 sender id**（`LoRaTransport.java`）——广播信道两节点同号会混片。**未修**。
+- **签名 timeStamp 非原子**（`MavlinkSigner.java`）心跳/REST/NTRIP 并发可得到相同/回退时间戳，重放校验可能拒绝合法帧。**未修**。
+- **NTRIP 重连不关闭旧连接**、**PendingAcks 同一 pending 挂两个 key 导致泄漏**（`NtripRtcmForwarder.java`、`PendingAcks.java`）。**未修**。
+- **延迟**：没有 RTT 自适应、乱序/抖动缓冲；`link-sim` 的排队计时是墙钟，存在自引延迟；应用层仅固定重试。**未修**。
+- **真机**：没有真实 PX4/ArduPilot 飞控、串口、QGC/SiK、真实 caster、多跳 mesh 或卫星。`README`/`capability-map` 已自认，但销售/路线图文案容易越界。
+
+### 5.3 前端/会话/体验
+
+本轮已修复：
+
+- 登录/刷新响应缺 `role/tenantId` → 登录后管理员变成“观察者”、管理菜单不可见（`AuthController.java` + `LoginPanel.jsx`）。
+- 登录 401 被全局当作“会话过期”清会话/广播事件，真实错误被覆盖；现 `login/refresh` 的 401 仅抛错并显示“用户名或密码错误”。
+- `refreshToken` 定义了从未调用：一小时到期即被踢；现按 `expiresIn` 保存绝对到期时刻，距过期 <60s 时单飞刷新并更新 role/tenant；网络 5xx/超时不会误踢。
+- 未登录时仍挂载 `useDrones/useWebSocket` 导致预登录轮询、401 事件、登录后最长 30s 才恢复；现 `App` 认证门后才有数据 hooks。
+- 切机竞态：旧机慢响应覆盖新机遥测（`useDrones.loadTelemetry`）；现在请求序号 + 换机立即清空旧数据。
+- 链路质量曲线切换选机时历史不重置，A 机数据混入 B 机（`LinkQualityPanel.jsx`）；现在切换即清空历史。
+
+仍未修：
+
+- 多个核心面板绕过统一 `jsonFetch` 裸用 fetch，缺 401/超时/取消/加载态（OpsReport、CvEval、Roc、Rid、RouteTemplate、Sensing 等）。
+- `WeatherLayerPanel` 是自绘 canvas，硬编码深圳坐标+取模，不是地图上的真实地理投影；移动端侧栏按钮仅在 control 分支有效，其他视图死按钮。
+- UI E2E/axe 覆盖面窄；UI Audit 脚本会吞掉 `gotoView` 失败并测上一视图（`gcs-web/scripts/ui-audit.mjs:113-116`）。
+- 文档与默认值不一致：workbench IA 说首次默认调度，代码 `useUI.js` 默认 control→pilot；README 850+ 行仍有旧口径（已修计数，不等于全部文档已对齐）。
+
+### 5.4 发布 / 部署 / 可观测性
+
+| 发现 | 证据 | 状态 |
+|---|---|---|
+| `release.yml` 把 `github.ref_name`（vX.Y.Z）直接传给只接受 `X.Y.Z` 的 `set-release-version.py`；tag 发布第一步必败 | `.github/workflows/release.yml:43-44` 原值；`scripts/set-release-version.py:180` | **本轮已修**：`TAG_VERSION="${TAG#v}"`；`check-release-config.py` 自测钉住 |
+| release 构建用 `-DskipTests`，tag 与 CI 并行跑、不等待 CI 结论 | `release.yml:93,149`（改后行号可能偏移） | **未修** |
+| `existingSecret` 只被 Deployment 使用，备份/分区 CronJob 与内置 PG 引用 chart 自己的 `*-secret`；external secret 模式下该对象不存在 | `_helpers.tpl`、`deployment.yaml`、`backup-cronjob.yaml`、`flight-log-partitions-cronjob.yaml`、`postgres.yaml`（基线） | **本轮已修**：统一 `nexussky.secretName` helper，探针改为断言无残留 |
+| 默认 NodePort 30080 直接暴露 gcs-web/nginx，绕开 Ingress TLS；生产默认风险 | `values.yaml:160-161`、`service.yaml:58-69`、`ingress.yaml:14-31` | **未修**（默认应禁或默认 TLS-only） |
+| Alertmanager receiver 无 webhook/email；Prometheus/Grafana/Loki 绑定 0.0.0.0；Grafana 默认 admin/nexussky | `deploy/monitoring/alertmanager.yml:18-20` 等 | **未修** |
+| Argo Rollouts 用 `:latest + IfNotPresent`，与 Helm 模板的 latest→Always 相反 | `deploy/argo-rollouts/cloud-backend-rollout.yaml:62-65` | **未修** |
+| master required checks（38）漏 `orchestration-core` 与 `e2e-dock-mqtt`；红色仍可合并 | branch protection 只读 API + `ci.yml` | **未修**（需仓库管理员补保护，不是代码） |
+| `check-release-config.py` 只验存在性，不验 tag 前缀/先测试后发布 | 本次已补 tag 前缀；其余未补 | **部分修复** |
+
+### 5.5 存储 / 合规 / 运营
+
+- `flight_log` 失败只入队或写 JSONL，DB 恢复后**没有自动回写**；容量文档却写“恢复后按 seq 幂等补写”（`FlightLogService.java:161-168,200-207,463-505`、`docs/capacity-planning.md:129`）。**未修**。
+- 分区默认关；切分区后漏建月分区会使整批写库失败并降级 JSONL，而写入接口仍可能 200；V51 索引非并发，切换须手工 `CONCURRENTLY`。**未修**。
+- 审计日志 `audit_log` 无 tenant、无分区，保留默认 0（永久）；多租户读面已在 §5.1。**未修**。
+- 备份 `backup.enabled=false` 默认；`docs/deployment-guide.md` 写每日全备/RPO≈24h/RTO<1h/季度演练，而 rollback runbook 写“无备份窗口、无 PITR、待演练”。**未修**，属高风险文档/运维缺口。
+- `maxApiCallsPerDay` 为进程内计数，重启归零、多副本各算一份；不能当账单/计费凭证（`LicenseQuota.java`）。**未修**。
+- 计量/定价有面板与台账，但**计费本体（定价/发票）pending**（`docs/stage-facts.json:126-135`）。
+- 备份/恢复、PITR、多实例调度锁（用于 CronJob/冷归档）等生产能力没有实测证据。
+
+### 5.6 AI/编排/调度（“别被演示骗了”）
+
+- **M9 应急编排**：引擎默认 `false`（`application.properties:266`）；开启后 `EmergencyOrchEngineService` 的四个集成端口仍为 null，位置审批/载荷日志不闭环；所以“全流程闭环”不能成立。**未修**。
+- **一键应急响应**：`autoDeploy` 不查在线/租户就造 1..N 架次；编排返回 -1 仍进入 EXECUTING 并记“plan -1 started”（`OneClickEmergencyResponse.java:79-90,119-124,148-158`）。**未修**。
+- **调度重试 bug**：`failTask` 后 `retryTask→assignTask` 命中旧幂等记录直接返回，不入队也不下发，但返回 true；单派/greedy 不筛 online，能力分恒 50（`TaskAssignmentService.java:154-179,517-547,675-725`）。**未修**。
+- **M11 自适应圆弧**：切线 clamp 后仍用原 R 定心采样，短边圆弧可能不闭合（`AdaptivePathStrategy.java:430-435,460-501`）；执行默认关闭，属 advisory/测试 harness，不在主链。**未修**。
+- **CV 评测/外源**：greedy 按 5m+truth cap、重复贴 A 会多计 TP；外源失败返空仍记 external，与“回退 truth”不符（`CvEvalService.java:112-124,247-263`、`ExternalVisionSource.java:76-95`）。**未修**。
+- **DroneLock** 仅内存 Map、`isLocked` 无业务调用、不下发禁飞命令，报锁定成功却不禁飞（`DroneLockService.java:30-74`）；**语音对讲**只拼文本记历史、回 SENT 未下发（`VoiceIntercomService.java:128-153`）；**通信质量**里存在随机数造值路径（`LinkQualityMonitor.java:57-98`）。这些“界面有回执 ≠ 动作发生”应列为对外口径一级风险。**未修**。
+
+---
+
+## 6. 本轮已实施的改进（范围 & 验证）
+
+> 所有改动在隔离工作树。没有改主工作树的 13 个未提交日志，也没有改其他人的 DTO 批量分支。
+
+| # | 改动 | 关键文件 | 验证 |
+|---|---|---|---|
+| 1 | 登录/刷新响应增加 `role`/`tenantId`（DB 与内存分支）；前端登录用服务端 role，保存 `expiresIn`，按状态码翻译 401/403/429 | `cloud-backend/.../security/AuthController.java`、`gcs-web/src/components/LoginPanel.jsx`、`docs/api-reference.md` | 后端 `AuthControllerTest`（扩展既有断言）；前端 `loginSession.test.jsx` 2 例；`appAuthGate` 1 例 |
+| 2 | 认证续期：`jsonFetch` 先解析 body 再处理 401；登录/刷新 401 不广播会话过期；距过期 <60s 单飞调用 `/auth/refresh`，更新 token/expiry/role | `gcs-web/src/api.js`、`gcs-web/test/auth401.test.js`、`src/api.test.js` | `auth401.test.js` 4/4（含 2 个新用例，分批跑过） |
+| 3 | 认证门：未登录不挂载数据 hooks；换机清旧遥测 + 请求序号，链路质量历史按选机重置 | `gcs-web/src/App.jsx`、`hooks/useDrones.js`、`components/LinkQualityPanel.jsx`、`test/useDronesTelemetryRace.test.jsx` | `useDronesTelemetryRace` 2 例；`appAuthGate`；静态核对 `LinkQualityPanel`（无独立新增用例） |
+| 4 | 多租户默认目标：租户上下文且本租户无在线机时，`sysid=0` 不再回落默认 sysid，抛 `CommandException("no online drone in current tenant")` | `cloud-backend/.../DroneCommandService.java`、`DroneCommandServiceTest` | 扩展既有 `manualControl_unknownSysid_throwsCommandException` 断言，含 `TenantContext=7` 分支 |
+| 5 | 模拟器目标寻址过滤：`COMMAND_LONG/COMMAND_INT/MANUAL_CONTROL/MISSION_*` 校验 `target_system` 与 `target_component`；0 为广播 | `drone-sim/.../VirtualDrone.java`、`NexusCommandDispatchTest.java` | `NexusCommandDispatchTest` 2/2；新增 1 例“错 sysid 的 ARM 被忽略、正确 sysid 被接受” |
+| 6 | 发布脚本：release tag 先去掉 `v` 再调用版本脚本；配置门禁自测阻止回退 | `.github/workflows/release.yml`、`scripts/check-release-config.py` | `check-release-config.py --self-test` 与 check（见验证记录） |
+| 7 | Helm `existingSecret`：统一 Secret 名 helper，Deployment/备份 CronJob/分区 CronJob/内置 PG 全部使用外部 Secret；门禁断言无旧引用 | `deploy/helm/nexussky/templates/_helpers.tpl` 等 4 个模板、`scripts/check-deploy-secrets.sh` | Helm 渲染/门禁（见验证记录） |
+| 8 | 文档与测试计数：`README`/`ROADMAP`/10 篇当前口径文档同步本轮计数；新增本复核报告（docs 61→62）；更新 API 合同 | `README.md`、`ROADMAP.md`、`docs/*.md`、`docs/project-review-2026-12-20.md` | `check-test-count-docs.py`（在完整测试产物下）、`check-doc-counts.py`、`check-repo-hygiene.py` |
+
+**测试增量**：Java 6585→**6586**（drone-sim +1）；前端 685→**692**（+7，3 个新测试文件）；测试文件 55→58。未改任何 e2e 断言。
+
+### 验证记录（本轮）
+
+- `NexusCommandDispatchTest`：**2 tests, 0 failures**（Windows-native Maven，`target/` 真产物）。
+- cloud-backend 定向：`DroneCommandServiceTest` 5/5 + `AuthControllerTest` 20/20 = **25/25，0 failures**（Maven reactor `BUILD SUCCESS`）。
+- drone-sim 全模块（连带 mavlink/orchestration/link-sim）：**1375 tests，首次 1374 通过 / 1 失败**。失败是旧夹具 `GripperActuatorWiringTest` 把命令的 `targetComponent` 填成 `GCS_COMP=190`（真实固件只接受自动驾驶仪组件 1），不是生产回退；把 3 个旧任务上传夹具与它改为协议正确的 target 后，相关 4 个类 **12/12 通过**（`GripperActuatorWiringTest` 6、`MissionUploadAckTargetTest` 2、`MissionUploadSessionTest` 2、`NexusCommandDispatchTest` 2）。其余 1374 个用例在首次全模块运行中已通过。
+- Vitest 定向：`auth401.test.js` 4/4；`loginSession` 2/2；`appAuthGate` 1/1；`useDronesTelemetryRace` 2/2（合计 9/9，分两批执行）。
+- ESLint（只跑本轮改动的 10 个 JS/JSX/test 文件）：通过，无输出。
+- Python 门禁：`check-release-config.py --self-test`（self-check OK）、`check-release-config.py`（通过）、`check-doc-counts.py`（通过，docs 62 与 README 一致）、`check-repo-hygiene.py`（通过，CHANGELOG 360 节）、`check-positioning-facts.py`（通过）。
+- Helm：`bash scripts/check-deploy-secrets.sh`（Git for Windows + helm v3.14.0）**全项通过**，包括新增的 I existingSecret 断言“所有消费方都引用外部名称”；helm lint 通过。
+- **未完成**：全量 cloud-backend/前端/Playwright 回归（本地 WSL 的共享 CI runner 负载下多次超时），以及 `check-test-count-docs.py` 的完整实测（缺完整 surefire/vitest 聚合报告，计数已按增量同步，需 CI 最终核对）；GitHub Actions 基线 master run 在改前是绿色（`gh run list` 查到成功记录），本轮 change 尚未 push 触发 CI。
+
+---
+
+## 7. 下一步建议（按“减风险”排序，不按功能愿望）
+
+### P0 — 进入任何真实试点前（1–2 周，必须）
+
+1. **统一租户/设备访问守卫**：对 `sysid` 入口做同一套 `requireVisibleDevice()`；把 MavlinkSigningKey、Regulator、Audit、Edge/Twin、API Key scope/sysid 纳入；每个写接口加 `dev-mode=false` 的跨租户链式测试（不能只直调 Controller）。
+2. **审计/计费/密钥全局操作最小权限**：在 audit_log 加 `tenant_id`（迁移+回填+查询下推）前，先 fail-closed 为仅全局管理员；签名密钥轮换只允许全局管理员；禁止租户 Admin 读全表。
+3. **发布/部署前检**：给 release.yml 增加“CI 成功后才发布/或同工作流内先跑测试”；Argo 改 digest/固定 tag；NodePort 默认关闭或仅 ClusterIP+Ingress TLS；接 Alertmanager 真 receiver；备份默认打开并把 RPO/RTO 实测写回 runbook。
+4. **口径收敛**：把“两卖点+三支撑”“首单=能源巡检”“冻结清单”“T1=0”“M9 不全流程闭环”“prod 签名 permissive”写入唯一状态页；清理 ROADMAP/README/License 档位冲突。
+
+### P1 — 真机试点同期
+
+5. 先跑一次“真实 PX4/ArduPilot（SITL→真机）+ 双机 + 遮挡/断链→自愈”T1 演练；没有 T1 不把 Mesh/应急/多机写成已交付。
+6. 修 Mesh 真正转发/单播 RREP、LoRa sender id、签名 timestamp 原子性、NTRIP/重连和 PendingAcks 清理；给双跳端到端载荷测试。
+7. 修 M9 失败路径、OneClick 假成功、调度 retry/离线过滤、M11 圆弧；把“一键应急”状态机加可验收的事后对账。
+8. 存储：flight_log 回写/补写对账；分区开关与缺分区告警；审计保留；备份恢复演练；多实例 leader lock。
+
+### P2 — 试点后按客户价值
+
+9. 前端真实 UX：统一 API 错误/取消/加载；修天气地理投影与移动端侧栏；扩大 axe/Playwright 覆盖。
+10. 体验与交付：只要客户愿意付费，再投入机巢/ONVIF/SDK/私有化；冻结项不与首单争资源。
+
+### 明确不要做
+
+- 不要在未修 P0 权限/发布问题前新增面板/新 AI 算法/新行业包；
+- 不要把 `drone-sim` 的测试通过说成“飞控已完成”；
+- 不要用旧计数/旧口径的文档去支撑对客承诺。
+
+---
+
+## 8. 结论
+
+**值得保留和继续投入的资产**：MAVLink 协议栈、确定性仿真、解耦的编排内核、细粒度测试与 CI 门禁、清晰的边界文档。
+
+**当前不能对外承诺的**：真机交付、生产级 Mesh/卫星、全流程应急闭环、计费/发票、真实 UOM/ONVIF/机巢联调、生产级多租户隔离、K8s 生产 RTO/RPO。
+
+**建议决策**：把它当作“可验证的中间件 PoC + 一个强工程基座”，而不是可销售成品；下一笔预算应优先买 **租户安全 + 真机试点 + 发布/备份闭环**，而不是继续堆功能。本轮已经为安全/会话/发布/Helm 的六个具体缺口补上测试和修复，这是最小但必要的一步。

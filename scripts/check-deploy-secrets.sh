@@ -231,8 +231,14 @@ elif printf '%s' "$EXTERNAL_RENDER" | grep -q '^kind: Secret'; then
     bad "I existingSecret 已设置，chart 仍渲染了自己的 Secret（会与外部 Secret 双源）"
 elif ! printf '%s' "$EXTERNAL_RENDER" | grep -q 'name: pilot-external-secrets'; then
     bad "I Deployment 没有引用 existingSecret=pilot-external-secrets"
+elif printf '%s' "$EXTERNAL_RENDER" | grep -q 'external-secret-probe-nexussky-secret'; then
+    # 除了 Deployment，备份/分区 CronJob 与内置 PG 也消费同一个 Secret。它们曾写死
+    # chart 自己的 <fullname>-secret（existingSecret 模式下该对象不存在）⇒ Deployment
+    # 起得来、CronJob 却 secretKeyRef 找不到。本探针的 release 名是 external-secret-probe，
+    # chart 生成的 fullname 是 external-secret-probe-nexussky，对应旧 Secret 名如下。
+    bad "I existingSecret 生效，但仍有模板引用 chart 自己的 Secret：$(printf '%s' "$EXTERNAL_RENDER" | grep -n 'external-secret-probe-nexussky-secret' | head -3 | tr '\n' ' ')"
 else
-    ok "I existingSecret 生效：不渲染 chart Secret，Deployment 引用外部名称"
+    ok "I existingSecret 生效：不渲染 chart Secret，所有消费方都引用外部名称"
 fi
 
 # ---- 附：原始 k8s 清单里的占位串必须都带前缀（防止有人把真密钥提交进示例清单）----

@@ -52,7 +52,7 @@ class MissionUploadSessionTest {
             int[] seq = {0};
 
             // 宣告 3 项任务，但一项都不发（模拟 GCS 消失）
-            send(gcs, addr, drone.getLocalPort(), seq, new MissionCountMsg(3, VirtualDrone.GCS_SYSID, AUTOPILOT_COMP, 0, 0));
+            send(gcs, addr, drone.getLocalPort(), seq, new MissionCountMsg(3, config.sysid, AUTOPILOT_COMP, 0, 0));
 
             // 等 tick 里的会话超时判定生效（60s 超时 + 3s 重发节奏）
             MissionAckMsg ack = awaitAck(gcs);
@@ -83,9 +83,9 @@ class MissionUploadSessionTest {
             int[] seq = {0};
 
             // 先建一个上传会话（宣告 2 项，不发）
-            send(gcs, addr, drone.getLocalPort(), seq, new MissionCountMsg(2, VirtualDrone.GCS_SYSID, AUTOPILOT_COMP, 0, 0));
+            send(gcs, addr, drone.getLocalPort(), seq, new MissionCountMsg(2, config.sysid, AUTOPILOT_COMP, 0, 0));
             // 立刻要求下载：旧实现会因为 isUploading() 把这条请求吞掉
-            send(gcs, addr, drone.getLocalPort(), seq, new MissionRequestList(VirtualDrone.GCS_SYSID, AUTOPILOT_COMP, 0));
+            send(gcs, addr, drone.getLocalPort(), seq, new MissionRequestList(config.sysid, AUTOPILOT_COMP, 0));
 
             // 期望：飞机回一个 MISSION_COUNT（0 项 = 没有已存任务），而不是沉默
             MissionCountMsg count = awaitCount(gcs);

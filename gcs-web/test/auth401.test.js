@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { api, setAuthToken, clearAuthToken } from '../src/api.js'
+import {
+  api, setAuthToken, clearAuthToken, getAuthToken, isAuthenticated,
+  setCurrentUser, getCurrentUser,
+} from '../src/api.js'
 
 // P0-3 回归（2026-10-12）：旧实现在 401 时 location.reload()，而"防循环"守卫判的是
 // location.pathname.includes('/login')——本前端是 SPA（视图切换不产生路由），那个守卫
@@ -75,5 +78,72 @@ describe('401 处理：不整页刷新，改为发事件 + 抛错', () => {
 
     expect(reloadSpy).not.toHaveBeenCalled()
     expect(eventCount, '登录失败不得翻成「认证过期」').toBe(0)
+  })
+})
+
+describe('认证接口与会话续期', () => {
+  beforeEach(() => {
+    clearAuthToken()
+    setAuthToken('legacy.jwt.token')
+    setCurrentUser({ username: 'legacy', role: 'OBSERVER', tenantId: 1 })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    clearAuthToken()
+  })
+
+  it('登录 401 不被当作会话过期：不广播 nexus-auth-expired，错误保留后端原因', async () => {
+    const events = []
+    const listener = (e) => events.push(e.detail)
+    window.addEventListener('nexus-auth-expired', listener)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      json: async () => ({ error: 'invalid credentials' }),
+    }))
+    try {
+      await expect(api.login('root', 'bad')).rejects.toThrow('invalid credentials')
+      expect(events).toHaveLength(0)
+      // 这个 describe 的 beforeEach 建立的旧会话不应被一次登录失败清掉
+      expect(isAuthenticated()).toBe(true)
+    } finally {
+      window.removeEventListener('nexus-auth-expired', listener)
+    }
+  })
+
+  it('临近过期时自动单飞刷新：并发请求只刷一次，新 token/role 生效', async () => {
+    clearAuthToken()
+    setAuthToken('old.jwt.token', 30)
+    setCurrentUser({ username: 'root', role: 'OPERATOR', tenantId: 1 })
+    let refreshCalls = 0
+    let droneCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
+      if (String(url) === '/api/v1/auth/refresh') {
+        refreshCalls++
+        expect(init.method).toBe('POST')
+        expect(init.headers.Authorization).toBe('Bearer old.jwt.token')
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            token: 'new.jwt.token', expiresIn: 3600, role: 'ADMIN', tenantId: 9,
+          }),
+        }
+      }
+      if (String(url) === '/api/v1/drones') {
+        droneCalls++
+        expect(init.headers.Authorization).toBe('Bearer new.jwt.token')
+        return { ok: true, status: 200, json: async () => [] }
+      }
+      throw new Error('unexpected url: ' + url)
+    }))
+
+    const [a, b] = await Promise.all([api.listDrones(), api.listDrones()])
+    expect(a).toEqual([])
+    expect(b).toEqual([])
+    expect(refreshCalls).toBe(1)
+    expect(droneCalls).toBe(2)
+    expect(getAuthToken()).toBe('new.jwt.token')
+    expect(getCurrentUser()).toMatchObject({ username: 'root', role: 'ADMIN', tenantId: 9 })
   })
 })

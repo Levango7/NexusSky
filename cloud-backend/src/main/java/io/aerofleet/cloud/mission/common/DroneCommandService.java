@@ -6,6 +6,7 @@ import io.aerofleet.cloud.geofence.InterceptLogStore;
 import io.aerofleet.cloud.geofence.InterceptVerdict;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.gateway.UdpGateway;
+import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.cloud.telemetry.PendingAcks;
 import io.aerofleet.mavlink.enums.MavEnums;
 import io.aerofleet.mavlink.messages.CommandAck;
@@ -146,12 +147,20 @@ public class DroneCommandService {
      * the path sysid; when it is unknown to the registry (not 0/255 and never
      * seen online) we reject rather than guess - a command to a stale id must
      * not fall through to an unrelated drone. Legacy fallback: sysid 0 means
-     * "first online drone" (single-drone convenience).
+     * "first online drone" (single-drone convenience). When a tenant context
+     * is active and that tenant has no online drone, never fall through to the
+     * deployment-wide default sysid: it may belong to another tenant.
      */
     private int resolveTarget(int sysid) {
         if (sysid == 0) {
             var online = registry.all().stream().filter(s -> s.online).findFirst();
-            return online.map(s -> s.sysid).orElse(defaultTargetSysid);
+            if (online.isPresent()) {
+                return online.get().sysid;
+            }
+            if (TenantContext.getEffectiveTenantId() != null) {
+                throw new CommandException("no online drone in current tenant", -1);
+            }
+            return defaultTargetSysid;
         }
         if (registry.get(sysid) == null) {
             throw new CommandException("unknown drone sysid " + sysid, -1);
