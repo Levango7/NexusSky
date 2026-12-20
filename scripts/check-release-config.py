@@ -102,6 +102,11 @@ def check(root):
         if not re.search(r'TAG_VERSION="?\$\{TAG#v\}"?', wtext):
             problems.append(f"{WORKFLOW} 没有在调用 set-release-version.py 前执行 "
                             "TAG_VERSION=\"${TAG#v}\"（去掉 tag 的 v 前缀）")
+        # 2026-12-20 复核：tag 推送会同时拉起 CI 与 release；只有等待同一 SHA 的 CI
+        # 至少一条 success 才能发布，否则 CI 仍可能红着而 SDK 已不可撤回地发布出去。
+        if "needs: verify-ci" not in wtext or "actions/workflows/ci.yml/runs" not in wtext:
+            problems.append(f"{WORKFLOW} 没有等待同 SHA 的 CI 成功后发布"
+                            "（缺 verify-ci job / needs: verify-ci / ci.yml runs API 轮询）")
 
     if problems:
         print("发布配置不齐备：", file=sys.stderr)
@@ -134,7 +139,10 @@ def self_test():
         with open(os.path.join(root, SDK_POM), "w", encoding="utf-8") as fh:
             fh.write("<project>" + good_profile + "</project>")
         with open(os.path.join(root, WORKFLOW), "w", encoding="utf-8") as fh:
-            fh.write("jobs:\n  r:\n    steps:\n"
+            fh.write("jobs:\n"
+                     "  verify-ci:\n    steps:\n"
+                     "      - run: gh api repos/x/actions/workflows/ci.yml/runs\n"
+                     "  r:\n    needs: verify-ci\n    steps:\n"
                      "      - run: |\n"
                      "          TAG_VERSION=\"${TAG#v}\"\n"
                      "      - run: python3 scripts/check-release-version.py --tag v1\n"

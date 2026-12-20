@@ -68,7 +68,7 @@
 | `secret.yaml` | Secret | ⚠️ | 使用 `stringData` 明文，注释提示改用 SealedSecret/Vault |
 | `cloud-backend.yaml` | Deployment + Service | ✅ | 三种 probe 齐全，资源限制合理，RollingUpdate 策略 |
 | `drone-sim.yaml` | Deployment + Service | ⚠️ | 无 probe（UDP），无 RollingUpdate 策略 |
-| `gcs-web.yaml` | Deployment + Service | ✅ | readiness + liveness probe，NodePort |
+| `gcs-web.yaml` | Deployment + Service | ✅ | readiness + liveness probe；默认 ClusterIP + Ingress TLS，NodePort 需显式 opt-in |
 | `ingress.yaml` | Ingress | ✅ | WebSocket 支持，路径路由完整 |
 
 **缺失的 K8s 资源**：
@@ -378,7 +378,7 @@ push/PR → [java (矩阵) + frontend (并行)] → e2e-smoke (串行) → integ
 | `deploy/k8s/secret.yaml` | K8s | 敏感配置（明文 stringData） |
 | `deploy/k8s/cloud-backend.yaml` | K8s | Deployment + Service |
 | `deploy/k8s/drone-sim.yaml` | K8s | Deployment + Service |
-| `deploy/k8s/gcs-web.yaml` | K8s | Deployment + Service (NodePort) |
+| `deploy/k8s/gcs-web.yaml` | K8s | Deployment + Service (ClusterIP；Ingress TLS) |
 | `deploy/k8s/ingress.yaml` | K8s | Ingress (WebSocket 支持) |
 | `deploy/helm/nexussky/Chart.yaml` | Helm | Chart 元数据 |
 | `deploy/helm/nexussky/values.yaml` | Helm | 可配置参数 |

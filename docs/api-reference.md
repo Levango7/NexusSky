@@ -2264,6 +2264,8 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/js
 - 响应: 201 - `{keyId, apiKey:"nsk_<64hex>", maskedKey:"nsk_****<last4>", name, scopes, role, sysid?, createdAt, expiresAt, warning:"This is the only time the full API Key will be shown."}`
 - 设备 Key（带 `sysid`）: 设备须已登记（404）且已归属租户（400 fail-closed）；
   `role` 固定 `OPERATOR`、`tenantId` 取自设备行、租户级非 ADMIN 签发者仅限本租户设备（403）
+- 设备 Key 的 `sysid` 绑定在设备可见性（`DeviceRegistry.get/all`）强制执行：只能看到绑定机；
+  `scopes` 仍只是展示字段，不是授权能力清单（真正边界是 `role` + `@RequireRole` + 租户/设备可见性）
 - 安全设计: 数据库只存储 SHA-256 哈希，明文 API Key 仅在创建时返回一次
 
 **POST /api/v1/auth/api-key/{keyId}/rotate**

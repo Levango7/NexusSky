@@ -157,7 +157,9 @@ gcsWeb:
   # 特权端口（bind() 0.0.0.0:80 Permission denied），故容器内用 8080；
   # Service 经 targetPort: http 转发到它，对外端口不变。
   containerPort: 8080
-  serviceType: NodePort
+  # 默认只走集群内 ClusterIP + Ingress（TLS）；NodePort 是显式 opt-in 的旁路，
+  # 默认开启会绕过 Ingress 的 TLS，等于给 gcs-web 开一个明文入口。
+  serviceType: ClusterIP
   nodePort: 30080
   # 优雅退出：nginx -s quit 让在途请求做完再退（preStop 里已含该命令，这里是额外等待）
   preStopSleepSeconds: 2

@@ -268,7 +268,8 @@ public Result createTask(@RequestBody TaskRequest req) { ... }
 
 > 注：`scopes` 目前只随 `ApiKeyContext` 透传，**没有任何授权判定读它**（全仓 `getScopes()`
 > 的调用面只有上下文存取与 DTO 展示）。真正的能力边界来自 `role` 列 + `@RequireRole`。
-> 别把 `scopes` 当能力清单用。
+> 设备 Key 的 `sysid` 绑定自 2026-12-20 起在 `DeviceRegistry.get/all` 的可见性判定中强制
+> （设备 Key 只能看到绑定那一台机，同租户其它机也不可见）。别把 `scopes` 当能力清单用。
 
 ### 3.4 设备/边缘摄取凭据的引导（`DeviceIngestKeyBootstrapRunner`）
 

@@ -575,4 +575,19 @@ class MavlinkSigningKeyControllerTest {
                 .getAnnotation(RequireRole.class).value())
                 .isEqualTo(Role.OBSERVER);
     }
+
+    @Test
+    @DisplayName("19. 租户上下文（即使 ADMIN）不能读/轮换/导出全局签名密钥面")
+    void tenantScopedAdminCannotAccessGlobalSigningSurface() {
+        TenantContext.setTenantId(7);
+        try {
+            assertThat(controller.listKeys().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            assertThat(controller.rotateKey(7, bodyOfKey("tenant-key")).getStatusCode())
+                    .isEqualTo(HttpStatus.FORBIDDEN);
+            assertThat(controller.provisioningSheet().getStatusCode())
+                    .isEqualTo(HttpStatus.FORBIDDEN);
+        } finally {
+            TenantContext.clear();
+        }
+    }
 }

@@ -1,7 +1,9 @@
 package io.aerofleet.cloud.audit;
 
+import io.aerofleet.cloud.api.exception.ApiExceptionHandler.ForbiddenException;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantContext;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -63,6 +65,7 @@ public class AuditController {
     @RequireRole(Role.ADMIN)
     public ResponseEntity<List<Map<String, Object>>> getLogs(
             @RequestParam(value = "limit", required = false) Integer limit) {
+        requireGlobalScope();
 
         List<AuditLog> logs = auditService.findRecent(boundedLimit(limit));
 
@@ -98,6 +101,7 @@ public class AuditController {
     @GetMapping("/verify")
     @RequireRole(Role.ADMIN)
     public ResponseEntity<Map<String, Object>> verify() {
+        requireGlobalScope();
         AuditService.ChainVerification v = auditService.verifyChain();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", v.ok());
@@ -106,6 +110,17 @@ public class AuditController {
         body.put("reason", v.reason());
         body.put("truncated", v.truncated());
         return ResponseEntity.ok(body);
+    }
+
+    /**
+     * audit_log 当前没有 tenant_id 列，无法按租户做行级过滤。为了让租户 ADMIN 不能借
+     * ADMIN 角色读取全平台审计（账号/IP/操作），在表结构支持租户归属之前只允许全局管理员
+     * （无租户上下文）访问；租户管理员 fail-closed 403，不返回任何日志或链信息。
+     */
+    private void requireGlobalScope() {
+        if (!TenantContext.isGlobalScope()) {
+            throw new ForbiddenException("global ADMIN required: audit log is not tenant-scoped");
+        }
     }
 
     /**

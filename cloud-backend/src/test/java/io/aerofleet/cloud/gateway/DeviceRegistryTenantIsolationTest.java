@@ -1,5 +1,6 @@
 package io.aerofleet.cloud.gateway;
 
+import io.aerofleet.cloud.security.ApiKeyContext;
 import io.aerofleet.cloud.security.TenantContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -20,6 +21,7 @@ class DeviceRegistryTenantIsolationTest {
     @AfterEach
     void clearTenant() {
         TenantContext.clear();
+        ApiKeyContext.clear();
     }
 
     @Test
@@ -108,5 +110,19 @@ class DeviceRegistryTenantIsolationTest {
 
         TenantContext.setTenantId(2);
         assertThat(registry.get(7)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("设备 Key 只能看到自己绑定的 sysid（同租户其他机也不可见）")
+    void boundDeviceKeyOnlySeesItsOwnSysid() {
+        DeviceRegistry registry = new DeviceRegistry();
+        registry.provision(7, 2);
+        registry.provision(8, 2);
+        TenantContext.setTenantId(2);
+        ApiKeyContext.set("key-7", 2, "[ingest]", "OPERATOR", 7);
+
+        assertThat(registry.get(7)).isNotNull();
+        assertThat(registry.get(8)).isNull();
+        assertThat(registry.all()).extracting(s -> s.sysid).containsExactly(7);
     }
 }

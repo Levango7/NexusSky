@@ -33,8 +33,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 2026-12-20 复核：此前 tag 推送同时拉起 CI 与发布，release 又以 -DskipTests 直接构建，
+  # 47 分钟的 CI 尚未结束（甚至可能失败）时 SDK 已经发布——发布门禁实际不存在。
+  # 必须先等同一 commit 的 CI workflow 至少有一条成功结论；期间保持等待，失败/超时即中止。
+  verify-ci:
+    name: Verify CI on tag commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      actions: read
+    steps:
+      - name: Require a successful CI run for this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 90); do
+            response=$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${SHA}&per_page=50")
+            read -r success pending done <<< "$(printf '%s' "$response" | jq -r '
+              ([.workflow_runs[] | select(.conclusion == "success")] | length) as $ok
+              | ([.workflow_runs[] | select(.status != "completed")] | length) as $pending
+              | ([.workflow_runs[] | select(.status == "completed")] | length) as $done
+              | "\($ok) \($pending) \($done)"')"
+            if [ "$success" -gt 0 ]; then
+              echo "CI has a successful run for ${SHA}; release may proceed."
+              exit 0
+            fi
+            if [ "$pending" -eq 0 ] && [ "$done" -gt 0 ]; then
+              echo "CI did not succeed for ${SHA}; refusing to publish." >&2
+              printf '%s' "$response" | jq -r '.workflow_runs[0] | "run=\(.html_url) status=\(.status) conclusion=\(.conclusion)"' >&2
+              exit 1
+            fi
+            echo "Waiting for CI on ${SHA} (attempt ${attempt}/90; pending=${pending}, completed=${done})"
+            sleep 20
+          done
+          echo "Timed out waiting for a successful CI run on ${SHA}; refusing to publish." >&2
+          exit 1
+
   release:
     name: Release (Java SDK + SBOM)
+    needs: verify-ci
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # fork 里的 tag 没有 secrets（也发不到本仓的包仓库）⇒ 直接跳过而不是红

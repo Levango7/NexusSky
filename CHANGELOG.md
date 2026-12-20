@@ -1,5 +1,20 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(authz): 租户/设备授权守卫（签名 / 监管 / 审计 / 边缘 / 孪生）与发布 CI 门控
+
+2026-12-20 复核 P0 第二批次（分支已 rebase 到 `origin/master` `85ae7dd4`，含 #442/#443）。
+
+- **签名管理面**：`MavlinkSigningKeyController` 的 list / rotate / provisioning 对任何非全局上下文返回 403；租户 ADMIN 的 Administrator 角色不再等于部署级签名密钥特权。
+- **监管**：`RegulatorController` 注入 `DeviceRegistry`；verify/activate/cancel/status 详情先按租户可见性校验（外租户 404），状态列表按可见设备过滤；不会为不可见 sysid 创建合规记录或调用上报。
+- **审计**：`AuditController` 的 `/logs` 与 `/verify` 在非全局上下文（包括租户 ADMIN）返回 403（新增 `ApiExceptionHandler.ForbiddenException` 统一 403 体）；`audit_log` 仍无 `tenant_id`，尚未做行级租户拆分。
+- **Edge / Twin**：`EdgeCoordinationController` 的 submit/all/fusion 与 `TwinController` 的 state/predict/compare 读写都按 `DeviceRegistry` 的租户可见性过滤；外租户读 404/空、写 404。未做持久化层隔离。
+- **设备 Key sysid**：`DeviceRegistry.isVisibleTo` 增加 `ApiKeyContext.getSysid()` 约束——设备 Key 只看得到绑定那一台机（同租户其他机同样不可见），`get/all` 两条路径一致。`scopes` 仍未进入授权决定（gcs/security 文档已如实注明），不能把本轮当作 scope 能力完成。
+- **joystick**：`DroneController.joystick` 补 `require(sysid)`，与同控制器其他命令端点使用同一可见性口径。
+- **发布门控**：`release.yml` 新增 `verify-ci` job，轮询同一 commit 的 CI workflow（`ci.yml`）run，只有出现 `conclusion=success` 才放行；`release` job `needs: verify-ci`，CI 失败或超时拒绝发布。发布构建本身仍 `-DskipTests`，测试证据由同 SHA CI 提供。
+- **NodePort**：Helm `values.yaml` 与 `deploy/k8s/gcs-web.yaml` 的 gcs-web Service 默认改 `ClusterIP`（经 Ingress TLS），NodePort 需显式 opt-in，避免默认明文旁路。
+- **测试/文档**：新增 8 个 cloud-backend 用例（Audit 1、MavlinkSigning 1、Regulator 2、Edge 2、Twin 1、DeviceRegistry 1）；Java 6596→**6604**，cloud-backend 4319→**4327**；当前口径文档的测试计数同步，报告 §5 状态与 §9 更新。
+- **仍未修**：API Key `scopes` 未强制；master required checks 漏项；Argo `latest`；Alertmanager receiver 空、监控默认绑定；备份默认关；Mesh/LoRa/签名时间戳等通信项。见 `docs/project-review-2026-12-20.md` §5 与 §9。
+
 ## [Unreleased] — fix: 独立复核一轮（认证会话 / 多机寻址 / 租户默认目标 / 发布与 Helm 外部 Secret）
 
 2026-12-20 独立复核（基线 `origin/master` `c7d88f14`）。详细报告见 `docs/project-review-2026-12-20.md`。
@@ -4440,7 +4455,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-20 共有 360 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-20 共有 361 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4932,7 +4947,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 360 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 361 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

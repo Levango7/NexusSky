@@ -1,6 +1,6 @@
 # NexusSky 独立复核报告（2026-12-20）
 
-> 复核对象：`F:\Nexus\NexusSky`。基线：`origin/master` `c7d88f14`；主工作树另有一个本地提交 `b6150fe2`（docs/db-shape-decision）和 13 个未提交的容量日志。
+> 复核对象：`F:\Nexus\NexusSky`。复核基线：`origin/master` `c7d88f14`；主工作树另有本地提交 `b6150fe2`（docs/db-shape-decision）和 13 个未提交的容量日志。后续分支已 rebase 到 `origin/master` `85ae7dd4`（含 #442/#443；上游新增 10 个 Java 测试）。
 > 本轮改动在隔离工作树 `F:\nexus\nexussky-review`、分支 `review/quality-20261220`，不覆盖主工作树。
 >
 > 方法：通读产品/架构/边界文档与关键源码，6 个并行只读审计（后端、通信、前端、AI/编排、测试/CI、产品/存储），定向 Java/Vitest 测试、Python 门禁自测与 Helm 渲染。未做全量回归、未接真机、未做生产渗透测试。
@@ -133,7 +133,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | AI/自主 | 规则/经典 CV/投影真值；M11 建议默认开、执行默认关；M12 被动；M13 不控飞 | 定位克制是对的；避免无证据“全自动驾驶”叙述 |
 | 编排/调度 | GA/4D 冲突等算法有单测；M9 默认关闭、四集成端口空；一键应急失败仍走 EXECUTING | **不能称闭环完成** |
 | 数据存储 | PG + Flyway + JSONL；18 域有状态账；备份默认关；分区默认关；审计无 tenant_id | 有基础资产；离生产 RPO/RTO/多租户还差 |
-| 测试 | Java 6586（本轮后）、前端 692（本轮后）；33 CI jobs；门禁多，且有自测 | 强项；但“required checks”/部署/真机是缺口 |
+| 测试 | Java 6604（本批后）、前端 692（本批后）；33 CI jobs；门禁多，且有自测 | 强项；但“required checks”/部署/真机是缺口 |
 | CI/CD/部署 | Compose/Helm/K8s/monitoring/argo 都有；release workflow 有必败 bug（本轮修）；存在 NodePort/TLS、Alertmanager、Argo latest 等风险 | 文档丰富不等同生产就绪 |
 | 文档 | 极大量、很诚实、有边界声明；但多处过期/自相矛盾 | 需要小、准、可机器校验的当前口径 |
 | 商业/合规 | 定价/授权模块/合规上报/UOM/RID 代码在；真实 UOM 未验；计费 pending | 商业上仍需客户与合规外部输入 |
@@ -159,12 +159,12 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | 级别 | 发现 | 证据 | 状态 |
 |---|---|---|---|
 | Critical | 模拟器完全忽略 `target_system/target_component`；UDP 网关未学到路由时向所有已知地址泛发；一帧 ARM/RTL 会被全部模拟机一起执行 | `VirtualDrone.java` 的帧分发（修复前）；`UdpGateway.java:484-500` 的 `sendUnrouted` | **本轮已修模拟器寻址过滤**；网关泛发保留但接收方现在像真实固件一样只接目标帧 |
-| High | 租户 ADMIN 可改全局 MAVLink 签名密钥（只校验 ADMIN，不校验全局租户上下文） | `MavlinkSigningKeyController.java` 的 list/rotate/provisioning 端点 | **未修** |
-| High | 监管 verify/activate/cancel/status 按全局 sysid 状态，无租户可见性校验；租户 OPERATOR 可操作别家机 | `RegulatorController.java:77-115,237-262` | **未修** |
-| High | 审计日志只有 ADMIN 角色门，没有租户过滤；`audit_log` 表无 `tenant_id`；租户 ADMIN 可读全平台账号/IP/操作 | `AuditController.java:62-74`、`AuditService.java:172-180`、V21 schema | **未修** |
-| High | API Key 的 `scopes`/`sysid` 字段只入上下文，未在授权决定中强制；设备 Key 可被当同租户 OPERATOR 使用 | `ApiKeyFilter.java:124-133`、`RoleInterceptor.java:131-138` | **未修** |
-| High | `/edge/tasks`、`/fusion/{id}`、`/twin/state` 直接读全局内存表；`POST /edge/results` 可写任意 sysid | `EdgeCoordinationController.java:21-36`、`TwinController.java:30-44`、`EdgeCoordinationService.java:13,32-38` | **未修** |
-| High | `resolveTarget(0)` 在租户内无在线机时回落到部署级 defaultTargetSysid；`joystick` 又未做 `require(sysid)` | `DroneCommandService.java` `resolveTarget(0)`；`DroneController.java:130-152` | **本轮已修租户回落路径**；租户审计要求对所有 sysid 入口统一访问校验，仍建议后续抽公共 guard |
+| High | 租户 ADMIN 可改全局 MAVLink 签名密钥（只校验 ADMIN，不校验全局租户上下文） | `MavlinkSigningKeyController.java` 的 list/rotate/provisioning 端点 | **后续 P0 已修**：非全局上下文读写一律 403（含 list/provisioning）；已加回归用例 |
+| High | 监管 verify/activate/cancel/status 按全局 sysid 状态，无租户可见性校验；租户 OPERATOR 可操作别家机 | `RegulatorController.java:77-115,237-262` | **后续 P0 已修**：注入 DeviceRegistry，写/详情先 requireVisible（404），状态列表按租户过滤；已加 2 个用例 |
+| High | 审计日志只有 ADMIN 角色门，没有租户过滤；`audit_log` 表无 `tenant_id`；租户 ADMIN 可读全平台账号/IP/操作 | `AuditController.java:62-74`、`AuditService.java:172-180`、V21 schema | **后续 P0 已修（fail-closed）**：非全局上下文 403，租户 ADMIN 不再能读全表/校验链；`audit_log` 仍无 `tenant_id`，行级租户拆分未做 |
+| High | API Key 的 `scopes`/`sysid` 字段只入上下文，未在授权决定中强制；设备 Key 可被当同租户 OPERATOR 使用 | `ApiKeyFilter.java:124-133`、`RoleInterceptor.java:131-138` | **部分修复**：设备 Key 的 `sysid` 在 `DeviceRegistry.get/all` 可见性强制，只能看到绑定机；`scopes` 仍未进入授权（`security-design.md` 已如实注明） |
+| High | `/edge/tasks`、`/fusion/{id}`、`/twin/state` 直接读全局内存表；`POST /edge/results` 可写任意 sysid | `EdgeCoordinationController.java:21-36`、`TwinController.java:30-44`、`EdgeCoordinationService.java:13,32-38` | **后续 P0 已修**：读写统一按 DeviceRegistry 的租户可见性过滤；外租户读写 404/空；已加 Edge/Twin 用例 |
+| High | `resolveTarget(0)` 在租户内无在线机时回落到部署级 defaultTargetSysid；`joystick` 又未做 `require(sysid)` | `DroneCommandService.java` `resolveTarget(0)`；`DroneController.java:130-152` | **本轮已修租户回落路径并补 `joystick require(sysid)`**；租户审计要求对所有 sysid 入口统一访问校验，仍建议后续抽公共 guard |
 | Medium | `PUT /users/{id}` 复用创建 DTO 的 `@NotBlank` 全字段，无法只禁用/改角色；直调 Controller 单测漏过 MVC 校验 | `UserRequest.java:16-25`、`UserController.java:177-180` | **未修**（另有 DTO 化批次在途） |
 | Medium | 审批状态落库异常被 WARN 吞，接口仍 200；重启以 DB 旧状态水合，可能丢批准或重复自动命令 | `ApprovalService.java:413-431,710-719` | **未修** |
 
@@ -202,9 +202,9 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | 发现 | 证据 | 状态 |
 |---|---|---|
 | `release.yml` 把 `github.ref_name`（vX.Y.Z）直接传给只接受 `X.Y.Z` 的 `set-release-version.py`；tag 发布第一步必败 | `.github/workflows/release.yml:43-44` 原值；`scripts/set-release-version.py:180` | **本轮已修**：`TAG_VERSION="${TAG#v}"`；`check-release-config.py` 自测钉住 |
-| release 构建用 `-DskipTests`，tag 与 CI 并行跑、不等待 CI 结论 | `release.yml:93,149`（改后行号可能偏移） | **未修** |
+| release 构建用 `-DskipTests`，tag 与 CI 并行跑、不等待 CI 结论 | `release.yml:93,149`（改后行号可能偏移） | **后续 P0 已修门控**：新增 `verify-ci` job 轮询同一 SHA 的 CI workflow 成功；`release` `needs: verify-ci`；CI 失败/超时拒绝发布（`-DskipTests` 仍保留，由同 SHA CI 提供测试证据） |
 | `existingSecret` 只被 Deployment 使用，备份/分区 CronJob 与内置 PG 引用 chart 自己的 `*-secret`；external secret 模式下该对象不存在 | `_helpers.tpl`、`deployment.yaml`、`backup-cronjob.yaml`、`flight-log-partitions-cronjob.yaml`、`postgres.yaml`（基线） | **本轮已修**：统一 `nexussky.secretName` helper，探针改为断言无残留 |
-| 默认 NodePort 30080 直接暴露 gcs-web/nginx，绕开 Ingress TLS；生产默认风险 | `values.yaml:160-161`、`service.yaml:58-69`、`ingress.yaml:14-31` | **未修**（默认应禁或默认 TLS-only） |
+| 默认 NodePort 30080 直接暴露 gcs-web/nginx，绕开 Ingress TLS；生产默认风险 | `values.yaml:160-161`、`service.yaml:58-69`、`ingress.yaml:14-31` | **后续 P0 已修**：Helm values 与 `deploy/k8s/gcs-web.yaml` 默认改 ClusterIP，走 Ingress TLS；NodePort 需显式 opt-in |
 | Alertmanager receiver 无 webhook/email；Prometheus/Grafana/Loki 绑定 0.0.0.0；Grafana 默认 admin/nexussky | `deploy/monitoring/alertmanager.yml:18-20` 等 | **未修** |
 | Argo Rollouts 用 `:latest + IfNotPresent`，与 Helm 模板的 latest→Always 相反 | `deploy/argo-rollouts/cloud-backend-rollout.yaml:62-65` | **未修** |
 | master required checks（38）漏 `orchestration-core` 与 `e2e-dock-mqtt`；红色仍可合并 | branch protection 只读 API + `ci.yml` | **未修**（需仓库管理员补保护，不是代码） |
@@ -246,7 +246,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | 7 | Helm `existingSecret`：统一 Secret 名 helper，Deployment/备份 CronJob/分区 CronJob/内置 PG 全部使用外部 Secret；门禁断言无旧引用 | `deploy/helm/nexussky/templates/_helpers.tpl` 等 4 个模板、`scripts/check-deploy-secrets.sh` | Helm 渲染/门禁（见验证记录） |
 | 8 | 文档与测试计数：`README`/`ROADMAP`/10 篇当前口径文档同步本轮计数；新增本复核报告（docs 61→62）；更新 API 合同 | `README.md`、`ROADMAP.md`、`docs/*.md`、`docs/project-review-2026-12-20.md` | `check-test-count-docs.py`（在完整测试产物下）、`check-doc-counts.py`、`check-repo-hygiene.py` |
 
-**测试增量**：Java 6585→**6586**（drone-sim +1）；前端 685→**692**（+7，3 个新测试文件）；测试文件 55→58。未改任何 e2e 断言。
+**测试增量**：复核基线 Java 6585 → rebase 后上游 #443 +10 = 6595 → 上轮 drone-sim +1、后续 P0 +8 = **6604**；前端 685→**692**（+7，3 个新测试文件）；测试文件 55→58。未改任何 e2e 断言。
 
 ### 验证记录（本轮）
 
@@ -297,3 +297,27 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 **当前不能对外承诺的**：真机交付、生产级 Mesh/卫星、全流程应急闭环、计费/发票、真实 UOM/ONVIF/机巢联调、生产级多租户隔离、K8s 生产 RTO/RPO。
 
 **建议决策**：把它当作“可验证的中间件 PoC + 一个强工程基座”，而不是可销售成品；下一笔预算应优先买 **租户安全 + 真机试点 + 发布/备份闭环**，而不是继续堆功能。本轮已经为安全/会话/发布/Helm 的六个具体缺口补上测试和修复，这是最小但必要的一步。
+
+---
+
+## 9. 后续 P0 批次（2026-12-20 同日追加）
+
+分支已 rebase 到 `origin/master` `85ae7dd4` 后继续做了第二批（上述 §5 的状态列已同步更新）。本批为“权限与发布门控”的增量上下文：
+
+- **签名密钥全局面**：`MavlinkSigningKeyController` 的 list/rotate/provisioning 非全局上下文 403；测试 `tenantScopedAdminCannotAccessGlobalSigningSurface`。
+- **监管**：`RegulatorController` 写与详情以设备可见性校验，租户外 404；状态列表按可见设备过滤；不对外租户 sysid 初始化状态/调上报；新增租户写拦截与列表过滤 2 例。
+- **审计**：`AuditController` `/logs`、`/verify` 非全局 403（新增 `ApiExceptionHandler.ForbiddenException`）；租户 ADMIN 不再能读全平台审计。**尚未**给 `audit_log` 加 `tenant_id`/行级隔离。
+- **Edge/Twin**：`EdgeCoordinationController` 的 submit/all/fusion、`TwinController` 的 state/predict/compare 按 `DeviceRegistry` 租户可见性过滤；新增 3 例。
+- **设备 Key sysid**：`DeviceRegistry.isVisibleTo` 增加 `ApiKeyContext.getSysid()` 约束，设备 Key 只看/只作用绑定的一台机（同租户其他机也不可见）；新增 1 例。**`scopes` 仍未进入授权**，这仍是一个未闭合的 P0 项。
+- **joystick**：补 `require(sysid)`，与同控制器其它命令端点同口径。
+- **发布**：`release.yml` 新增 `verify-ci` job 轮询同 commit 的 `ci.yml` 运行，`release` `needs: verify-ci`；无成功结论/失败/超时拒绝发布。发布构建仍 `-DskipTests`。
+- **NodePort**：Helm values 与 `deploy/k8s/gcs-web.yaml` 的 gcs-web Service 默认改 `ClusterIP`（经 Ingress TLS）；NodePort 成为显式 opt-in。
+
+**本批验证**：
+
+- 第一批定向 8 个测试类（含 Spring 上下文测试）：**100 tests, 0 failures**（`DroneControllerTest` 35、`AuditControllerTest` 6、`EdgeCoordinationControllerTest` 4、`EdgeCoordinationControllerTenantTest` 2、`MavlinkSigningKeyControllerTest` 21、`RegulatorControllerTest` 27、`TwinControllerTenantTest` 1、`TwinControllerTest` 4）。
+- 后续补的 `DeviceRegistryTenantIsolationTest`：**8 tests, 0 failures**（含新 sysid 绑定例）；编译含全部本批 main/test 改动。
+- 测试数量：cloud-backend 4319→**4327**，Java 总 **6604**；前端仍 692。
+- 本批 `check-release-config.py`、`check-doc-counts.py`、`check-repo-hygiene.py`、`check-positioning-facts.py`、Helm 门禁与 YAML 解析的最终结果见交付说明/命令输出；未跑完整 4300+ cloud-backend 测试和 Playwright。
+
+**仍未闭合（不要被“已修”状态误读）**：API Key `scopes` 能力、master required checks 漏项（#442 的 DB 决策不影响此）、Argo `latest`、Alertmanager receiver、监控默认绑定、备份默认关、Mesh/LoRa/签名 timestamp/NTRIP/PendingAcks 等通信项，以及 M9 集成端口、OneClick 失败路径、调度 retry 等。下一批仍应按 §7 的 P0/P1 顺序推进，而不是扩功能。

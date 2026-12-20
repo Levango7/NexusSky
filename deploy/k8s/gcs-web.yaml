@@ -1,6 +1,6 @@
 # NexusSky gcs-web Deployment + Service
 # Web 地面站：Nginx 静态托管 + 反代 cloud-backend
-# Service 用 NodePort 便于无 Ingress 环境访问；生产建议走 ingress.yaml
+# Service 默认只走 ClusterIP + ingress.yaml（TLS）；裸金属调试需自行 opt-in NodePort/port-forward。
 # 用法：kubectl apply -f deploy/k8s/gcs-web.yaml -n nexussky
 ---
 apiVersion: apps/v1
@@ -119,9 +119,9 @@ metadata:
     app.kubernetes.io/name: nexussky
     app.kubernetes.io/component: gcs-web
 spec:
-  # NodePort 兼容无 LoadBalancer 的裸金属集群；
-  # 云环境可改 LoadBalancer，或直接走 ingress.yaml
-  type: NodePort
+  # 不再默认暴露 NodePort：Ingress 已有 TLS，而 NodePort 可绕过它直接明文访问。
+  # 无 Ingress 的本地调试请显式改 NodePort/LoadBalancer 或 kubectl port-forward。
+  type: ClusterIP
   selector:
     app.kubernetes.io/name: nexussky
     app.kubernetes.io/component: gcs-web
@@ -129,5 +129,4 @@ spec:
     - name: http
       port: 80
       targetPort: http
-      nodePort: 30080
       protocol: TCP
