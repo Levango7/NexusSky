@@ -133,7 +133,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | AI/自主 | 规则/经典 CV/投影真值；M11 建议默认开、执行默认关；M12 被动；M13 不控飞 | 定位克制是对的；避免无证据“全自动驾驶”叙述 |
 | 编排/调度 | GA/4D 冲突等算法有单测；M9 默认关闭、四集成端口空；一键应急失败仍走 EXECUTING | **不能称闭环完成** |
 | 数据存储 | PG + Flyway + JSONL；18 域有状态账；备份默认关；分区默认关；审计无 tenant_id | 有基础资产；离生产 RPO/RTO/多租户还差 |
-| 测试 | Java 6610（本批后）、前端 692（本批后）；33 CI jobs；门禁多，且有自测 | 强项；但“required checks”/部署/真机是缺口 |
+| 测试 | Java 6612（本批后）、前端 692（本批后）；33 CI jobs；门禁多，且有自测 | 强项；但“required checks”/部署/真机是缺口 |
 | CI/CD/部署 | Compose/Helm/K8s/monitoring/argo 都有；release workflow 有必败 bug（本轮修）；存在 NodePort/TLS、Alertmanager、Argo latest 等风险 | 文档丰富不等同生产就绪 |
 | 文档 | 极大量、很诚实、有边界声明；但多处过期/自相矛盾 | 需要小、准、可机器校验的当前口径 |
 | 商业/合规 | 定价/授权模块/合规上报/UOM/RID 代码在；真实 UOM 未验；计费 pending | 商业上仍需客户与合规外部输入 |
@@ -246,7 +246,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | 7 | Helm `existingSecret`：统一 Secret 名 helper，Deployment/备份 CronJob/分区 CronJob/内置 PG 全部使用外部 Secret；门禁断言无旧引用 | `deploy/helm/nexussky/templates/_helpers.tpl` 等 4 个模板、`scripts/check-deploy-secrets.sh` | Helm 渲染/门禁（见验证记录） |
 | 8 | 文档与测试计数：`README`/`ROADMAP`/10 篇当前口径文档同步本轮计数；新增本复核报告（docs 61→62）；更新 API 合同 | `README.md`、`ROADMAP.md`、`docs/*.md`、`docs/project-review-2026-12-20.md` | `check-test-count-docs.py`（在完整测试产物下）、`check-doc-counts.py`、`check-repo-hygiene.py` |
 
-**测试增量**：复核基线 Java 6585 → rebase 后上游 #443 +10 = 6595 → 上轮 drone-sim +1、后续 P0 +8、API Key scope +6 = **6610**；前端 685→**692**（+7，3 个新测试文件）；测试文件 55→58。未改任何 e2e 断言。
+**测试增量**：复核基线 Java 6585 → rebase 后上游 #443 +10 = 6595 → 上轮 drone-sim +1、后续 P0 +8、API Key scope +6、链级 2 = **6612**；前端 685→**692**（+7，3 个新测试文件）；测试文件 55→58。未改任何 e2e 断言。
 
 ### 验证记录（本轮）
 
@@ -320,7 +320,8 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - 第一批定向 8 个测试类（含 Spring 上下文测试）：**100 tests, 0 failures**（`DroneControllerTest` 35、`AuditControllerTest` 6、`EdgeCoordinationControllerTest` 4、`EdgeCoordinationControllerTenantTest` 2、`MavlinkSigningKeyControllerTest` 21、`RegulatorControllerTest` 27、`TwinControllerTenantTest` 1、`TwinControllerTest` 4）。
 - 后续补的 `DeviceRegistryTenantIsolationTest`：**8 tests, 0 failures**（含新 sysid 绑定例）；编译含全部本批 main/test 改动。
 - API Key scopes 定向 8 个测试类：**106 tests, 0 failures**（`ApiKeyAuthContractTest` 4、`ApiKeyControllerDeviceKeyTest` 23、`ApiKeyFilterCachedTest` 9、`ApiKeyScopePolicyTest` 4、`AuthControllerTest` 20、`RoleInterceptorTest` 26、`StreamTokenFilterTest` 13、`TenantScopeResolutionTest` 7）；覆盖 `ingest` 只放四条摄取腿、read/write 分流、drone:/mission: 路径、未知 scope fail-closed 及签发 400。
-- 测试数量：cloud-backend 4319→**4333**，Java 总 **6610**；前端仍 692。
+- `HttpAuthChainTest`（dev-mode=false + rbac-enabled=true 完整链）：**20 tests, 0 failures**，新增 2 例：①租户 ADMIN 读审计 403、全局 ADMIN 读审计 200、租户 ADMIN 轮换签名密钥 403；②regulator verify/status 与 edge/twin 读按设备租户隔离，外租户 404/空，并有本租户正向对照。
+- 测试数量：cloud-backend 4319→**4335**，Java 总 **6612**；前端仍 692。
 - 本批 `check-release-config.py`、`check-doc-counts.py`、`check-repo-hygiene.py`、`check-positioning-facts.py`、Helm 门禁与 YAML 解析的最终结果见交付说明/命令输出；未跑完整 4300+ cloud-backend 测试和 Playwright。
 
 **仍未闭合（不要被“已修”状态误读）**：master required checks 漏项（#442 的 DB 决策不影响此）、备份默认关、真实值班平台的通知对接、Helm/K8s 静态清单的 latest 镜像批量改造、Mesh/LoRa/签名 timestamp/NTRIP/PendingAcks 等通信项，以及 M9 集成端口、OneClick 失败路径、调度 retry 等。下一批仍应按 §7 的 P0/P1 顺序推进，而不是扩功能。
