@@ -170,9 +170,12 @@ kubectl -n nexussky rollout restart deploy/nexussky-cloud-backend
 | 定点修正 SQL | 已知范围的错误写入 | 能定位到行（时间/ID 区间） | **待演练** |
 | 从副本重放 | 有 binlog/WAL 归档 | 具备 PITR 能力 | 本仓**未配置** |
 
-**当前状态（事实）**：本仓没有配置 PITR，也没有在文档中记录备份保留窗口。
-`docs/RELEASE.md` 全文不含回滚/备份章节。因此上表后两列的"待演练"是**真实缺口**，
-不是待补的排版——演练完成前，任何"RTO 5 分钟"的说法都是编的。
+**当前状态（事实）**：本仓没有配置 PITR。Helm 内置 PG 一旦启用，其备份 CronJob
+（`database.backup.enabled` 默认 `true`，保留 `retentionDays` 默认 7 天）默认开启；
+但 `database.builtin.enabled` 默认 `false`，生产外部 PG 的备份仍由该层平台负责；
+Compose 需 cron 调 `scripts/backup/pg-backup.sh`（示例 `RETENTION_DAYS=7`）。
+`docs/deployment-guide.md` 的 RPO≈24h / RTO<1h 是**目标口径，不是实测承诺**；
+因此上表后两列的“待演练”仍是**真实缺口**——演练完成前，任何“RTO 5 分钟”的说法都是编的。
 
 ---
 

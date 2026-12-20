@@ -215,7 +215,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - `flight_log` 失败只入队或写 JSONL，DB 恢复后**没有自动回写**；容量文档却写“恢复后按 seq 幂等补写”（`FlightLogService.java:161-168,200-207,463-505`、`docs/capacity-planning.md:129`）。**未修**。
 - 分区默认关；切分区后漏建月分区会使整批写库失败并降级 JSONL，而写入接口仍可能 200；V51 索引非并发，切换须手工 `CONCURRENTLY`。**未修**。
 - 审计日志 `audit_log` 无 tenant、无分区，保留默认 0（永久）；多租户读面已在 §5.1。**未修**。
-- 备份 `backup.enabled=false` 默认；`docs/deployment-guide.md` 写每日全备/RPO≈24h/RTO<1h/季度演练，而 rollback runbook 写“无备份窗口、无 PITR、待演练”。**未修**，属高风险文档/运维缺口。
+- 备份 `backup.enabled=false` 默认；`docs/deployment-guide.md` 写每日全备/RPO≈24h/RTO<1h/季度演练，而 rollback runbook 写“无备份窗口、无 PITR、待演练”。**后续 P0 部分已修**：Helm 内置 PG 的备份默认改 `true`（仅 `builtin.enabled=true` 渲染；外部 PG 仍归平台），并统一口径为“RPO≈24h / RTO<1h 是目标、不是实测；无 PITR、生产体量待演练”。**生产恢复演练仍未完成**，不得承诺 RTO/RPO。
 - `maxApiCallsPerDay` 为进程内计数，重启归零、多副本各算一份；不能当账单/计费凭证（`LicenseQuota.java`）。**未修**。
 - 计量/定价有面板与台账，但**计费本体（定价/发票）pending**（`docs/stage-facts.json:126-135`）。
 - 备份/恢复、PITR、多实例调度锁（用于 CronJob/冷归档）等生产能力没有实测证据。
@@ -324,4 +324,4 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - 测试数量：cloud-backend 4319→**4335**，Java 总 **6612**；前端仍 692。
 - 本批 `check-release-config.py`、`check-doc-counts.py`、`check-repo-hygiene.py`、`check-positioning-facts.py`、Helm 门禁与 YAML 解析的最终结果见交付说明/命令输出；未跑完整 4300+ cloud-backend 测试和 Playwright。
 
-**仍未闭合（不要被“已修”状态误读）**：master required checks 漏项（#442 的 DB 决策不影响此）、备份默认关、真实值班平台的通知对接、Helm/K8s 静态清单的 latest 镜像批量改造、Mesh/LoRa/签名 timestamp/NTRIP/PendingAcks 等通信项，以及 M9 集成端口、OneClick 失败路径、调度 retry 等。下一批仍应按 §7 的 P0/P1 顺序推进，而不是扩功能。
+**仍未闭合（不要被“已修”状态误读）**：master required checks 漏项（#442 的 DB 决策不影响此）、生产体量备份恢复演练/实测 RTO、真实值班平台的通知对接、Helm/K8s 静态清单的 latest 镜像批量改造、Mesh/LoRa/签名 timestamp/NTRIP/PendingAcks 等通信项，以及 M9 集成端口、OneClick 失败路径、调度 retry 等。下一批仍应按 §7 的 P0/P1 顺序推进，而不是扩功能。
