@@ -2,6 +2,7 @@ package io.aerofleet.cloud.route;
 
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -28,33 +29,31 @@ public class RouteTemplateController {
 
     @PostMapping("/generate")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> generate(@RequestBody Map<String, Object> body) {
-        String type = body.get("type") instanceof String s && !s.isBlank() ? s : null;
-        if (type == null) {
-            return bad("missing field 'type' (tower|solar|pipeline|shoreline)");
-        }
+    public ResponseEntity<Map<String, Object>> generate(
+            @Valid @RequestBody RouteTemplateRequests.Generate req) {
+        String type = req.type();
         try {
             RouteGenerator.Result r = switch (type) {
                 case "tower" -> RouteGenerator.tower(
-                        towersOf(body.get("towers")),
-                        num(body, "altM", 60),
-                        num(body, "orbitRadiusM", 25),
-                        (int) num(body, "orbitPoints", 4),
-                        num(body, "hoverSec", 5));
+                        towersOf(req.towers()),
+                        defaultValue(req.altM(), 60),
+                        defaultValue(req.orbitRadiusM(), 25),
+                        req.orbitPoints() == null ? 4 : req.orbitPoints(),
+                        defaultValue(req.hoverSec(), 5));
                 case "solar" -> RouteGenerator.solar(
-                        polyOf(body.get("polygon"), "polygon"),
-                        num(body, "altM", 60),
-                        num(body, "lineSpacingM", 30),
-                        num(body, "directionDeg", 0));
+                        polyOf(req.polygon(), "polygon"),
+                        defaultValue(req.altM(), 60),
+                        defaultValue(req.lineSpacingM(), 30),
+                        defaultValue(req.directionDeg(), 0));
                 case "pipeline" -> RouteGenerator.pipeline(
-                        polyOf(body.get("line"), "line"),
-                        num(body, "altM", 60),
-                        num(body, "stepM", 50));
+                        polyOf(req.line(), "line"),
+                        defaultValue(req.altM(), 60),
+                        defaultValue(req.stepM(), 50));
                 case "shoreline" -> RouteGenerator.shoreline(
-                        polyOf(body.get("polygon"), "polygon"),
-                        num(body, "altM", 60),
-                        num(body, "stepM", 50),
-                        num(body, "offsetM", 0));
+                        polyOf(req.polygon(), "polygon"),
+                        defaultValue(req.altM(), 60),
+                        defaultValue(req.stepM(), 50),
+                        defaultValue(req.offsetM(), 0));
                 default -> throw new IllegalArgumentException(
                         "unknown type: " + type + " (tower|solar|pipeline|shoreline)");
             };
@@ -73,21 +72,14 @@ public class RouteTemplateController {
      */
     @PostMapping("/defect-recheck")
     @RequireRole(Role.OPERATOR)
-    public ResponseEntity<Map<String, Object>> defectRecheck(@RequestBody Map<String, Object> body) {
-        if (body == null) {
-            return bad("missing body");
-        }
-        List<String> towerNos = stringList(body.get("towerNos"), "towerNos");
-        Long workOrderId = body.get("workOrderId") instanceof Number n ? n.longValue() : null;
-        if (body.get("workOrderId") != null && workOrderId == null) {
-            return bad("workOrderId must be a number");
-        }
+    public ResponseEntity<Map<String, Object>> defectRecheck(
+            @Valid @RequestBody RouteTemplateRequests.DefectRecheck req) {
         try {
             Map<String, Object> out = defectRecheck.generate(
-                    towerNos, workOrderId,
-                    numOpt(body, "altM"), numOpt(body, "orbitRadiusM"),
-                    body.get("orbitPoints") instanceof Number n ? n.intValue() : null,
-                    numOpt(body, "hoverSec"));
+                    normalizeTowerNos(req.towerNos()), req.workOrderId(),
+                    req.altM(), req.orbitRadiusM(),
+                    req.orbitPoints(),
+                    req.hoverSec());
             return ResponseEntity.ok(out);
         } catch (IllegalArgumentException e) {
             return bad(e.getMessage());
@@ -120,81 +112,55 @@ public class RouteTemplateController {
         return m;
     }
 
-    private static List<RouteGenerator.Tower> towersOf(Object raw) {
-        if (!(raw instanceof List<?> list) || list.isEmpty()) {
+    private static List<RouteGenerator.Tower> towersOf(List<RouteTemplateRequests.Tower> towers) {
+        if (towers == null || towers.isEmpty()) {
             throw new IllegalArgumentException("invalid route template parameter: towers (non-empty array)");
         }
         List<RouteGenerator.Tower> out = new ArrayList<>();
-        for (Object o : list) {
-            if (!(o instanceof Map<?, ?> m)) {
+        for (RouteTemplateRequests.Tower t : towers) {
+            if (t == null) {
                 throw new IllegalArgumentException("invalid route template parameter: towers[] must be objects");
             }
-            Object no = m.get("towerNo");
-            Object lat = m.get("lat");
-            Object lon = m.get("lon");
-            if (!(lat instanceof Number la) || !(lon instanceof Number lo)) {
-                throw new IllegalArgumentException("invalid route template parameter: towers[].lat/lon");
-            }
-            out.add(new RouteGenerator.Tower(
-                    no instanceof String s ? s : null, la.doubleValue(), lo.doubleValue()));
+            out.add(new RouteGenerator.Tower(t.towerNo(), t.lat(), t.lon()));
         }
         return out;
     }
 
     /** 坐标数组：[[lat,lon],...]；polygon/line 共用（点名用于报错）。 */
-    private static double[][] polyOf(Object raw, String field) {
-        if (!(raw instanceof List<?> list) || list.size() < 2) {
+    private static double[][] polyOf(List<List<Double>> pairs, String field) {
+        if (pairs == null || pairs.size() < 2) {
             throw new IllegalArgumentException(
                     "invalid route template parameter: " + field + " (non-empty array)");
         }
-        double[][] out = new double[list.size()][];
-        for (int i = 0; i < list.size(); i++) {
-            if (!(list.get(i) instanceof List<?> p) || p.size() < 2
-                    || !(p.get(0) instanceof Number) || !(p.get(1) instanceof Number)) {
+        double[][] out = new double[pairs.size()][];
+        for (int i = 0; i < pairs.size(); i++) {
+            List<Double> p = pairs.get(i);
+            if (p == null || p.size() < 2 || p.get(0) == null || p.get(1) == null) {
                 throw new IllegalArgumentException(
                         "invalid route template parameter: " + field + "[] must be [lat,lon] pairs");
             }
-            out[i] = new double[]{((Number) p.get(0)).doubleValue(), ((Number) p.get(1)).doubleValue()};
+            out[i] = new double[]{p.get(0), p.get(1)};
         }
         return out;
     }
 
-    private static double num(Map<String, Object> body, String key, double dflt) {
-        Object v = body.get(key);
-        return v instanceof Number n ? n.doubleValue() : dflt;
+    private static double defaultValue(Double value, double dflt) {
+        return value == null ? dflt : value;
     }
 
-    /** 数组入参：元素必须是 string（空串/空白跳过）；非法类型报字段名。 */
-    private static List<String> stringList(Object raw, String field) {
+    /** 数组入参：去除两端空白、跳过空串；null 透传（由服务按「未提供」处理）。 */
+    private static List<String> normalizeTowerNos(List<String> raw) {
         if (raw == null) {
             return null;
         }
-        if (!(raw instanceof List<?> list)) {
-            throw new IllegalArgumentException("invalid route template parameter: " + field + " (array)");
-        }
         List<String> out = new ArrayList<>();
-        for (Object o : list) {
-            if (o != null && !(o instanceof String)) {
-                throw new IllegalArgumentException("invalid route template parameter: " + field + "[] must be strings");
-            }
-            String s = o == null ? null : o.toString().trim();
-            if (s != null && !s.isEmpty()) {
-                out.add(s);
+        for (String s : raw) {
+            String trimmed = s == null ? null : s.trim();
+            if (trimmed != null && !trimmed.isEmpty()) {
+                out.add(trimmed);
             }
         }
         return out;
-    }
-
-    /** 可选数字入参（不在 body 里返回 null ⇒ 由 service 用默认值）。 */
-    private static Double numOpt(Map<String, Object> body, String key) {
-        Object v = body.get(key);
-        if (v == null) {
-            return null;
-        }
-        if (!(v instanceof Number num)) {
-            throw new IllegalArgumentException("invalid route template parameter: " + key + " (number)");
-        }
-        return num.doubleValue();
     }
 
     private static ResponseEntity<Map<String, Object>> bad(String message) {

@@ -64,7 +64,8 @@ class ScenarioRegistryControllerTest {
     void updateAndDelete() {
         when(service.updateBalconyDropPoint("p1", Map.of("floor", 13)))
                 .thenReturn(Map.of("id", "p1", "updated", true));
-        assertThat(controller.updateBalconyDropPoint("p1", Map.of("floor", 13)))
+        assertThat(controller.updateBalconyDropPoint("p1",
+                new ScenarioRequests.BalconyDropPointUpdate(null, 13, null, null, null, null, null, null, null)))
                 .containsEntry("updated", true);
         when(service.deleteAgriSupply("a1")).thenReturn(Map.of("id", "a1", "deleted", true));
         assertThat(controller.deleteAgriSupply("a1")).containsEntry("deleted", true);

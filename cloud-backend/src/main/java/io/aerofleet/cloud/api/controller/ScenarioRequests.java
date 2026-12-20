@@ -123,4 +123,90 @@ public final class ScenarioRequests {
             return body;
         }
     }
+
+    /**
+     * 阳台落点部分更新：全字段可空，{@link #toMap()} 只输出非 null 字段——
+     * 服务层按 {@code body.containsKey} 拼 SET 子句，绝不能把未提供的字段写成 NULL。
+     */
+    public record BalconyDropPointUpdate(
+            @Size(max = 64, message = "buildingId must be <= 64 chars") String buildingId,
+            @Min(value = 0, message = "floor must be >= 0") Integer floor,
+            @DecimalMin(value = "-90.0", message = "lat must be >= -90")
+            @DecimalMax(value = "90.0", message = "lat must be <= 90") Double lat,
+            @DecimalMin(value = "-180.0", message = "lon must be >= -180")
+            @DecimalMax(value = "180.0", message = "lon must be <= 180") Double lon,
+            Double altM,
+            @Positive(message = "maxPayloadKg must be positive") Double maxPayloadKg,
+            @Positive(message = "allowedFromMs must be positive") Long allowedFromMs,
+            @Positive(message = "allowedToMs must be positive") Long allowedToMs,
+            @Size(max = 32, message = "status must be <= 32 chars") String status) {
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> body = new LinkedHashMap<>();
+            putIfPresent(body, "buildingId", buildingId);
+            putIfPresent(body, "floor", floor);
+            putIfPresent(body, "lat", lat);
+            putIfPresent(body, "lon", lon);
+            putIfPresent(body, "altM", altM);
+            putIfPresent(body, "maxPayloadKg", maxPayloadKg);
+            putIfPresent(body, "allowedFromMs", allowedFromMs);
+            putIfPresent(body, "allowedToMs", allowedToMs);
+            putIfPresent(body, "status", status);
+            return body;
+        }
+    }
+
+    /** 农资流水部分更新：全字段可空，toMap 只输出非 null 字段。 */
+    public record AgriSupplyUpdate(
+            @Size(max = 64, message = "supplyType must be <= 64 chars") String supplyType,
+            @Size(max = 64, message = "action must be <= 64 chars") String action,
+            Double quantity,
+            @Size(max = 32, message = "unit must be <= 32 chars") String unit,
+            String taskId,
+            Integer sysid,
+            Double balanceAfter,
+            String operator) {
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> body = new LinkedHashMap<>();
+            putIfPresent(body, "supplyType", supplyType);
+            putIfPresent(body, "action", action);
+            putIfPresent(body, "quantity", quantity);
+            putIfPresent(body, "unit", unit);
+            putIfPresent(body, "taskId", taskId);
+            putIfPresent(body, "sysid", sysid);
+            putIfPresent(body, "balanceAfter", balanceAfter);
+            putIfPresent(body, "operator", operator);
+            return body;
+        }
+    }
+
+    /** 应急节点角色部分更新：全字段可空，toMap 只输出非 null 字段。 */
+    public record EmergencyRoleUpdate(
+            @Positive(message = "sysid must be positive") Integer sysid,
+            @Size(max = 64, message = "role must be <= 64 chars") String role,
+            String planId,
+            String taskId,
+            Long linkBudgetMs,
+            Integer seq,
+            @Size(max = 32, message = "status must be <= 32 chars") String status) {
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> body = new LinkedHashMap<>();
+            putIfPresent(body, "sysid", sysid);
+            putIfPresent(body, "role", role);
+            putIfPresent(body, "planId", planId);
+            putIfPresent(body, "taskId", taskId);
+            putIfPresent(body, "linkBudgetMs", linkBudgetMs);
+            putIfPresent(body, "seq", seq);
+            putIfPresent(body, "status", status);
+            return body;
+        }
+    }
+
+    private static void putIfPresent(Map<String, Object> body, String key, Object value) {
+        if (value != null) {
+            body.put(key, value);
+        }
+    }
 }
