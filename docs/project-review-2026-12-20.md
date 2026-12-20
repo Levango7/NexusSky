@@ -206,7 +206,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | `existingSecret` 只被 Deployment 使用，备份/分区 CronJob 与内置 PG 引用 chart 自己的 `*-secret`；external secret 模式下该对象不存在 | `_helpers.tpl`、`deployment.yaml`、`backup-cronjob.yaml`、`flight-log-partitions-cronjob.yaml`、`postgres.yaml`（基线） | **本轮已修**：统一 `nexussky.secretName` helper，探针改为断言无残留 |
 | 默认 NodePort 30080 直接暴露 gcs-web/nginx，绕开 Ingress TLS；生产默认风险 | `values.yaml:160-161`、`service.yaml:58-69`、`ingress.yaml:14-31` | **后续 P0 已修**：Helm values 与 `deploy/k8s/gcs-web.yaml` 默认改 ClusterIP，走 Ingress TLS；NodePort 需显式 opt-in |
 | Alertmanager receiver 无 webhook/email；Prometheus/Grafana/Loki 绑定 0.0.0.0；Grafana 默认 admin/nexussky | `deploy/monitoring/alertmanager.yml:18-20` 等 | **后续 P0 已修（监控）**：默认 receiver 指向同 compose 的 alert-sink（JSONL 落盘）；Prometheus/AM/Grafana/Loki 端口只绑 127.0.0.1；Grafana 默认口令移除，必须显式 `GRAFANA_ADMIN_PASSWORD`。生产仍应接真实值班平台。 |
-| Argo Rollouts 用 `:latest + IfNotPresent`，与 Helm 模板的 latest→Always 相反 | `deploy/argo-rollouts/cloud-backend-rollout.yaml:62-65` | **未修** |
+| Argo Rollouts 用 `:latest + IfNotPresent`，与 Helm 模板的 latest→Always 相反 | `deploy/argo-rollouts/cloud-backend-rollout.yaml:62-65` | **后续 P0 已修**：rollout 固定为 GHCR manifest digest（2026-12-20 查询 latest 的 digest），不再用可变 latest + 缓存；升级须显式改 digest。Helm/K8s 静态清单的 latest 属后续批量发布改造 |
 | master required checks（38）漏 `orchestration-core` 与 `e2e-dock-mqtt`；红色仍可合并 | branch protection 只读 API + `ci.yml` | **未修**（需仓库管理员补保护，不是代码） |
 | `check-release-config.py` 只验存在性，不验 tag 前缀/先测试后发布 | 本次已补 tag 前缀；其余未补 | **部分修复** |
 
@@ -313,6 +313,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **发布**：`release.yml` 新增 `verify-ci` job 轮询同 commit 的 `ci.yml` 运行，`release` `needs: verify-ci`；无成功结论/失败/超时拒绝发布。发布构建仍 `-DskipTests`。
 - **NodePort**：Helm values 与 `deploy/k8s/gcs-web.yaml` 的 gcs-web Service 默认改 `ClusterIP`（经 Ingress TLS）；NodePort 成为显式 opt-in。
 - **监控默认收敛**：`deploy/monitoring` 的 Alertmanager 默认 webhook 指向 compose 内 `alert-sink`（`alert-sink.py`，落盘 JSONL，不再只停留在 AM UI）；Prometheus/Alertmanager/Grafana/Loki 的发布端口全部绑 `127.0.0.1`；Grafana 默认口令移除（`GRAFANA_ADMIN_PASSWORD` 必填）。告警通知接入真实值班平台仍是生产前置项。
+- **Argo rollout 镜像**：`deploy/argo-rollouts/cloud-backend-rollout.yaml` 的 `:latest` 改为 2026-12-20 GHCR 当前 manifest digest（`sha256:d4d165…`），消除可变标签 + `IfNotPresent` 缓存旧镜像的不可复现发布；升级时必须显式改 digest。
 
 **本批验证**：
 
@@ -322,4 +323,4 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - 测试数量：cloud-backend 4319→**4333**，Java 总 **6610**；前端仍 692。
 - 本批 `check-release-config.py`、`check-doc-counts.py`、`check-repo-hygiene.py`、`check-positioning-facts.py`、Helm 门禁与 YAML 解析的最终结果见交付说明/命令输出；未跑完整 4300+ cloud-backend 测试和 Playwright。
 
-**仍未闭合（不要被“已修”状态误读）**：master required checks 漏项（#442 的 DB 决策不影响此）、Argo `latest`、备份默认关、真实值班平台的通知对接、Mesh/LoRa/签名 timestamp/NTRIP/PendingAcks 等通信项，以及 M9 集成端口、OneClick 失败路径、调度 retry 等。下一批仍应按 §7 的 P0/P1 顺序推进，而不是扩功能。
+**仍未闭合（不要被“已修”状态误读）**：master required checks 漏项（#442 的 DB 决策不影响此）、备份默认关、真实值班平台的通知对接、Helm/K8s 静态清单的 latest 镜像批量改造、Mesh/LoRa/签名 timestamp/NTRIP/PendingAcks 等通信项，以及 M9 集成端口、OneClick 失败路径、调度 retry 等。下一批仍应按 §7 的 P0/P1 顺序推进，而不是扩功能。
