@@ -2,7 +2,7 @@
 
 ## [Unreleased] — fix(authz): 租户/设备授权守卫（签名 / 监管 / 审计 / 边缘 / 孪生）与发布 CI 门控
 
-2026-12-20 复核 P0 第二批次（分支已 rebase 到 `origin/master` `85ae7dd4`，含 #442/#443）。
+2026-12-20 复核 P0 第二批次（分支已 rebase 到 `origin/master` `85ae7dd4`，含 #442/#443；2026-12-21 再 rebase 到 `950e824e`，含 #444）。
 
 - **签名管理面**：`MavlinkSigningKeyController` 的 list / rotate / provisioning 对任何非全局上下文返回 403；租户 ADMIN 的 Administrator 角色不再等于部署级签名密钥特权。
 - **监管**：`RegulatorController` 注入 `DeviceRegistry`；verify/activate/cancel/status 详情先按租户可见性校验（外租户 404），状态列表按可见设备过滤；不会为不可见 sysid 创建合规记录或调用上报。
@@ -15,8 +15,8 @@
 - **监控默认收敛**：Alertmanager 默认 receiver 指向 compose 内 `alert-sink`（`deploy/monitoring/alert-sink.py`，JSONL 落盘）；Prometheus/Alertmanager/Grafana/Loki 端口只绑 127.0.0.1；Grafana 默认口令移除，必须显式设置 `GRAFANA_ADMIN_PASSWORD`。
 - **Argo rollout 镜像**：`deploy/argo-rollouts/cloud-backend-rollout.yaml` 的 `:latest` 改为 2026-12-20 查询的 GHCR manifest digest，不再用可变标签 + `IfNotPresent` 缓存旧镜像；升级时必须显式改 digest。
 - **内置 PG 备份默认**：Helm `database.backup.enabled` 默认改 `true`（仅 `database.builtin.enabled=true` 才渲染，外部 PG 仍归平台）；`deployment-guide` 与 `rollback-runbook` 的口径统一为“RPO≈24h / RTO<1h 是目标、不是实测；无 PITR、生产体量待演练”。
-- **测试/文档**：新增 8 个 cloud-backend 权限用例（Audit 1、MavlinkSigning 1、Regulator 2、Edge 2、Twin 1、DeviceRegistry 1）+ 6 个 API Key scope 用例（`ApiKeyScopePolicyTest` 4、`RoleInterceptorTest` 1、`ApiKeyControllerDeviceKeyTest` 1）+ 2 个 `dev-mode=false` 链级用例（`HttpAuthChainTest` 18→20，覆盖租户 ADMIN 的审计/签名 403 与外租户 regulator/edge/twin 404/空）；Java 6596→**6612**，cloud-backend 4319→**4335**；当前口径文档的测试计数同步，报告 §5 状态与 §9 更新。
-- **本地全量回归修正（2026-12-21）**：`RegulatorController` 的 `DeviceRegistry` 改 `@Autowired(required=false)` 字段注入（无 registry 的 regulator 切片上下文 `NoopReportSinkProfileTest` 3 例首跑失败）；`apiErrorSignal.test.js` 的取消 mock 按浏览器语义处理已 aborted 的 signal（`await ensureFreshToken` 让出微任务后，取消可能发生在 fetch 开始前）。全量复跑：Java **6612/6612**（822 个测试类），Vitest **692/692**（58 个文件）。
+- **测试/文档**：新增 8 个 cloud-backend 权限用例（Audit 1、MavlinkSigning 1、Regulator 2、Edge 2、Twin 1、DeviceRegistry 1）+ 6 个 API Key scope 用例（`ApiKeyScopePolicyTest` 4、`RoleInterceptorTest` 1、`ApiKeyControllerDeviceKeyTest` 1）+ 2 个 `dev-mode=false` 链级用例（`HttpAuthChainTest` 18→20，覆盖租户 ADMIN 的审计/签名 403 与外租户 regulator/edge/twin 404/空）；#444 后 Java **6623**（6606 + 本分支 17），cloud-backend **4346**（4330 + 16）；当前口径文档的测试计数同步，报告 §5 状态与 §9 更新。
+- **本地全量回归修正（2026-12-21）**：`RegulatorController` 的 `DeviceRegistry` 改 `@Autowired(required=false)` 字段注入（无 registry 的 regulator 切片上下文 `NoopReportSinkProfileTest` 3 例首跑失败）；`apiErrorSignal.test.js` 的取消 mock 按浏览器语义处理已 aborted 的 signal（`await ensureFreshToken` 让出微任务后，取消可能发生在 fetch 开始前）。全量复跑：Java **6623/6623**（826 个测试类），Vitest **692/692**（58 个文件）。
 - **仍未修**：master required checks 漏项；生产体量恢复演练；真实值班平台通知；Helm/K8s 静态清单的 latest 镜像；Mesh/LoRa/签名时间戳等通信项。见 `docs/project-review-2026-12-20.md` §5 与 §9。
 
 ## [Unreleased] — fix: 独立复核一轮（认证会话 / 多机寻址 / 租户默认目标 / 发布与 Helm 外部 Secret）
