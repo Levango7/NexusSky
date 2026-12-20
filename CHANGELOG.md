@@ -17,6 +17,8 @@
 - **内置 PG 备份默认**：Helm `database.backup.enabled` 默认改 `true`（仅 `database.builtin.enabled=true` 才渲染，外部 PG 仍归平台）；`deployment-guide` 与 `rollback-runbook` 的口径统一为“RPO≈24h / RTO<1h 是目标、不是实测；无 PITR、生产体量待演练”。
 - **测试/文档**：新增 8 个 cloud-backend 权限用例（Audit 1、MavlinkSigning 1、Regulator 2、Edge 2、Twin 1、DeviceRegistry 1）+ 6 个 API Key scope 用例（`ApiKeyScopePolicyTest` 4、`RoleInterceptorTest` 1、`ApiKeyControllerDeviceKeyTest` 1）+ 2 个 `dev-mode=false` 链级用例（`HttpAuthChainTest` 18→20，覆盖租户 ADMIN 的审计/签名 403 与外租户 regulator/edge/twin 404/空）；#444 后 Java **6623**（6606 + 本分支 17），cloud-backend **4346**（4330 + 16）；当前口径文档的测试计数同步，报告 §5 状态与 §9 更新。
 - **本地全量回归修正（2026-12-21）**：`RegulatorController` 的 `DeviceRegistry` 改 `@Autowired(required=false)` 字段注入（无 registry 的 regulator 切片上下文 `NoopReportSinkProfileTest` 3 例首跑失败）；`apiErrorSignal.test.js` 的取消 mock 按浏览器语义处理已 aborted 的 signal（`await ensureFreshToken` 让出微任务后，取消可能发生在 fetch 开始前）。全量复跑：Java **6623/6623**（826 个测试类），Vitest **692/692**（58 个文件）。
+- **变异基线收口（2026-12-21）**：security 包新增 `ApiKeyScopes`/`RoleInterceptor` scope 门使变异体 873→939，CI 首轮分数 0.9478 触发棘轮。补 `RoleInterceptor.preHandle` 的 scope 拒绝**返回值**直调断言与 `ApiKeyScopes` 摄取腿尾部斜杠归一化断言，本地 PIT 复测 939/765 killed/38 survived，分数 0.9503、强度 0.9527 ≥ 基线；剩余存活变异体为等价变异体，定性留档 `docs/mutation-testing.md` 第七轮，基线维持 0.95/0.95。
+- **CI 集成脚本（2026-12-21）**：Pass C 引导 ADMIN 从租户 1 改为 `--aerofleet.security.bootstrap-admin-tenant-id=0`（全局管理员），与审计链校验只允许全局管理员的新守卫对齐；设备登记仍显式归属租户 1。
 - **仍未修**：master required checks 漏项；生产体量恢复演练；真实值班平台通知；Helm/K8s 静态清单的 latest 镜像；Mesh/LoRa/签名时间戳等通信项。见 `docs/project-review-2026-12-20.md` §5 与 §9。
 
 ## [Unreleased] — fix: 独立复核一轮（认证会话 / 多机寻址 / 租户默认目标 / 发布与 Helm 外部 Secret）

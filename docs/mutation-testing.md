@@ -732,3 +732,31 @@ ApiKeyLastUsedTracker 相关测试恰好覆盖到这条路径并把它杀掉，s
 实测（#437 后复测）：873 total / 704 killed / 34 survived / 133 noCoverage / 2 timedOut，
 分数 0.9514 ≥ 棘轮 0.95，强度 0.9539。noCoverage 132→133：#437 的 DTO 化让另一个
 变异体失去覆盖（分数仍升，棘轮不红；记账如实）。
+
+## 2026-12-21 的第七轮：复核 P0 安全改动后的棘轮收口
+
+复核 P0 在 security 包新增了 `ApiKeyScopes` 与 `RoleInterceptor` 的 scope 门，
+变异体总数 873→**939**（+66）。首轮 CI 实测 **762 killed / 40 survived / 135 noCoverage**，
+分数 **0.9478 < 棘轮 0.95**，门禁红。
+
+收口两条：
+
+1. **`RoleInterceptor.preHandle` L131（scope 拒绝分支 `return false`）**：MockMvc 面上
+   `writeForbidden` 已先把 403 写定，返回值翻转成 true 照样绿；补**直调 `preHandle`**
+   断言返回值必须为 false（与既有 `dev-mode` / 未标注端点 / 无角色三条变异收口同款观测面）。
+2. **`ApiKeyScopes.normalizePath` L113**：尾部斜杠归一化必须真的剥掉，否则摄取腿路径
+   `/api/v1/alarms/events/` 会被挡死；补一条尾部斜杠断言。
+
+本地 PIT 复测：**939 total / 767 killed / 134 noCoverage**，分数 **0.9527**、强度 0.95，
+≥ 棘轮。新增代码剩余存活变异体**逐条定性**（留档，不做佯装断言）：
+
+- `ApiKeyScopes.normalizePath` L112/L113 的**条件边界**变异体：对真实路径（前缀
+  `/api/v1/...`、`?` 切分、尾部斜杠）两侧行为同果，属等价变异体。
+- `ApiKeyScopes.parse` L47/L51 的 `Collections.emptySet` 替换：空集本身无顺序、
+  无元素，与新建空 `LinkedHashSet` 可观测行为同果。
+- `RoleInterceptor.resolveRole` L157 的 `return ""` 替换：调用方只把返回值再交给
+  `parseRole`（空串即解析失败），`""` 与 `null` 在这条链上殊途同归，不可按契约区分。
+
+上述均为**等价变异体**，钉死只能靠白盒佯装断言，不取。棘轮基线维持 **0.95 / 0.95**，
+棘轮性质不变：未来任何回退 0.1pp 以上仍会红。
+
