@@ -2,7 +2,7 @@
 
 ## [Unreleased] — fix(authz): 租户/设备授权守卫（签名 / 监管 / 审计 / 边缘 / 孪生）与发布 CI 门控
 
-2026-12-20 复核 P0 第二批次（分支已 rebase 到 `origin/master` `85ae7dd4`，含 #442/#443；2026-12-21 再 rebase 到 `b3e58642`，含 #444 与 #445）。
+2026-12-20 复核 P0 第二批次（分支已 rebase 到 `origin/master` `85ae7dd4`，含 #442/#443；2026-12-21 再 rebase 到 `d5135c03`，含 #444、#445 与 #447）。
 
 - **签名管理面**：`MavlinkSigningKeyController` 的 list / rotate / provisioning 对任何非全局上下文返回 403；租户 ADMIN 的 Administrator 角色不再等于部署级签名密钥特权。
 - **监管**：`RegulatorController` 注入 `DeviceRegistry`；verify/activate/cancel/status 详情先按租户可见性校验（外租户 404），状态列表按可见设备过滤；不会为不可见 sysid 创建合规记录或调用上报。
@@ -15,8 +15,8 @@
 - **监控默认收敛**：Alertmanager 默认 receiver 指向 compose 内 `alert-sink`（`deploy/monitoring/alert-sink.py`，JSONL 落盘）；Prometheus/Alertmanager/Grafana/Loki 端口只绑 127.0.0.1；Grafana 默认口令移除，必须显式设置 `GRAFANA_ADMIN_PASSWORD`。
 - **Argo rollout 镜像**：`deploy/argo-rollouts/cloud-backend-rollout.yaml` 的 `:latest` 改为 2026-12-20 查询的 GHCR manifest digest，不再用可变标签 + `IfNotPresent` 缓存旧镜像；升级时必须显式改 digest。
 - **内置 PG 备份默认**：Helm `database.backup.enabled` 默认改 `true`（仅 `database.builtin.enabled=true` 才渲染，外部 PG 仍归平台）；`deployment-guide` 与 `rollback-runbook` 的口径统一为“RPO≈24h / RTO<1h 是目标、不是实测；无 PITR、生产体量待演练”。
-- **测试/文档**：新增 8 个 cloud-backend 权限用例（Audit 1、MavlinkSigning 1、Regulator 2、Edge 2、Twin 1、DeviceRegistry 1）+ 6 个 API Key scope 用例（`ApiKeyScopePolicyTest` 4、`RoleInterceptorTest` 1、`ApiKeyControllerDeviceKeyTest` 1）+ 2 个 `dev-mode=false` 链级用例（`HttpAuthChainTest` 18→20，覆盖租户 ADMIN 的审计/签名 403 与外租户 regulator/edge/twin 404/空）；rebase 到 #444/#445 后 Java **6631**，cloud-backend **4354**；当前口径文档的测试计数同步，报告 §5 状态与 §9 更新。
-- **本地全量回归修正（2026-12-21）**：`RegulatorController` 的 `DeviceRegistry` 改 `@Autowired(required=false)` 字段注入（无 registry 的 regulator 切片上下文 `NoopReportSinkProfileTest` 3 例首跑失败）；`apiErrorSignal.test.js` 的取消 mock 按浏览器语义处理已 aborted 的 signal（`await ensureFreshToken` 让出微任务后，取消可能发生在 fetch 开始前）。全量复跑：Java **6631/6631**（827 个测试类），Vitest **708/708**（62 个文件）。
+- **测试/文档**：新增 8 个 cloud-backend 权限用例（Audit 1、MavlinkSigning 1、Regulator 2、Edge 2、Twin 1、DeviceRegistry 1）+ 6 个 API Key scope 用例（`ApiKeyScopePolicyTest` 4、`RoleInterceptorTest` 1、`ApiKeyControllerDeviceKeyTest` 1）+ 2 个 `dev-mode=false` 链级用例（`HttpAuthChainTest` 18→20，覆盖租户 ADMIN 的审计/签名 403 与外租户 regulator/edge/twin 404/空）；rebase 到 #444/#445 后 Java **6637**，cloud-backend **4360**；当前口径文档的测试计数同步，报告 §5 状态与 §9 更新。
+- **本地全量回归修正（2026-12-21）**：`RegulatorController` 的 `DeviceRegistry` 改 `@Autowired(required=false)` 字段注入（无 registry 的 regulator 切片上下文 `NoopReportSinkProfileTest` 3 例首跑失败）；`apiErrorSignal.test.js` 的取消 mock 按浏览器语义处理已 aborted 的 signal（`await ensureFreshToken` 让出微任务后，取消可能发生在 fetch 开始前）。全量复跑：Java **6637/6637**（828 个测试类），Vitest **708/708**（62 个文件）。
 - **变异基线收口（2026-12-21）**：security 包新增 `ApiKeyScopes`/`RoleInterceptor` scope 门使变异体 873→939，CI 首轮分数 0.9478 触发棘轮。补 `RoleInterceptor.preHandle` 的 scope 拒绝**返回值**直调断言与 `ApiKeyScopes` 摄取腿尾部斜杠归一化断言，本地 PIT 复测 939/765 killed/38 survived，分数 0.9503、强度 0.9527 ≥ 基线。
 - **rebase 到 #445 后变异基线复收口（2026-12-21）**：#445 审计修复改了 `AuthController`，security 变异体 939→941；首轮复测 0.9492 再触发棘轮。新增存活变异体 `ApiKeyLastUsedTracker.safeFlush L90`（删除 flush() 调用，PIT 翻面复现），给 `ApiKeyLastUsedTrackerTest` 补 `safeFlushActuallyFlushes`（直调私有 safeFlush 后断言 updateLastUsedAt 被调用）。复测 **941/767 killed/38 survived**，分数 **0.9504**、强度 **0.9528**，棘轮通过，基线维持 0.95/0.95；留档 `docs/mutation-testing.md` 第七轮 b。
 - **CI 集成脚本（2026-12-21）**：Pass C 引导 ADMIN 从租户 1 改为 `--aerofleet.security.bootstrap-admin-tenant-id=0`（全局管理员），与审计链校验只允许全局管理员的新守卫对齐；设备登记仍显式归属租户 1。
@@ -19090,7 +19090,7 @@ detection map 时只放 kind/lat/lon/id/truthErrorM，漏了 confidence（vision
 
 - **现象**：`Warm Maven Cache` 自 2026-10-07 15:53Z 起**确定性**判红 —— master run `37647669688`
 
-  （head `74af653`）、PR #6 run `37647663158`、PR #7 run `37655262825` 三处红在同一行
+  （head `74af653`）、PR #6 run `37647663758`、PR #7 run `37655262825` 三处红在同一行
 
   `Cannot access central ... in offline mode`，缺的都是 `maven-resources-plugin:3.5.0`；
 
