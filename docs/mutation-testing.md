@@ -760,3 +760,18 @@ ApiKeyLastUsedTracker 相关测试恰好覆盖到这条路径并把它杀掉，s
 上述均为**等价变异体**，钉死只能靠白盒佯装断言，不取。棘轮基线维持 **0.95 / 0.95**，
 棘轮性质不变：未来任何回退 0.1pp 以上仍会红。
 
+### 第七轮 b：rebase 到 #445 后的复测（2026-12-21）
+
+`origin/master` 前进到 #445（审计修复：硬件/避障端点租户可见性、登录响应带
+role/tenantId），其中 `AuthController` 属 security 包，变异体 **939→941（+2）**。
+首轮复测 **941/766 killed/39 survived**，分数 **0.9492 < 0.95** 再次触发棘轮。
+
+新增存活变异体是 `ApiKeyLastUsedTracker.safeFlush L90「删除 flush() 调用」`——
+该线在第六轮曾因 #437 的测试杀掉一次（留档作废），这次是 PIT 翻面重新出现。收口：
+给 `ApiKeyLastUsedTrackerTest` 补 `safeFlushActuallyFlushes`，**直调私有 `safeFlush`
+后断言 `updateLastUsedAt` 被调用**。删掉 `flush()` 调用的变异体只会静默 no-op，
+该断言能区分，不是佯装等价项。
+
+复测 **941 total / 767 killed / 38 survived / 134 noCoverage / 2 timedOut**，
+分数 **0.9504**、强度 **0.9528**，棘轮通过；基线维持 **0.95 / 0.95**。
+

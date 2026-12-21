@@ -172,7 +172,7 @@
 | 指标 | NexusSky | 大疆 Cloud API | PX4 SDK | MAVProxy | AirSim |
 |---|---|---|---|---|---|
 | **扩展消息数量** | 53 条 (msgId 30000-30065，区间含空号) | N/A | N/A | N/A | N/A |
-| **测试基线** | 6623 tests | N/A | N/A | N/A | N/A |
+| **测试基线** | 6631 tests | N/A | N/A | N/A | N/A |
 ---
 
 ## 四、竞争策略

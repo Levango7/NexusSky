@@ -751,10 +751,10 @@ NexusSky/
 | `orchestration-core` | 126 |
 | `drone-sim` | 1375 |
 | `link-sim` | 139 |
-| `cloud-backend` | 4346 |
+| `cloud-backend` | 4354 |
 | `sdk-java` | 60 |
 | `regulator-sim` | 41 |
-| **总计** | **6623** |
+| **总计** | **6631** |
 这张表由 `scripts/check-test-count-docs.py` 在 CI 里逐格核对 surefire 实测值——
 **加测试而不改文档会直接让 CI 变红**。此前本仓的这个数字过期了两年多（长期写
 3230），根因不是"忘了改"而是没有任何信号会变红：加测试不会让文档过期这件事变红。
@@ -947,7 +947,7 @@ NexusSky/
   `CaptureService` 第 2 步——把 truth HTTP 的目标清单换成模型输出
   （u,v,kind 三元组），解算/比对/跟踪链路零改动。骨架阶段这一简化让
   端到端闭环可全量回归，代价是没有误检/漏检的真实分布。
-- **前端测试覆盖 692 例**（vitest 5.0.3，2026-10-01 首批 + 2026-10-02 诚实化轮 +
+- **前端测试覆盖 708 例**（vitest 5.0.3，2026-10-01 首批 + 2026-10-02 诚实化轮 +
   2026-10-04 并入第二批组件逻辑测试 + M13 孪生同步消费 9 例 + 2026-10-05 M11
   决策三帧消费 13 例 + 2026-10-06 M10/4a 六帧消费 41 例（归一化 33 + 完备性守卫 8）+
   2026-10-24 补 `RocPanel` 席位选择与 `FormationPanel` 半坐标渲染 5 例 +
@@ -959,7 +959,7 @@ NexusSky/
   2026-11-22 WS batch 拆包 7 例（`wsBatchFrames`，周期遥测主链批帧消费）+
   2026-12-16 a11y `clickableProps` 键盘等价 4 例；
   `npm run test:ci` 实测
-  692/692，58 个测试文件，分布在 `gcs-web/test/`（56）与 `gcs-web/src/`（2）两处）：
+  708/708，62 个测试文件，分布在 `gcs-web/test/`（60）与 `gcs-web/src/`（2）两处）：
   `npm run test` 已在 CI 的 GCS Web job 门禁。
   **该数字已纳入 `scripts/check-test-count-docs.py` 的门禁**（2026-10-06 补，见下文
   「前端计数门禁」）——此前只有 Java surefire 受门禁约束，所以本行长期停留在 168
