@@ -1,6 +1,9 @@
 package io.aerofleet.cloud.mission.emergency;
 
 import io.aerofleet.cloud.api.service.EmergencyOrchService;
+import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.gateway.DroneSnapshot;
+import io.aerofleet.cloud.security.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -10,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -23,21 +27,29 @@ class OneClickEmergencyResponseTest {
     private EmergencyCommandWorkflow workflow;
     private EmergencyOrchService orchService;
     private OneClickEmergencyResponse oneClick;
+    private DeviceRegistry registry;
     private final ApplicationEventPublisher noopPublisher = event -> { };
 
     @BeforeEach
     void setUp() {
         workflow = new EmergencyCommandWorkflow();
         orchService = new EmergencyOrchService(null, noopPublisher);
-        oneClick = new OneClickEmergencyResponse(workflow, orchService);
+        registry = new DeviceRegistry();
+        for (int i = 1; i <= 12; i++) {
+            registry.registerIfAbsent(i);
+        }
+        oneClick = new OneClickEmergencyResponse(workflow, orchService, registry);
     }
 
-    private EmergencyCommand createCommand(EmergencyCommand.IncidentType type) {
-        EmergencyCommand cmd = new EmergencyCommand(
+    private static EmergencyCommand commandFor(EmergencyCommand.IncidentType type) {
+        return new EmergencyCommand(
                 null, type, EmergencyCommand.Severity.CRITICAL,
                 new EmergencyCommand.Location(39.9, 116.3, 50.0),
                 "test", "reporter", "13800000000", System.currentTimeMillis());
-        return workflow.createCommand(cmd);
+    }
+
+    private EmergencyCommand createCommand(EmergencyCommand.IncidentType type) {
+        return workflow.createCommand(commandFor(type));
     }
 
     @Test
@@ -77,7 +89,7 @@ class OneClickEmergencyResponseTest {
         when(failing.start(anyInt(), anyInt(), anyInt(), anyInt(), anyList()))
                 .thenThrow(new RuntimeException("orchestration down"));
         OneClickEmergencyResponse failingOneClick =
-                new OneClickEmergencyResponse(workflow, failing);
+                new OneClickEmergencyResponse(workflow, failing, registry);
         EmergencyCommand cmd = createCommand(EmergencyCommand.IncidentType.FIRE);
 
         EmergencyCommand result = failingOneClick.execute(cmd.getId());
@@ -137,6 +149,85 @@ class OneClickEmergencyResponseTest {
         EmergencyCommand deployed = oneClick.autoDeploy(cmd);
         assertThat(deployed.getAssignedDrones()).hasSize(12);
         assertThat(deployed.getAssignedDrones()).contains(1, 6, 12);
+    }
+
+    @Test
+    @DisplayName("autoDeploy 只使用当前租户可见的在线设备")
+    void autoDeployUsesOnlyVisibleOnlineDrones() {
+        DeviceRegistry tenantRegistry = new DeviceRegistry();
+        for (int i = 1; i <= 12; i++) {
+            tenantRegistry.registerIfAbsent(i);
+        }
+        for (int i = 1; i <= 6; i++) {
+            tenantRegistry.assignTenant(i, 7);
+        }
+        for (int i = 7; i <= 12; i++) {
+            tenantRegistry.assignTenant(i, 8);
+        }
+        TenantContext.setTenantId(7);
+        try {
+            EmergencyCommandWorkflow tenantWorkflow = new EmergencyCommandWorkflow();
+            OneClickEmergencyResponse tenantOneClick =
+                    new OneClickEmergencyResponse(tenantWorkflow, orchService, tenantRegistry);
+            EmergencyCommand cmd = tenantWorkflow.createCommand(
+                    commandFor(EmergencyCommand.IncidentType.FIRE));
+            tenantOneClick.presetAssess(cmd);
+
+            EmergencyCommand deployed = tenantOneClick.autoDeploy(cmd);
+
+            assertThat(deployed.getCurrentPhase()).isEqualTo(EmergencyCommandPhase.DEPLOYED);
+            assertThat(deployed.getAssignedDrones()).containsExactly(1, 2, 3, 4, 5, 6);
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    @Test
+    @DisplayName("无在线可见设备时转 FAILED，不伪造“1..N 架次”，也不启动编排")
+    void autoDeployFailsWhenNoOnlineDrones() {
+        DeviceRegistry none = new DeviceRegistry();
+        none.registerIfAbsent(1).online = false;
+        EmergencyOrchService orchMock = mock(EmergencyOrchService.class);
+        EmergencyCommandWorkflow localWorkflow = new EmergencyCommandWorkflow();
+        OneClickEmergencyResponse localOneClick =
+                new OneClickEmergencyResponse(localWorkflow, orchMock, none);
+        EmergencyCommand cmd = localWorkflow.createCommand(
+                commandFor(EmergencyCommand.IncidentType.FIRE));
+
+        EmergencyCommand result = localOneClick.execute(cmd.getId());
+
+        assertThat(result).isNotNull();
+        assertThat(result.getCurrentPhase()).isEqualTo(EmergencyCommandPhase.FAILED);
+        assertThat(result.getAssignedDrones()).isEmpty();
+        assertThat(result.getExecutionLog())
+                .anyMatch(line -> line.contains("no online drones"));
+        assertThat(result.getPhaseHistory())
+                .noneMatch(t -> t.getToPhase() == EmergencyCommandPhase.EXECUTING);
+        verifyNoInteractions(orchMock);
+    }
+
+    @Test
+    @DisplayName("在线设备少于预设时按实际可用数量降级部署，不用离线和虚构设备凑数")
+    void autoDeployDegradesToAvailableOnlineDrones() {
+        DeviceRegistry partial = new DeviceRegistry();
+        for (int i = 1; i <= 3; i++) {
+            partial.registerIfAbsent(i);
+        }
+        DroneSnapshot offline = partial.registerIfAbsent(4);
+        offline.online = false;
+        EmergencyCommandWorkflow localWorkflow = new EmergencyCommandWorkflow();
+        OneClickEmergencyResponse localOneClick =
+                new OneClickEmergencyResponse(localWorkflow, orchService, partial);
+        EmergencyCommand cmd = localWorkflow.createCommand(
+                commandFor(EmergencyCommand.IncidentType.FIRE));
+        localOneClick.presetAssess(cmd);
+
+        EmergencyCommand result = localOneClick.autoDeploy(cmd);
+
+        assertThat(result.getCurrentPhase()).isEqualTo(EmergencyCommandPhase.DEPLOYED);
+        assertThat(result.getAssignedDrones()).containsExactly(1, 2, 3);
+        assertThat(result.getExecutionLog())
+                .anyMatch(line -> line.contains("degraded deployment: assigned 3 of 6"));
     }
 
     @Test

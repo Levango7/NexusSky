@@ -1,6 +1,8 @@
 package io.aerofleet.cloud.mission.emergency;
 
 import io.aerofleet.cloud.api.service.EmergencyOrchService;
+import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.gateway.DroneSnapshot;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -33,11 +35,14 @@ public class OneClickEmergencyResponse {
 
     private final EmergencyCommandWorkflow workflow;
     private final EmergencyOrchService orchService;
+    private final DeviceRegistry deviceRegistry;
 
     public OneClickEmergencyResponse(EmergencyCommandWorkflow workflow,
-                                     EmergencyOrchService orchService) {
+                                     EmergencyOrchService orchService,
+                                     DeviceRegistry deviceRegistry) {
         this.workflow = workflow;
         this.orchService = orchService;
+        this.deviceRegistry = deviceRegistry;
     }
 
     /**
@@ -75,6 +80,10 @@ public class OneClickEmergencyResponse {
         if (deployed == null) {
             log.warn("one-click: deploy failed for {}", cmdId);
             return null;
+        }
+        if (deployed.getCurrentPhase() == EmergencyCommandPhase.FAILED) {
+            log.warn("one-click: deployment failed for {}, marked FAILED", cmdId);
+            return deployed;
         }
 
         // 3. 先调用 EmergencyOrchService 启动编排；只有真的拿到 planId 才进入 EXECUTING。
@@ -128,9 +137,12 @@ public class OneClickEmergencyResponse {
     }
 
     /**
-     * 自动部署逻辑：选择可用无人机、生成部署计划。
+     * 自动部署逻辑：选择当前租户可见的在线无人机、生成部署计划。
      * <p>
-     * 根据研判结果分配无人机（1~N 号），生成部署计划（策略/时长/中继方式）。
+     * 只从 {@link DeviceRegistry#all()}（已按租户可见性过滤）里取 {@code online}
+     * 设备，按 sysid 升序取前 {@code preset.droneCount} 台。无在线可见设备时
+     * 不造“1..N 架次”，而是把命令转入 FAILED 并记录原因，随后不会启动编排；
+     * 可用数量少于预设时按实际可用数量降级部署，并在 executionLog 记明降级。
      *
      * @param cmd 应急指挥命令（应处于 ASSESSED 阶段）
      * @return 部署后的命令，若阶段非法返回 null
@@ -138,11 +150,25 @@ public class OneClickEmergencyResponse {
     public EmergencyCommand autoDeploy(EmergencyCommand cmd) {
         PresetPlan preset = presetFor(cmd.getIncidentType());
 
-        // 分配无人机：1~droneCount
-        List<Integer> drones = new ArrayList<>();
-        for (int i = 1; i <= preset.droneCount; i++) {
-            drones.add(i);
+        // 可见性由 DeviceRegistry.all() 负责（租户/设备 Key）；只能使用真实在线设备。
+        List<DroneSnapshot> onlineVisible = deviceRegistry.all().stream()
+                .filter(s -> s.online)
+                .toList();
+        if (onlineVisible.isEmpty()) {
+            String reason = "deployment failed: no online drones in current tenant";
+            log.warn("one-click {}: {}", cmd.getId(), reason);
+            EmergencyCommand failed = workflow.transitionPhase(cmd.getId(),
+                    EmergencyCommandPhase.FAILED, "one-click", reason);
+            if (failed != null) {
+                failed.appendExecutionLog(reason);
+                return failed;
+            }
+            return null;
         }
+        List<Integer> drones = onlineVisible.stream()
+                .limit(preset.droneCount)
+                .map(s -> s.sysid)
+                .toList();
         cmd.assignDrones(new java.util.LinkedHashSet<>(drones));
 
         EmergencyCommand.DeploymentPlan plan = new EmergencyCommand.DeploymentPlan(
@@ -150,7 +176,13 @@ public class OneClickEmergencyResponse {
                 preset.strategy,
                 preset.estimatedDurationMin,
                 preset.communicationRelay);
-        return workflow.deploy(cmd.getId(), plan, "one-click-deploy");
+        EmergencyCommand deployed = workflow.deploy(cmd.getId(), plan, "one-click-deploy");
+        if (deployed != null && drones.size() < preset.droneCount) {
+            deployed.appendExecutionLog(String.format(
+                    "degraded deployment: assigned %d of %d preferred online drones",
+                    drones.size(), preset.droneCount));
+        }
+        return deployed;
     }
 
     // =====================================================================

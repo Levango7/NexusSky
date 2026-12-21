@@ -2,6 +2,7 @@ package io.aerofleet.cloud.mission.emergency;
 
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler;
 import io.aerofleet.cloud.api.service.EmergencyOrchService;
+import io.aerofleet.cloud.gateway.DeviceRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -36,7 +37,12 @@ class EmergencyCommandControllerTest {
     void setUp() {
         workflow = new EmergencyCommandWorkflow();
         EmergencyOrchService orchService = new EmergencyOrchService(null, noopPublisher);
-        OneClickEmergencyResponse oneClick = new OneClickEmergencyResponse(workflow, orchService);
+        DeviceRegistry registry = new DeviceRegistry();
+        for (int i = 1; i <= 12; i++) {
+            registry.registerIfAbsent(i);
+        }
+        OneClickEmergencyResponse oneClick =
+                new OneClickEmergencyResponse(workflow, orchService, registry);
         EmergencyCommandController controller = new EmergencyCommandController(workflow, oneClick);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new ApiExceptionHandler())

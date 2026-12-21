@@ -46,8 +46,9 @@ class EmergencyCommandPhaseTest {
     }
 
     @Test
-    @DisplayName("DEPLOYED/EXECUTING → FAILED 合法；FAILED 是终态")
+    @DisplayName("ASSESSED/DEPLOYED/EXECUTING → FAILED 合法；FAILED 是终态")
     void executionFailureIsAReachableTerminalPhase() {
+        assertThat(EmergencyCommandPhase.ASSESSED.canTransitionTo(EmergencyCommandPhase.FAILED)).isTrue();
         assertThat(EmergencyCommandPhase.DEPLOYED.canTransitionTo(EmergencyCommandPhase.FAILED)).isTrue();
         assertThat(EmergencyCommandPhase.EXECUTING.canTransitionTo(EmergencyCommandPhase.FAILED)).isTrue();
         assertThat(EmergencyCommandPhase.FAILED.isTerminal()).isTrue();
@@ -110,7 +111,7 @@ class EmergencyCommandPhaseTest {
         assertThat(EmergencyCommandPhase.RECEIVED.validNextPhases())
                 .containsExactly(EmergencyCommandPhase.ASSESSED);
         assertThat(EmergencyCommandPhase.ASSESSED.validNextPhases())
-                .containsExactly(EmergencyCommandPhase.DEPLOYED);
+                .containsExactly(EmergencyCommandPhase.DEPLOYED, EmergencyCommandPhase.FAILED);
         assertThat(EmergencyCommandPhase.DEPLOYED.validNextPhases())
                 .containsExactly(EmergencyCommandPhase.EXECUTING, EmergencyCommandPhase.FAILED);
         assertThat(EmergencyCommandPhase.EXECUTING.validNextPhases())

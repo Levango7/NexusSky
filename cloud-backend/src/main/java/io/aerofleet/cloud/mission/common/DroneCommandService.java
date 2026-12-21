@@ -4,6 +4,7 @@ import io.aerofleet.cloud.geofence.GeofenceInterceptService;
 import io.aerofleet.cloud.geofence.InterceptLog;
 import io.aerofleet.cloud.geofence.InterceptLogStore;
 import io.aerofleet.cloud.geofence.InterceptVerdict;
+import io.aerofleet.cloud.drone.DroneLockService;
 import io.aerofleet.cloud.gateway.DroneSnapshot;
 import io.aerofleet.cloud.gateway.UdpGateway;
 import io.aerofleet.cloud.security.TenantContext;
@@ -106,6 +107,14 @@ public class DroneCommandService {
     /** 拦截日志存储（可选注入，不可用时拦截链跳过日志记录）。 */
     @Autowired(required = false)
     private InterceptLogStore interceptLogStore;
+
+    /**
+     * 锁定态守卫（延迟注入，避免 DroneLockService ↔ DroneCommandService 构造环）。
+     * 锁定后拒绝普通 MAVLink 命令/任务发送；解锁后放行。
+     */
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private DroneLockService droneLockService;
 
     /** Thrown when a command/mission exchange fails (timeout or negative ack). */
     public static class CommandException extends RuntimeException {
@@ -297,6 +306,11 @@ public class DroneCommandService {
         return command(sysid, MavEnums.MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 0, 0, 0, 0, 0, 0);
     }
 
+    /** MAV_CMD_NAV_LAND：原地降落；被远程锁定策略用于 FORCE_LAND。 */
+    public int land(int sysid) {
+        return command(sysid, MavEnums.MAV_CMD_NAV_LAND, 0, 0, 0, 0, 0, 0, 0);
+    }
+
     // double→float 不是疏漏：MAVLink COMMAND_LONG 的 param 在线路上就是 4 字节 float，
     // 窄化是协议要求的（CodeQL java/tainted-numeric-cast #2 在此是必然而非缺陷）。
     @SuppressWarnings("codeql[java/tainted-numeric-cast]")
@@ -341,6 +355,7 @@ public class DroneCommandService {
     public int command(int sysid, int mavCommand, float p1, float p2, float p3,
                         float p4, float p5, float p6, float p7) {
         int target = resolveTarget(sysid);
+        rejectIfLocked(target);
 
         // 拦截链校验：ARM(param1=1)、TAKEOFF 与位置命令（DO_REPOSITION）需要拦截
         if (isInterceptRequired(mavCommand, p1)) {
@@ -1111,10 +1126,21 @@ public class DroneCommandService {
     }
 
     private void send(int target, MavlinkMessage msg) {
+        rejectIfLocked(target);
         try {
             gateway.send(target, msg.toFrame(UdpGateway.GCS_SYSID, UdpGateway.GCS_COMPID, nextSeq()));
         } catch (IOException e) {
             throw new UncheckedIOException("failed to send " + msg.getClass().getSimpleName(), e);
+        }
+    }
+
+    /**
+     * 已锁定无人机拒绝普通出站指令（含 manualControl、mission 传输）。
+     * DroneLockService 在置锁前下发 disarm/land/rtl，因此不会拦住它自己的动作。
+     */
+    private void rejectIfLocked(int target) {
+        if (droneLockService != null && droneLockService.isLocked(target)) {
+            throw new CommandException("drone " + target + " is locked", -1);
         }
     }
 

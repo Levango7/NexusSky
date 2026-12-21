@@ -1,6 +1,9 @@
 package io.aerofleet.cloud.drone;
 
 import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.gateway.DroneSnapshot;
+import io.aerofleet.cloud.mission.common.DroneCommandService;
+import io.aerofleet.mavlink.enums.MavEnums;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -13,8 +16,10 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 无人机远程锁定/解锁服务。
  * <p>
- * 将电瓶车"远程锁车/解锁"能力迁移到无人机：当无人机被盗或遗失时，
- * 远程锁定电机（禁止起飞 / 强制降落 / 返航锁定）。
+ * 锁定必须先通过 {@link DroneCommandService} 向目标发送真实 MAVLink 动作
+ * （DISARM → ARM_DISARM 解锁武装；FORCE_LAND → NAV_LAND；RETURN_TO_LAUNCH → NAV_RETURN_TO_LAUNCH），
+ * 收到 ACCEPTED ACK 后才记录本地锁定状态；失败/超时/离线不会假报锁定。
+ * 锁定后 {@link DroneCommandService} 的通用出站守卫会拒绝该机后续指令，解锁后恢复。
  * <p>
  * 状态以 {@link LockState} 记录，保存在内存 {@link ConcurrentHashMap} 中，
  * 键为 MAVLink systemId。所有操作均校验无人机是否已在
@@ -29,9 +34,11 @@ public class DroneLockService {
 
     private final Map<Integer, LockState> lockStates = new ConcurrentHashMap<>();
     private final DeviceRegistry registry;
+    private final DroneCommandService commands;
 
-    public DroneLockService(DeviceRegistry registry) {
+    public DroneLockService(DeviceRegistry registry, DroneCommandService commands) {
         this.registry = registry;
+        this.commands = commands;
     }
 
     /**
@@ -46,29 +53,38 @@ public class DroneLockService {
      * @return 更新后的锁定状态
      * @throws IllegalStateException 无人机未注册
      */
-    public LockState lock(int sysid, String reason, String lockedBy, LockState.Action action) {
+    public synchronized LockState lock(int sysid, String reason, String lockedBy,
+                                        LockState.Action action) {
         requireRegistered(sysid);
-        LockState[] result = new LockState[1];
-        boolean[] idempotent = new boolean[1];
-        lockStates.compute(sysid, (id, existing) -> {
-            if (existing != null && existing.isLocked()) {
-                // 幂等：已锁定时返回当前状态，不覆盖（保留首次锁定信息）
-                result[0] = existing;
-                idempotent[0] = true;
-                return existing;
-            }
-            LockState newState = LockState.locked(sysid, reason, lockedBy, action);
-            result[0] = newState;
-            return newState;
-        });
-        if (idempotent[0]) {
+        LockState existing = lockStates.get(sysid);
+        if (existing != null && existing.isLocked()) {
             log.warn("Drone already locked (idempotent return): sysid={} lockedBy={} reason={}",
-                    sysid, result[0].getLockedBy(), result[0].getLockReason());
-        } else {
-            log.info("Drone locked: sysid={} reason={} by={} action={}",
-                    sysid, reason, lockedBy, action);
+                    sysid, existing.getLockedBy(), existing.getLockReason());
+            return existing;
         }
-        return result[0];
+        DroneSnapshot snapshot = registry.get(sysid);
+        if (snapshot == null || !snapshot.online) {
+            throw new IllegalStateException("drone " + sysid + " is offline");
+        }
+        try {
+            int result = switch (action) {
+                case DISARM -> commands.disarm(sysid);
+                case FORCE_LAND -> commands.land(sysid);
+                case RETURN_TO_LAUNCH -> commands.rtl(sysid);
+            };
+            if (result != MavEnums.MAV_RESULT_ACCEPTED) {
+                throw new IllegalStateException("lock action " + action
+                        + " rejected (MAV_RESULT=" + result + ")");
+            }
+        } catch (DroneCommandService.CommandException e) {
+            throw new IllegalStateException("lock action " + action + " failed: "
+                    + e.getMessage(), e);
+        }
+        LockState newState = LockState.locked(sysid, reason, lockedBy, action);
+        lockStates.put(sysid, newState);
+        log.info("Drone locked after MAVLink ACK: sysid={} reason={} by={} action={}",
+                sysid, reason, lockedBy, action);
+        return newState;
     }
 
     /**

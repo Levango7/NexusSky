@@ -1,5 +1,15 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix: 一键应急只分配真实在线设备；DroneLock 真实下发；语音对讲 fail-closed
+
+2026-12-22 复核报告 P1 下一批（“界面有回执 ≠ 动作发生”）。
+
+- **一键应急部署**：`OneClickEmergencyResponse.autoDeploy` 注入 `DeviceRegistry`，只取 `DeviceRegistry.all()` 中当前租户可见且 `online` 的设备，按 sysid 取前预设数量；**无在线可见设备**时把命令转入 `FAILED`（`ASSESSED → FAILED`）并记录原因，不伪造 1..N 架次、不启动编排；在线少于预设时按实际可用数量降级部署并在 executionLog 记明（真实单机/小机队仍可用）。新增 3 个用例（租户过滤；无在线转 FAILED 且编排未调用；可用少于预设时降级且不混入离线机）。
+- **DroneLock 真实下发**：`DroneLockService` 注入 `DroneCommandService`，`DISARM`/`FORCE_LAND`/`RETURN_TO_LAUNCH` 分别下发 `ARM_DISARM(400,0)` / `NAV_LAND(21)` / `NAV_RETURN_TO_LAUNCH(20)`；只有 MAVLink `ACCEPTED` ACK 后才记锁，离线/拒绝/超时返回 400 且不记锁。`DroneCommandService` 在锁定期间拒绝该机普通出站命令（命令/手动控制/任务发送），解锁后恢复；`land()` 为新增封装。新增 4 个用例（三动作真实派发、命令失败不记锁、离线拒绝、锁定期 arm 被守卫拒绝不发网关）。
+- **语音对讲 fail-closed**：当前没有真实音频/TTS 下行通道，`VoiceIntercomService` 启停状态改为 `UNSUPPORTED`（不再伪造 ACTIVE/启动时间），`broadcast` 返回 `UNSUPPORTED` 且不写“已发送”历史；`VoiceIntercomController` 对 start/stop/broadcast 返回 **501**，GET status 返回 200 + `UNSUPPORTED`，空/超长文本仍 400。原假路径测试重写为 fail-closed 断言并新增控制器契约测试。
+- **测试**：cloud-backend **4404/4404**、Java 全仓 **6681/6681**（834 个测试类）；Vitest 未改前端仍 718。当前口径文档计数已同步。
+- **仍未闭合**：一键应急选机仍不按能力/电量/距离；M9 集成端口；Mesh/LoRA/签名时间戳/NTRIP/PendingAcks；通信质量随机数造值；存储回补、审计租户列、备份恢复演练与真机 T1；master required checks。见 `docs/project-review-2026-12-20.md` §5、§7、§11。
+
 ## [Unreleased] — fix(deps): jsdom 25→29.1.1（parse5 7.3.0→8.1.1）修复 Security Scan 阻断
 
 CI 必需检查 `Security Scan` 的 `npm audit` 在 2026-12-22 07:07 开始报 `jsdom: high via parse5` / `parse5: high via GHSA-wp8c-jm64-5g84`（CVE-2026-133245，parse5 >=7.0.0 <8.1.1 拒绝服务），与本 PR 改动无关，但会阻断所有新 PR。
@@ -4487,7 +4497,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-22 共有 364 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-22 共有 365 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4979,7 +4989,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 364 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 365 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
