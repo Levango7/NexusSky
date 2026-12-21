@@ -1,6 +1,7 @@
 package io.aerofleet.cloud.twin;
 
 import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.flightlog.FlightLogService;
 import io.aerofleet.cloud.security.TenantContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,7 +28,8 @@ class TwinControllerTenantTest {
         twinService.syncTwin(2, 31.0, 121.0, 50.0, 0.0, 0.0, 50.0);
         publisher = mock(ApplicationEventPublisher.class);
         controller = new TwinController(
-                twinService, new PredictionService(), new TwinComparisonService(), publisher);
+                twinService, new PredictionService(mock(FlightLogService.class)),
+                new TwinComparisonService(), publisher);
         DeviceRegistry registry = new DeviceRegistry();
         registry.provision(1, 7);
         registry.provision(2, 8);
@@ -47,8 +49,9 @@ class TwinControllerTenantTest {
         assertThat(controller.allStates()).extracting(t -> t.sysid).containsExactly(1);
         assertThat(controller.droneState(1)).isNotNull();
         assertThat(controller.droneState(2)).isNull();
-        assertThat(controller.predict(2, 10).trajectoryPoints).isEmpty();
+        assertThat(controller.predict(2, 10, false).trajectoryPoints).isEmpty();
+        assertThat(controller.predict(2, 10, true).trajectoryPoints).isEmpty();
         verifyNoInteractions(publisher);
-        assertThat(controller.predict(1, 10).trajectoryPoints).isNotEmpty();
+        assertThat(controller.predict(1, 10, false).trajectoryPoints).isNotEmpty();
     }
 }
