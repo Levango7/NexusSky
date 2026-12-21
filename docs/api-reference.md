@@ -529,7 +529,7 @@ curl -N -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/alarms/s
 | POST | `/{id}/execute` | 开始执行（需 OPERATOR） | {operator} | 200 Command / 400 |
 | POST | `/{id}/evaluate` | 评估（需 OPERATOR） | {evaluationResult,operator} | 200 Command / 400 |
 | POST | `/{id}/close` | 总结关闭（需 OPERATOR） | {summary,operator} | 200 Command / 400 |
-| POST | `/{id}/one-click` | 一键应急响应（自动走完接报→研判→部署→执行，需 OPERATOR） | - | 200 Command / 400 |
+| POST | `/{id}/one-click` | 一键应急响应（自动走完接报→研判→部署→执行，需 OPERATOR）；编排启动失败时 currentPhase=FAILED（不再假报 EXECUTING） | - | 200 Command（EXECUTING 或 FAILED）/ 400 |
 | GET | `/{id}/history` | 获取阶段转移历史 | - | 200 {commandId,currentPhase,history} / 404 |
 
 #### 端点详情
@@ -540,7 +540,7 @@ curl -N -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/alarms/s
 - 响应: 200 - 指挥命令详情；400 - 参数非法
 
 **GET /api/v1/emergency-command**
-- 查询参数: `phase` (String, 可选) - 按阶段过滤（RECEIVED/ASSESSING/DEPLOYING/EXECUTING/EVALUATING/CLOSED）
+- 查询参数: `phase` (String, 可选) - 按阶段过滤（RECEIVED/ASSESSED/DEPLOYED/EXECUTING/EVALUATED/CLOSED/FAILED；FAILED 为编排/执行启动失败的终态）
 - 响应: 200 - `{commands:[Command], total}`
 
 **POST /api/v1/emergency-command/{id}/deploy** （需 OPERATOR 角色）

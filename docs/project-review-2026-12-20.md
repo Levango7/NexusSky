@@ -223,8 +223,8 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 ### 5.6 AI/编排/调度（“别被演示骗了”）
 
 - **M9 应急编排**：引擎默认 `false`（`application.properties:266`）；开启后 `EmergencyOrchEngineService` 的四个集成端口仍为 null，位置审批/载荷日志不闭环；所以“全流程闭环”不能成立。**未修**。
-- **一键应急响应**：`autoDeploy` 不查在线/租户就造 1..N 架次；编排返回 -1 仍进入 EXECUTING 并记“plan -1 started”（`OneClickEmergencyResponse.java:79-90,119-124,148-158`）。**未修**。
-- **调度重试 bug**：`failTask` 后 `retryTask→assignTask` 命中旧幂等记录直接返回，不入队也不下发，但返回 true；单派/greedy 不筛 online，能力分恒 50（`TaskAssignmentService.java:154-179,517-547,675-725`）。**未修**。
+- **一键应急响应**：`autoDeploy` 不查在线/租户就造 1..N 架次；编排返回 -1 仍进入 EXECUTING 并记“plan -1 started”（`OneClickEmergencyResponse.java:79-90,119-124,148-158`）。**2026-12-22 部分已修**：编排启动失败现进入 FAILED 终态、不再进入 EXECUTING 或记录“plan -1 started”；`autoDeploy` 仍按预设 1..N 分配、不查在线/租户，未修。
+- **调度重试 bug**：`failTask` 后 `retryTask→assignTask` 命中旧幂等记录直接返回，不入队也不下发，但返回 true；单派/greedy 不筛 online，能力分恒 50（`TaskAssignmentService.java:154-179,517-547,675-725`）。**2026-12-22 部分已修**：`retryTask` 仅接受失败任务，显式移除旧分配后重新分配并重新入队/发布，失败时恢复旧记录且不消耗次数；单派/greedy 不筛 online、能力分恒 50 仍未修。
 - **M11 自适应圆弧**：切线 clamp 后仍用原 R 定心采样，短边圆弧可能不闭合（`AdaptivePathStrategy.java:430-435,460-501`）；执行默认关闭，属 advisory/测试 harness，不在主链。**未修**。
 - **CV 评测/外源**：greedy 按 5m+truth cap、重复贴 A 会多计 TP；外源失败返空仍记 external，与“回退 truth”不符（`CvEvalService.java:112-124,247-263`、`ExternalVisionSource.java:76-95`）。**未修**。
 - **DroneLock** 仅内存 Map、`isLocked` 无业务调用、不下发禁飞命令，报锁定成功却不禁飞（`DroneLockService.java:30-74`）；**语音对讲**只拼文本记历史、回 SENT 未下发（`VoiceIntercomService.java:128-153`）；**通信质量**里存在随机数造值路径（`LinkQualityMonitor.java:57-98`）。这些“界面有回执 ≠ 动作发生”应列为对外口径一级风险。**未修**。
@@ -326,3 +326,12 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - 本批 `check-release-config.py`、`check-doc-counts.py`、`check-repo-hygiene.py`、`check-positioning-facts.py`、Helm 门禁、YAML 解析与 `check-test-count-docs.py --frontend-json` 均通过；仍**未跑 Playwright 全量**。分支已 rebase 到 `950e824e` 并 push，PR 已开（#448），CI 首轮反馈两处：`Integration Tests`（Pass C 引导 ADMIN 从租户 1 改为全局管理员，否则审计链校验按预期 403）与 `Mutation baseline gate`（security 包新增代码带来存活变异体，补 `RoleInterceptor.preHandle` 返回值直调与 `ApiKeyScopes` 尾部斜杠归一化断言）。
 
 **仍未闭合（不要被“已修”状态误读）**：master required checks 漏项（#442 的 DB 决策不影响此）、生产体量备份恢复演练/实测 RTO、真实值班平台的通知对接、Helm/K8s 静态清单的 latest 镜像批量改造、Mesh/LoRa/签名 timestamp/NTRIP/PendingAcks 等通信项，以及 M9 集成端口、OneClick 失败路径、调度 retry 等。下一批仍应按 §7 的 P0/P1 顺序推进，而不是扩功能。
+
+## 10. 后续 P1 正确性批次（2026-12-22）
+
+基线 `origin/master` `4281c433`（含 #450/#451）。本批只修“失败路径假成功”中可明确验收的两处，不把未做项算作已交付：
+
+- **调度失败重试真正重派**：`TaskAssignmentService` 新增 `failedTasks` 失败态标记；`retryTask` 只接受失败任务，先移除为查询保留的旧 `AssignmentResult` 再调用分配，因此会重新入队、重新发布分配帧并可选到新机；无可分配机时恢复旧记录、不消耗重试次数。取消/完成后清除失败标记。新增 `TaskAssignmentServiceTest` 2 例。
+- **一键应急编排失败不再假成功**：`EmergencyCommandPhase` 新增 `FAILED` 终态（仅 DEPLOYED/EXECUTING 可转入，CLOSED/FAILED 都无后继）；`OneClickEmergencyResponse.execute` 先启动编排、成功后才进 `EXECUTING`，失败时转 FAILED 并记录失败；编排成功但执行阶段推进竞态失败会 `abort(planId)` 再转 FAILED；`AlarmController` 对此返回 `status=FAILED` 与失败消息。新增/调整 `EmergencyCommandPhaseTest`、`OneClickEmergencyResponseTest`、`AlarmControllerTest` 共 3 个用例（并修正既有合法后继集合断言）。
+- **验证**：定向 7 个测试类通过；cloud-backend 全量 **4389/4389**，Java 全仓 **6666/6666**（832 个测试类），`BUILD SUCCESS`。Vitest 无前端改动，仍 **708/708**（#451 后口径）。文档计数 6666/4389 已同步。
+- **仍未闭合**：`autoDeploy` 不查在线/租户（按 1..N 分配）；M9 端口；DroneLock/语音对讲未实际下发；Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；存储回补、审计租户列、备份恢复演练与真机 T1；master required checks。

@@ -277,6 +277,45 @@ class TaskAssignmentServiceTest {
     }
 
     @Test
+    @DisplayName("retryTask 仅在失败后重派：真正重新入队并换到新可用机")
+    void retryRequeuesAndReassignsInsteadOfReturningOldAssignment() {
+        registry.add(onlineDrone(1, 80));
+        TaskRequest req = new TaskRequest("rt-2", "SURVEY", 5, 30.5, 120.5, 100.0);
+        assertThat(service.assignTask(req).getAssignedSysid()).isEqualTo(1);
+
+        // 未失败的任务不能重试：旧实现会命中 assignTask 的幂等分支返回 true。
+        assertThat(service.retryTask("rt-2")).isFalse();
+
+        assertThat(service.failTask("rt-2")).isTrue();
+        registry.add(onlineDrone(2, 99));
+
+        assertThat(service.retryTask("rt-2")).isTrue();
+        // 真的重新分配到了新机、重新进了待执行队列，而不是只返回旧的“成功”。
+        assertThat(service.getAssignment("rt-2").getAssignedSysid()).isEqualTo(2);
+        assertThat(service.pollNextTask()).isSameAs(req);
+        // 上限仍生效
+        assertThat(service.retryTask("rt-2")).isFalse();
+    }
+
+    @Test
+    @DisplayName("重试时无可用机：保留失败记录、不消耗重试次数，补机后可再次重试")
+    void retryWithoutDronesRestoresFailedRecordAndDoesNotConsumeBudget() {
+        registry.add(onlineDrone(1, 80));
+        TaskRequest req = new TaskRequest("rt-3", "SURVEY", 5, 30.5, 120.5, 100.0);
+        assertThat(service.assignTask(req).getAssignedSysid()).isEqualTo(1);
+        assertThat(service.failTask("rt-3")).isTrue();
+        registry.clear();
+
+        assertThat(service.retryTask("rt-3")).isFalse();
+        // 失败记录仍在可查，未被一次失败的重试抹掉。
+        assertThat(service.getAssignment("rt-3").getAssignedSysid()).isEqualTo(1);
+
+        registry.add(onlineDrone(2, 90));
+        assertThat(service.retryTask("rt-3")).isTrue();
+        assertThat(service.getAssignment("rt-3").getAssignedSysid()).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("getAllAssignments 初始为空，分配后包含已分配任务")
     void getAllAssignmentsTracksAssignments() {
         assertThat(service.getAllAssignments()).isEmpty();

@@ -1,5 +1,14 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix: 失败路径真实性（调度重试 / 一键应急）
+
+2026-12-22 复核报告 P1 正确性批次。
+
+- **调度失败重试**：`TaskAssignmentService.retryTask` 此前会命中 `assignTask` 的 `assignments` 幂等分支——`failTask` 为可查询保留了旧记录，导致重试返回 `true` 却既没重新入队也没重新发分配帧。现在用 `failedTasks` 明确区分失败态，仅失败任务可重试；重试前移除旧分配记录再分配（可换机、重新入队），分配失败时恢复原失败记录且不消耗重试次数；取消/完成后清除失败标记。补 2 例（真正换机并入队、无可用机不耗预算）。
+- **一键应急失败不再假成功**：`OneClickEmergencyResponse.execute` 改为先启动编排、成功后才进入 `EXECUTING`；`startOrchestration` 返回 -1 时转入新增的 `EmergencyCommandPhase.FAILED` 终态并记录失败，不再记 “plan -1 started”。编排成功但阶段推进竞态失败会 `abort(planId)` 再标失败。报警一键响应在 FAILED 时返回 `status=FAILED` 与失败消息，不报成功。补阶段转移、OneClick、AlarmController 回归用例。
+- **测试**：cloud-backend **4389/4389**、Java 全仓 **6666/6666**（832 个测试类，本批 +5 例）；Vitest 未改前端，仍 708。当前口径文档的测试计数已同步。
+- **仍未闭合**：一键应急 `autoDeploy` 仍不查在线/租户（按预设 1..N 分配）；M9 四个集成端口仍空；DroneLock/语音对讲未真正下发却回执成功；Mesh/LoRA/签名时间戳/NTRIP/PendingAcks；存储回补、审计租户列、备份恢复演练与真机 T1；master required checks。见 `docs/project-review-2026-12-20.md` §5、§7、§10。
+
 ## [Unreleased] — fix(authz): 租户/设备授权守卫（签名 / 监管 / 审计 / 边缘 / 孪生）与发布 CI 门控
 
 2026-12-20 复核 P0 第二批次（分支已 rebase 到 `origin/master` `85ae7dd4`，含 #442/#443；2026-12-21 再 rebase 到 `3735f875`，含 #444、#445、#447 与 #449）。
@@ -4462,7 +4471,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-20 共有 361 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-22 共有 362 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4954,7 +4963,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 361 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 362 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

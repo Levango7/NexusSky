@@ -50,6 +50,8 @@ public class TaskAssignmentService {
     private final Map<String, TaskRequest> taskRequests = new ConcurrentHashMap<>();
     /** 每任务的重试计数（防死循环；上限可配，默认 1 次）。 */
     private final Map<String, Integer> retryCounts = new ConcurrentHashMap<>();
+    /** 已执行失败、允许显式重试的任务（assignments 记录保留可查，不能靠它判断是否失败）。 */
+    private final Set<String> failedTasks = ConcurrentHashMap.newKeySet();
 
     /** 失败重试上限（默认 1 次）——死循环护栏。 */
     private int maxRetries = 1;
@@ -588,6 +590,7 @@ public class TaskAssignmentService {
         }
         AssignmentResult removed = assignments.remove(taskId);
         if (removed != null) {
+            failedTasks.remove(taskId);
             taskTenantMap.remove(taskId);
             // 从正在执行映射中移除（任务可能已被 poll 开始执行）
             Set<String> activeTasks = droneToTaskIds.get(removed.getAssignedSysid());
@@ -654,6 +657,7 @@ public class TaskAssignmentService {
                 }
             }
             unbindLogTaskIfIdle(assignment.getAssignedSysid());
+            failedTasks.remove(taskId);
             publishTaskStatus(taskId, assignment.getAssignedSysid(),
                     TaskStatusEnum.COMPLETED.ordinal(), 100);
             log.info("Task {} completed, removed from drone {} load tracking",
@@ -686,6 +690,7 @@ public class TaskAssignmentService {
             taskQueue.removeIf(req -> req.getTaskId().equals(taskId));
             publishTaskStatus(taskId, assignment.getAssignedSysid(),
                     TaskStatusEnum.FAILED.ordinal(), 0);
+            failedTasks.add(taskId);
             log.warn("Task {} failed, removed from drone {} load tracking",
                     taskId, assignment.getAssignedSysid());
             return true;
@@ -709,16 +714,28 @@ public class TaskAssignmentService {
             log.warn("retryTask {}: no request snapshot (never assigned?)", taskId);
             return false;
         }
+        if (!failedTasks.contains(taskId)) {
+            log.warn("retryTask {}: task is not in failed state", taskId);
+            return false;
+        }
         int used = retryCounts.getOrDefault(taskId, 0);
         if (used >= maxRetries) {
             log.warn("retryTask {}: retry budget exhausted ({}/{})", taskId, used, maxRetries);
             return false;
         }
+        // failTask 为了可查询保留了旧 AssignmentResult；assignTask 的幂等分支看到它会
+        // 直接返回旧成功。重试必须显式清掉这条旧记录，否则会「返回 true 但没重新入队、
+        // 也没重新发分配帧」。分配失败时原样恢复，不丢历史，也不消耗重试次数。
+        AssignmentResult previous = assignments.remove(taskId);
         AssignmentResult result = assignTask(req);
         if (!result.isSuccess()) {
+            if (previous != null) {
+                assignments.put(taskId, previous);
+            }
             log.warn("retryTask {}: reassignment failed: {}", taskId, result.getReason());
             return false;
         }
+        failedTasks.remove(taskId);
         retryCounts.merge(taskId, 1, Integer::sum);
         log.info("retryTask {}: reassigned to sysid {} (retry {}/{})",
                 taskId, result.getAssignedSysid(), used + 1, maxRetries);

@@ -10,7 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * {@link EmergencyCommandPhase} 阶段转移合法性单测。
  * <p>
- * 覆盖 6 个阶段的合法/非法转移、终态/初始态判断、中文名称、序号等。
+ * 覆盖 7 个阶段（含 FAILED）的合法/非法转移、终态/初始态判断、中文名称、序号等。
  */
 @DisplayName("EmergencyCommandPhase 阶段转移合法性")
 class EmergencyCommandPhaseTest {
@@ -43,6 +43,16 @@ class EmergencyCommandPhaseTest {
     @DisplayName("EVALUATED → CLOSED 合法")
     void evaluatedToClosed() {
         assertThat(EmergencyCommandPhase.EVALUATED.canTransitionTo(EmergencyCommandPhase.CLOSED)).isTrue();
+    }
+
+    @Test
+    @DisplayName("DEPLOYED/EXECUTING → FAILED 合法；FAILED 是终态")
+    void executionFailureIsAReachableTerminalPhase() {
+        assertThat(EmergencyCommandPhase.DEPLOYED.canTransitionTo(EmergencyCommandPhase.FAILED)).isTrue();
+        assertThat(EmergencyCommandPhase.EXECUTING.canTransitionTo(EmergencyCommandPhase.FAILED)).isTrue();
+        assertThat(EmergencyCommandPhase.FAILED.isTerminal()).isTrue();
+        assertThat(EmergencyCommandPhase.FAILED.validNextPhases()).isEmpty();
+        assertThat(EmergencyCommandPhase.FAILED.displayName()).isEqualTo("失败");
     }
 
     @Test
@@ -102,15 +112,15 @@ class EmergencyCommandPhaseTest {
         assertThat(EmergencyCommandPhase.ASSESSED.validNextPhases())
                 .containsExactly(EmergencyCommandPhase.DEPLOYED);
         assertThat(EmergencyCommandPhase.DEPLOYED.validNextPhases())
-                .containsExactly(EmergencyCommandPhase.EXECUTING);
+                .containsExactly(EmergencyCommandPhase.EXECUTING, EmergencyCommandPhase.FAILED);
         assertThat(EmergencyCommandPhase.EXECUTING.validNextPhases())
-                .containsExactly(EmergencyCommandPhase.EVALUATED);
+                .containsExactly(EmergencyCommandPhase.EVALUATED, EmergencyCommandPhase.FAILED);
         assertThat(EmergencyCommandPhase.EVALUATED.validNextPhases())
                 .containsExactly(EmergencyCommandPhase.CLOSED);
     }
 
     @Test
-    @DisplayName("order() 返回 0~5 序号")
+    @DisplayName("order() 返回 0~6 序号")
     void orderReturnsOrdinal() {
         assertThat(EmergencyCommandPhase.RECEIVED.order()).isEqualTo(0);
         assertThat(EmergencyCommandPhase.ASSESSED.order()).isEqualTo(1);
@@ -118,6 +128,7 @@ class EmergencyCommandPhaseTest {
         assertThat(EmergencyCommandPhase.EXECUTING.order()).isEqualTo(3);
         assertThat(EmergencyCommandPhase.EVALUATED.order()).isEqualTo(4);
         assertThat(EmergencyCommandPhase.CLOSED.order()).isEqualTo(5);
+        assertThat(EmergencyCommandPhase.FAILED.order()).isEqualTo(6);
     }
 
     @Test

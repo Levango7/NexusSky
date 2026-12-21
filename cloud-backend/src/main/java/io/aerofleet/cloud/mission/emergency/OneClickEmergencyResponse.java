@@ -47,11 +47,12 @@ public class OneClickEmergencyResponse {
      * <ol>
      *   <li>预设研判：根据事件类型匹配标准方案</li>
      *   <li>自动部署：分配可用无人机、生成部署计划</li>
-     *   <li>自动执行：调用 EmergencyOrchService 启动编排</li>
+     *   <li>自动执行：调用 EmergencyOrchService 启动编排；编排启动失败则命令进入 FAILED
+     *       （不会进入 EXECUTING，也不会记录虚构的 planId）</li>
      * </ol>
      *
      * @param cmdId 命令 ID
-     * @return 更新后的命令（EXECUTING 阶段），若命令不存在返回 null
+     * @return 更新后的命令（EXECUTING 或 FAILED），若命令不存在返回 null
      */
     public EmergencyCommand execute(String cmdId) {
         EmergencyCommand cmd = workflow.getCommand(cmdId);
@@ -76,15 +77,36 @@ public class OneClickEmergencyResponse {
             return null;
         }
 
-        // 3. 自动执行（启动编排）
-        EmergencyCommand executing = workflow.startExecution(cmdId, "one-click");
-        if (executing == null) {
-            log.warn("one-click: start execution failed for {}", cmdId);
+        // 3. 先调用 EmergencyOrchService 启动编排；只有真的拿到 planId 才进入 EXECUTING。
+        // 失败（startOrchestration 返回 -1）时如实进入 FAILED，不能继续记录 plan -1 started。
+        long planId = startOrchestration(deployed);
+        if (planId < 0) {
+            EmergencyCommand failed = workflow.transitionPhase(cmdId,
+                    EmergencyCommandPhase.FAILED, "one-click", "orchestration failed to start");
+            if (failed != null) {
+                failed.appendExecutionLog("orchestration failed; execution not started");
+                log.warn("one-click: orchestration failed for {}, marked FAILED", cmdId);
+                return failed;
+            }
+            log.warn("one-click: orchestration failed for {}, could not mark FAILED", cmdId);
             return null;
         }
 
-        // 4. 调用 EmergencyOrchService 启动编排任务
-        long planId = startOrchestration(executing);
+        // 4. 编排已启动，再推进到 EXECUTING；若此处状态竞态失败，回滚编排计划并如实失败。
+        EmergencyCommand executing = workflow.startExecution(cmdId, "one-click");
+        if (executing == null) {
+            orchService.abort(planId);
+            EmergencyCommand failed = workflow.transitionPhase(cmdId,
+                    EmergencyCommandPhase.FAILED, "one-click", "start execution failed");
+            if (failed != null) {
+                failed.appendExecutionLog("start execution failed; orchestration plan "
+                        + planId + " aborted");
+                return failed;
+            }
+            log.warn("one-click: start execution failed for {} after plan {} started", cmdId, planId);
+            return null;
+        }
+
         executing.appendExecutionLog("orchestration plan " + planId + " started by one-click");
         log.info("one-click emergency response completed: id={} planId={}", cmdId, planId);
 
