@@ -1,5 +1,12 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(deps): jsdom 25→29.1.1（parse5 7.3.0→8.1.1）修复 Security Scan 阻断
+
+CI 必需检查 `Security Scan` 的 `npm audit` 在 2026-12-22 07:07 开始报 `jsdom: high via parse5` / `parse5: high via GHSA-wp8c-jm64-5g84`（CVE-2026-133245，parse5 >=7.0.0 <8.1.1 拒绝服务），与本 PR 改动无关，但会阻断所有新 PR。
+
+- `gcs-web/package.json` 的 devDependency `jsdom` 25.0.1 → `^29.1.1`：jsdom 25/26/27.0.x 依赖 `parse5 ^7.x`（落在受影响区间），27.1+ 起改依赖 `parse5 ^8.0.0`；29.1.1 要求 `parse5 ^8.0.1`，锁定到 **8.1.1**（修复版），engines 仍支持 CI 的 Node 20（`^20.19.0 || ^22.13.0 || >=24.0.0`）。未选 jsdom 30+：其 engines 已要求 Node ^22.22.2，CI 用 Node 20。
+- 验证：`npm audit --audit-level=high` + `scripts/check-npm-audit.py` 通过（无未豁免 high/critical）；Vitest **718/718（63 文件）**、`npm run lint`、`npm run build`、`scripts/check-frontend.cjs` 通过。前端测试计数不变。
+
 ## [Unreleased] — fix(users): PUT /users/{id} 改用局部更新 DTO（修复用户编辑必 400）
 
 2026-12-20 复核报告 §5.1 Medium「`PUT /users/{id}` 复用创建 DTO 的 `@NotBlank` 全字段」收口。
@@ -4480,7 +4487,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-22 共有 363 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-22 共有 364 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4972,7 +4979,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 363 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 364 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
