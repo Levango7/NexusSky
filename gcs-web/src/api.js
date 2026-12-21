@@ -4,17 +4,25 @@ const BASE = '/api/v1'
 // Token 持久化到 sessionStorage，页面刷新后可恢复，关闭浏览器即清除
 const TOKEN_KEY = 'nexus_auth_token'
 const USER_KEY = 'nexus_current_user'
+const EXPIRES_AT_KEY = 'nexus_auth_expires_at'
+const AUTH_REFRESH_MARGIN_MS = 60_000
+const AUTH_LOGIN_URL = '/api/v1/auth/login'
+const AUTH_REFRESH_URL = '/api/v1/auth/refresh'
 
 let authToken = null
 let currentUser = null
+let authExpiresAt = 0
 
 // 模块加载时从 sessionStorage 恢复 token 和 user
 try {
   authToken = sessionStorage.getItem(TOKEN_KEY)
   currentUser = JSON.parse(sessionStorage.getItem(USER_KEY) || 'null')
+  const storedExpiry = Number(sessionStorage.getItem(EXPIRES_AT_KEY))
+  authExpiresAt = Number.isFinite(storedExpiry) && storedExpiry > 0 ? storedExpiry : 0
 } catch (e) {
   authToken = null
   currentUser = null
+  authExpiresAt = 0
 }
 
 // 验证 JWT 基本格式：header.payload.signature（三段以 . 分隔，每段非空）
@@ -24,12 +32,20 @@ function isValidJwtFormat(token) {
   return parts.length === 3 && parts.every((p) => p.length > 0)
 }
 
-export function setAuthToken(token) {
+export function setAuthToken(token, expiresInSeconds) {
   if (!isValidJwtFormat(token)) {
     throw new Error('Token 格式无效：JWT 应为 header.payload.signature 三段结构')
   }
   authToken = token
-  try { sessionStorage.setItem(TOKEN_KEY, token) } catch (e) { /* sessionStorage 不可用时静默降级 */ }
+  const ttlSeconds = Number(expiresInSeconds)
+  authExpiresAt = Number.isFinite(ttlSeconds) && ttlSeconds > 0
+    ? Date.now() + ttlSeconds * 1000
+    : 0
+  try {
+    sessionStorage.setItem(TOKEN_KEY, token)
+    if (authExpiresAt) sessionStorage.setItem(EXPIRES_AT_KEY, String(authExpiresAt))
+    else sessionStorage.removeItem(EXPIRES_AT_KEY)
+  } catch (e) { /* sessionStorage 不可用时静默降级 */ }
 }
 
 export function getAuthToken() { return authToken }
@@ -46,9 +62,11 @@ export function isAuthenticated() { return !!authToken }
 export function clearAuthToken() {
   authToken = null
   currentUser = null
+  authExpiresAt = 0
   try {
     sessionStorage.removeItem(TOKEN_KEY)
     sessionStorage.removeItem(USER_KEY)
+    sessionStorage.removeItem(EXPIRES_AT_KEY)
   } catch (e) { /* sessionStorage 不可用时静默降级 */ }
 }
 
@@ -107,9 +125,97 @@ export function resolveApiUrl(url) {
   return parsed.pathname + parsed.search
 }
 
+function httpError(message, status) {
+  const error = new Error(message)
+  if (status) error.status = status
+  return error
+}
+
+function expireSession(message = '认证已过期，请重新登录') {
+  clearAuthToken()
+  try {
+    window.dispatchEvent(new CustomEvent('nexus-auth-expired', { detail: { message } }))
+  } catch (e) { /* 非浏览器环境忽略 */ }
+  return httpError(message, 401)
+}
+
+function mergeRefreshedUser(data) {
+  if (!data) return
+  const patch = {}
+  if (data.username) patch.username = data.username
+  if (data.role) patch.role = data.role
+  if (Object.prototype.hasOwnProperty.call(data, 'tenantId')) patch.tenantId = data.tenantId
+  if (Object.keys(patch).length > 0) {
+    setCurrentUser({ ...(currentUser || {}), ...patch })
+  }
+}
+
+let refreshInFlight = null
+
+/**
+ * 用当前仍有效的 access token 换新 token（后端 /auth/refresh 不接受已过期 token）。
+ * 单飞：并发请求同时看到会话将过期时只发一次 refresh；成功后原子替换内存里的 token。
+ */
+function refreshAccessToken() {
+  if (refreshInFlight) return refreshInFlight
+  const token = authToken
+  if (!token) return Promise.reject(httpError('认证已过期，请重新登录', 401))
+
+  refreshInFlight = (async () => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS)
+    let res
+    let body = null
+    try {
+      res = await fetch(AUTH_REFRESH_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      })
+      try { body = await res.json() } catch (e) { body = null }
+    } catch (e) {
+      const message = e && e.name === 'AbortError'
+        ? `请求超时（${DEFAULT_TIMEOUT_MS}ms）`
+        : ((e && e.message) || '刷新登录状态失败')
+      throw httpError(message, 0)
+    } finally {
+      clearTimeout(timer)
+    }
+    if (!res.ok) {
+      const message = (body && (body.error || body.result || body.message)) || `HTTP ${res.status}`
+      throw httpError(message, res.status)
+    }
+    if (!body || typeof body.token !== 'string') {
+      throw httpError('登录刷新返回数据异常：未收到 token', res.status)
+    }
+    // 刷新期间若用户已重新登录/登出，不拿旧请求的结果覆盖新会话。
+    if (authToken !== token) return { token: authToken }
+    setAuthToken(body.token, body.expiresIn)
+    mergeRefreshedUser(body)
+    return body
+  })().finally(() => { refreshInFlight = null })
+  return refreshInFlight
+}
+
+/** 距离过期不足 60s 时先刷新；刷新失败只在 401 时清会话，网络抖动不误踢用户。 */
+async function ensureFreshToken(url) {
+  if (!authToken || !authExpiresAt) return
+  if (url === AUTH_LOGIN_URL || url === AUTH_REFRESH_URL) return
+  if (Date.now() < authExpiresAt - AUTH_REFRESH_MARGIN_MS) return
+  try {
+    await refreshAccessToken()
+  } catch (e) {
+    if (e && e.status === 401) throw expireSession()
+    // 5xx/超时/网络错误：继续用当前 token 尝试；真过期时下面的 401 通路会登出
+  }
+}
+
 async function jsonFetch(rawUrl, options = {}) {
   const url = resolveApiUrl(rawUrl)
+  const isAuthEndpoint = url === AUTH_LOGIN_URL || url === AUTH_REFRESH_URL
   const { timeout = DEFAULT_TIMEOUT_MS, signal: callerSignal, ...fetchOptions } = options
+
+  if (!isAuthEndpoint) await ensureFreshToken(url)
 
   if (authToken) {
     fetchOptions.headers = { ...(fetchOptions.headers || {}), 'Authorization': `Bearer ${authToken}` }
@@ -162,25 +268,21 @@ async function jsonFetch(rawUrl, options = {}) {
     body = null
   }
 
-  // 401 分两种，不能一概当「认证过期」：
-  //   · 登录接口自身的 401 = 账号或密码不对（后端 {error:"invalid credentials"}），此时没有
-  //     「过期」可言。旧实现同样清令牌 + 发过期事件，登录页于是把「认证已过期，请重新登录」
-  //     当成输错密码的提示（useAuth 收到事件后还会把它钉进 authError，盖住真实原因）。
-  //     这里按普通错误处理：把后端给的原因原样抛给登录表单。
-  //   · 其余端点的 401 = 令牌过期或无效，走下面的过期通路。
-  const isLoginCall = url === `${BASE}/auth/login`
-
   // 401 响应：token 过期或无效。清除令牌，并让界面切回登录态。
   // **不整页 reload**：本前端是 SPA（视图切换不产生路由），location.pathname
   // 永远不含 /login，旧代码那道"避免循环跳转"的守卫恒为假——于是登录输错密码
   // 也会触发刷新，错误提示被一起毁掉（用户只见页面闪一下）；而作业中任何后台
   // 401 又会把整个页面连现场一起刷掉。改为只发事件，由 useAuth 翻登录态，
   // 调用方的错误信息（下面这句）照常抛给界面显示。
-  if (res.status === 401 && !isLoginCall) {
-    clearAuthToken()
-    const message = '认证已过期，请重新登录'
-    window.dispatchEvent(new CustomEvent('nexus-auth-expired', { detail: { message } }))
-    throw new Error(message)
+  if (res.status === 401) {
+    if (isAuthEndpoint) {
+      // 登录/刷新接口自己的 401 是"凭据不对"，不是已有会话过期：
+      // 不能清会话并广播 nexus-auth-expired，否则 LoginPanel 会显示
+      // "认证已过期"、真正错误（invalid credentials）被覆盖。
+      const message = (body && (body.error || body.result || body.message)) || '认证失败'
+      throw httpError(message, 401)
+    }
+    throw expireSession()
   }
 
   if (!res.ok) {
@@ -189,7 +291,7 @@ async function jsonFetch(rawUrl, options = {}) {
     // 把真正的原因（"delayMs 越界"）丢掉。
     const message = (body && (body.error || body.result || body.message)) || `HTTP ${res.status}`
     reportApiError(url, message, res.status)
-    throw new Error(message)
+    throw httpError(message, res.status)
   }
   return body
 }

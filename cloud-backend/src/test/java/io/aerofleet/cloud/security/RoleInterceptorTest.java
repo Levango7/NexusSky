@@ -302,6 +302,21 @@ class RoleInterceptorTest {
     }
 
     @Test
+    @DisplayName("API Key scopes 是 role 之上的限制：ingest 不能调一般 OPERATOR 端点，read 可以")
+    void apiKeyScopesRestrictRoleAccess() throws Exception {
+        ApiKeyContext.set("nsk_ingest", 1, "[ingest]", "OPERATOR");
+        mockMvc(false, true).perform(get("/rbac/operator"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value(
+                        "forbidden: API key scope does not allow GET /rbac/operator"));
+
+        ApiKeyContext.clear();
+        ApiKeyContext.set("nsk_read", 1, "[read]", "OPERATOR");
+        mockMvc(false, true).perform(get("/rbac/operator"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     @DisplayName("API Key 未记录角色（历史 Key）时受保护端点拒绝，不放行")
     void apiKeyWithoutRoleFailsClosed() throws Exception {
         ApiKeyContext.set("nsk_legacy", 1, "[]", null);
@@ -437,6 +452,22 @@ class RoleInterceptorTest {
                 .as("拒绝响应必须声明 JSON content-type（setContentType 删掉后客户端按 text/html 解析错误体）")
                 .isEqualTo("application/json;charset=UTF-8");
         assertThat(response.getContentAsString()).contains("forbidden: requires role OPERATOR");
+    }
+
+    @Test
+    @DisplayName("直调：scope 不允许时 preHandle 返回 false（翻成 true = 拦截器放行但响应已写 403）")
+    void scopeDenialReturnsFalseFromPreHandle() throws Exception {
+        ApiKeyContext.set("nsk_ingest", 1, "[ingest]", "OPERATOR");
+        RoleInterceptor interceptor = new RoleInterceptor(mock(JwtDecoder.class), false, true);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/rbac/operator");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertThat(interceptor.preHandle(request, response, handler("operator")))
+                .as("scope 拒绝时返回值必须为 false：写 403 已 committed，MockMvc 面上翻成 true 照样绿")
+                .isFalse();
+        assertThat(response.getStatus()).isEqualTo(HttpServletResponse.SC_FORBIDDEN);
+        assertThat(response.getContentAsString())
+                .contains("forbidden: API key scope does not allow GET /rbac/operator");
     }
 
     @Test

@@ -1,5 +1,7 @@
 package io.aerofleet.cloud.audit;
 
+import io.aerofleet.cloud.api.exception.ApiExceptionHandler.ForbiddenException;
+import io.aerofleet.cloud.security.TenantContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseEntity;
@@ -9,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -109,5 +112,22 @@ class AuditControllerTest {
         // detail/ip 为 null 时用空串兜底（前端不必再判空）
         assertThat(body.get("detail")).isEqualTo("");
         assertThat(body.get("ip")).isEqualTo("10.0.0.1");
+    }
+
+    @Test
+    @DisplayName("租户上下文不能借 ADMIN 角色读取全局审计日志或校验链")
+    void tenantScopeCannotReadGlobalAudit() {
+        AuditService service = serviceReturning(log());
+        TenantContext.setTenantId(7);
+        try {
+            assertThatThrownBy(() -> new AuditController(service).getLogs(null))
+                    .isInstanceOf(ForbiddenException.class);
+            assertThatThrownBy(() -> new AuditController(service).verify())
+                    .isInstanceOf(ForbiddenException.class);
+            verify(service, never()).findRecent(anyInt());
+            verify(service, never()).verifyChain();
+        } finally {
+            TenantContext.clear();
+        }
     }
 }

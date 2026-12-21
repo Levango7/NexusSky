@@ -54,7 +54,8 @@ class GripperActuatorWiringTest {
         try (VirtualDrone drone = new VirtualDrone(config);
              DatagramSocket gcs = new DatagramSocket()) {
             drone.start();
-            CommandLong cmd = new CommandLong(1, GCS_COMP,
+            // 命令发给自动驾驶仪组件（1）；GCS_COMP 是帧的 source component，不是收件人。
+            CommandLong cmd = new CommandLong(1, VirtualDrone.COMPONENT_ID,
                     MavEnums.MAV_CMD_NEXUS_GRIPPER_CONTROL, 0,
                     0.0f,         // subcmd = GRAB
                     1.0f,         // payloadId

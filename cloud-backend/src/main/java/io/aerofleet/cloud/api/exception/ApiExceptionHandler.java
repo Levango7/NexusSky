@@ -45,6 +45,13 @@ public class ApiExceptionHandler {
         }
     }
 
+    /** Authenticated role/scope is valid, but not sufficient for this global operation. */
+    public static class ForbiddenException extends RuntimeException {
+        public ForbiddenException(String message) {
+            super(message);
+        }
+    }
+
     @ExceptionHandler(NotFoundException.class)
     public ResponseEntity<Object> notFound(NotFoundException e) {
         return body(HttpStatus.NOT_FOUND, e.getMessage());
@@ -53,6 +60,11 @@ public class ApiExceptionHandler {
     @ExceptionHandler(BadRequestException.class)
     public ResponseEntity<Object> badRequest(BadRequestException e) {
         return body(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
+    @ExceptionHandler(ForbiddenException.class)
+    public ResponseEntity<Object> forbidden(ForbiddenException e) {
+        return body(HttpStatus.FORBIDDEN, e.getMessage());
     }
 
     @ExceptionHandler({HttpMessageNotReadableException.class,

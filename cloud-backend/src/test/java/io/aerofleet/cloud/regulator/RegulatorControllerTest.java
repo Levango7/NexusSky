@@ -1,6 +1,7 @@
 package io.aerofleet.cloud.regulator;
 
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
+import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.regulator.model.ActivationRequest;
 import io.aerofleet.cloud.regulator.model.ActivationResult;
 import io.aerofleet.cloud.regulator.model.CancellationRequest;
@@ -9,6 +10,7 @@ import io.aerofleet.cloud.regulator.model.ComplianceState;
 import io.aerofleet.cloud.regulator.model.VerifyRequest;
 import io.aerofleet.cloud.regulator.model.VerifyResult;
 import io.aerofleet.cloud.regulator.model.VerifyStatus;
+import io.aerofleet.cloud.security.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -452,5 +455,56 @@ class RegulatorControllerTest {
         ResponseEntity<Map<String, Object>> cancelResp = controller.cancel(
                 new CancellationRequest(1, "SN-001", "重复注销"));
         assertThat(cancelResp.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+    }
+
+    @Test
+    @DisplayName("租户上下文：不能对别家设备做 verify/activate/cancel，且不产生任何副作用")
+    void tenantScope_blocksForeignWrite() {
+        DeviceRegistry registry = new DeviceRegistry();
+        registry.provision(1, 7);
+        RegulatorController scoped = new RegulatorController(
+                sink, stateManager, telemetryReportService);
+        ReflectionTestUtils.setField(scoped, "deviceRegistry", registry);
+        TenantContext.setTenantId(8);
+        try {
+            assertThatThrownBy(() -> scoped.verify(new VerifyRequest(1, "SN-001", "CERT-001")))
+                    .isInstanceOf(NotFoundException.class);
+            assertThatThrownBy(() -> scoped.activate(
+                    new ActivationRequest(1, "SN-001", 0, 39.9, 116.3)))
+                    .isInstanceOf(NotFoundException.class);
+            assertThatThrownBy(() -> scoped.cancel(
+                    new CancellationRequest(1, "SN-001", "越权")))
+                    .isInstanceOf(NotFoundException.class);
+            verify(sink, never()).verifyRealNameStatus(any());
+            verify(sink, never()).reportActivation(any());
+            verify(sink, never()).reportCancellation(any());
+            assertThat(stateManager.get(1)).isNull();
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    @Test
+    @DisplayName("租户上下文：合规状态列表/详情只暴露本租户可见设备")
+    void tenantScope_filtersStatusListAndDetail() {
+        stateManager.transition(1, ComplianceState.UNVERIFIED);
+        stateManager.transition(2, ComplianceState.UNVERIFIED);
+        DeviceRegistry registry = new DeviceRegistry();
+        registry.provision(1, 7);
+        registry.provision(2, 8);
+        RegulatorController scoped = new RegulatorController(
+                sink, stateManager, telemetryReportService);
+        ReflectionTestUtils.setField(scoped, "deviceRegistry", registry);
+        TenantContext.setTenantId(7);
+        try {
+            List<Map<String, Object>> list = scoped.getAllStatus();
+            assertThat(list).hasSize(1);
+            assertThat(list.get(0).get("sysid")).isEqualTo(1);
+            assertThat(scoped.getStatus(1).get("sysid")).isEqualTo(1);
+            assertThatThrownBy(() -> scoped.getStatus(2))
+                    .isInstanceOf(NotFoundException.class);
+        } finally {
+            TenantContext.clear();
+        }
     }
 }

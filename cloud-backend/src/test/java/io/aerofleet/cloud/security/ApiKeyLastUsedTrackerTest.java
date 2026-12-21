@@ -3,6 +3,7 @@ package io.aerofleet.cloud.security;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
 import java.util.Map;
@@ -138,6 +139,26 @@ class ApiKeyLastUsedTrackerTest {
             assertThat(flusher.isDaemon())
                     .as("非守护 flush 线程会挂住测试 JVM 退出——守护属性不是装饰")
                     .isTrue();
+        } finally {
+            tracker.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("调度器实际走的是 safeFlush：安全刷写必须真的调 flush（删调用会静默丢周期刷库）")
+    void safeFlushActuallyFlushes() {
+        ApiKeyRepository repository = mock(ApiKeyRepository.class);
+        when(repository.updateLastUsedAt(anyString(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(1);
+        ApiKeyLastUsedTracker tracker = new ApiKeyLastUsedTracker(repository);
+        try {
+            tracker.record("nsk_1_aaaa");
+            // 调度周期是 30s，测试里直调私有 safeFlush，钉住「安全刷写路径真的会调 flush」
+            // ——删掉 flush() 调用的变异体只会静默 no-op，updateLastUsedAt 一次都不发。
+            ReflectionTestUtils.invokeMethod(tracker, "safeFlush");
+
+            verify(repository).updateLastUsedAt(org.mockito.ArgumentMatchers.eq("nsk_1_aaaa"),
+                    org.mockito.ArgumentMatchers.any());
         } finally {
             tracker.shutdown();
         }

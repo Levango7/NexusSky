@@ -118,6 +118,19 @@ public class RoleInterceptor implements HandlerInterceptor {
             return false;
         }
 
+        // API Key scopes 是在角色之上的进一步限制（2026-12-20）。JWT role 在场时沿用"JWT
+        // 优先"的来源口径，不让同请求里附带的 API Key 限制覆盖 JWT；纯 API Key 路径必须
+        // 同时通过 role 与 scope 两道门。
+        if (ApiKeyContext.isPresent() && extractRoleClaim(request, jwtDecoder) == null
+                && !ApiKeyScopes.allows(ApiKeyContext.getScopes(), request.getMethod(), request.getRequestURI())) {
+            log.warn("API Key scope 拒绝: keyId={}, scopes={}, method={}, path={}",
+                    ApiKeyContext.getKeyId(), ApiKeyContext.getScopes(),
+                    request.getMethod(), request.getRequestURI());
+            writeForbidden(response, "forbidden: API key scope does not allow "
+                    + request.getMethod() + " " + request.getRequestURI());
+            return false;
+        }
+
         return true;
     }
 

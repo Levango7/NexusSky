@@ -1,6 +1,7 @@
 package io.aerofleet.cloud.mission.common;
 
 import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.cloud.telemetry.PendingAcks;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -71,5 +72,16 @@ class DroneCommandServiceTest {
         assertThatThrownBy(() -> service.manualControl(99, 0, 0, 500, 0))
                 .isInstanceOf(DroneCommandService.CommandException.class)
                 .hasMessageContaining("99");
+
+        // sysid=0 的兼容语义是「本租户第一台在线机」；租户内没有在线机时，
+        // 不得回落到部署级默认 sysid（可能是别家的机）。2026-12-20 租户审计回归。
+        TenantContext.setTenantId(7);
+        try {
+            assertThatThrownBy(() -> service.manualControl(0, 0, 0, 500, 0))
+                    .isInstanceOf(DroneCommandService.CommandException.class)
+                    .hasMessageContaining("current tenant");
+        } finally {
+            TenantContext.clear();
+        }
     }
 }

@@ -54,6 +54,16 @@ deploy/docker/nginx.conf 模板），默认值保持 compose 行为不变。
 {{- printf "%s-secret" (include "nexussky.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
+{{/*
+Secret 的实际引用名：existingSecret 非空时全部 Secret 消费方（Deployment、备份/分区
+CronJob、内置 PG）都必须指向它。模板曾只在 Deployment 使用 existingSecret，其余三处
+仍引用本 chart 的 <fullname>-secret；existingSecret 模式下该 Secret 不会被渲染，
+结果是 Deployment 能起、备份 CronJob 和分区维护却因找不到 Secret 失败。
+*/}}
+{{- define "nexussky.secretName" -}}
+{{- default (include "nexussky.secretFullname" .) .Values.existingSecret -}}
+{{- end }}
+
 {{- define "nexussky.flightLogsFullname" -}}
 {{- printf "%s-flight-logs" (include "nexussky.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}

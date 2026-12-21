@@ -93,6 +93,20 @@ def check(root):
         elif re.search(r"trivy-action@(master|main|v\d+)(?![\d.])", wtext):
             problems.append(f"{WORKFLOW} 的 trivy-action 用了浮动 ref —— "
                             "上游当天合进什么，本仓当天就换成了什么")
+        # tag 是 v1.2.3，而 set-release-version.py 只接受 1.2.3（见该脚本的格式校验）。
+        # 把 github.ref_name 原样塞进 TAG_VERSION 会让发布第一步必败——2026-12-20 复核
+        # 实测到这一条，故在配置门禁里钉住「先去 v 再调用」。
+        if re.search(r"TAG_VERSION:\s*\$\{\{\s*github\.ref_name\s*\}\}", wtext):
+            problems.append(f"{WORKFLOW} 把带 v 前缀的 github.ref_name 直接当 TAG_VERSION"
+                            " ⇒ set-release-version.py 会以版本号格式不合法退出")
+        if not re.search(r'TAG_VERSION="?\$\{TAG#v\}"?', wtext):
+            problems.append(f"{WORKFLOW} 没有在调用 set-release-version.py 前执行 "
+                            "TAG_VERSION=\"${TAG#v}\"（去掉 tag 的 v 前缀）")
+        # 2026-12-20 复核：tag 推送会同时拉起 CI 与 release；只有等待同一 SHA 的 CI
+        # 至少一条 success 才能发布，否则 CI 仍可能红着而 SDK 已不可撤回地发布出去。
+        if "needs: verify-ci" not in wtext or "actions/workflows/ci.yml/runs" not in wtext:
+            problems.append(f"{WORKFLOW} 没有等待同 SHA 的 CI 成功后发布"
+                            "（缺 verify-ci job / needs: verify-ci / ci.yml runs API 轮询）")
 
     if problems:
         print("发布配置不齐备：", file=sys.stderr)
@@ -125,7 +139,12 @@ def self_test():
         with open(os.path.join(root, SDK_POM), "w", encoding="utf-8") as fh:
             fh.write("<project>" + good_profile + "</project>")
         with open(os.path.join(root, WORKFLOW), "w", encoding="utf-8") as fh:
-            fh.write("jobs:\n  r:\n    steps:\n"
+            fh.write("jobs:\n"
+                     "  verify-ci:\n    steps:\n"
+                     "      - run: gh api repos/x/actions/workflows/ci.yml/runs\n"
+                     "  r:\n    needs: verify-ci\n    steps:\n"
+                     "      - run: |\n"
+                     "          TAG_VERSION=\"${TAG#v}\"\n"
                      "      - run: python3 scripts/check-release-version.py --tag v1\n"
                      "      - uses: aquasecurity/trivy-action@v0.36.0\n")
         with open(os.path.join(root, VERSION_SCRIPT), "w", encoding="utf-8") as fh:
@@ -158,6 +177,16 @@ def self_test():
                      "      - run: python3 scripts/check-release-version.py --tag v1\n"
                      "      - uses: aquasecurity/trivy-action@master\n")
         assert check(root) == 1, "浮动 ref 必须拦下"
+
+        # 带 v 的 tag 原样传给 set-release-version：发布第一步必败，必须拦下
+        with open(os.path.join(root, WORKFLOW), "w", encoding="utf-8") as fh:
+            fh.write("jobs:\n  r:\n    env:\n"
+                     "      TAG_VERSION: ${{ github.ref_name }}\n"
+                     "    steps:\n"
+                     "      - run: TAG_VERSION=\"${TAG#v}\"\n"
+                     "      - run: python3 scripts/check-release-version.py --tag v1\n"
+                     "      - uses: aquasecurity/trivy-action@v0.36.0\n")
+        assert check(root) == 1, "把带 v 的 tag 原样当版本必须拦下"
 
     print("self-check OK")
     return 0

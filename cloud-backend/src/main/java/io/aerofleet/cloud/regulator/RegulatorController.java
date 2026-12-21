@@ -1,6 +1,7 @@
 package io.aerofleet.cloud.regulator;
 
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
+import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.regulator.model.ActivationRequest;
 import io.aerofleet.cloud.regulator.model.ActivationResult;
 import io.aerofleet.cloud.regulator.model.CancellationRequest;
@@ -12,10 +13,12 @@ import io.aerofleet.cloud.regulator.model.VerifyResult;
 import io.aerofleet.cloud.regulator.model.VerifyStatus;
 import io.aerofleet.cloud.security.RequireRole;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.security.TenantContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -56,6 +59,13 @@ public class RegulatorController {
     private final RegulatorReportSink sink;
     private final ComplianceStateManager stateManager;
     private final TelemetryReportService telemetryReportService;
+    /**
+     * 可选：部分切片测试（NoopReportSinkProfileTest）只装配 regulator 相关 bean，不提供
+     * DeviceRegistry。生产完整上下文有该 bean，此时按租户可见性守卫；缺失时非全局上下文
+     * 会 fail-closed（见 requireVisible）。
+     */
+    @Autowired(required = false)
+    private DeviceRegistry deviceRegistry;
 
     public RegulatorController(RegulatorReportSink sink,
                                ComplianceStateManager stateManager,
@@ -78,6 +88,7 @@ public class RegulatorController {
     @RequireRole(Role.OPERATOR)
     @Operation(summary = "实名验证", description = "向监管平台发起无人机实名登记状态验证")
     public ResponseEntity<Map<String, Object>> verify(@RequestBody VerifyRequest request) {
+        requireVisible(request.sysid());
         // 已 CANCELLED 的无人机拒绝所有监管操作
         ComplianceStatus existing = stateManager.get(request.sysid());
         if (existing != null && existing.status() == ComplianceState.CANCELLED) {
@@ -128,6 +139,7 @@ public class RegulatorController {
     @RequireRole(Role.OPERATOR)
     @Operation(summary = "激活上报", description = "向监管平台上报无人机激活信息")
     public ResponseEntity<Map<String, Object>> activate(@RequestBody ActivationRequest request) {
+        requireVisible(request.sysid());
         // 已 CANCELLED 的无人机拒绝所有监管操作
         ComplianceStatus existing = stateManager.get(request.sysid());
         if (existing != null && existing.status() == ComplianceState.CANCELLED) {
@@ -186,6 +198,7 @@ public class RegulatorController {
     @RequireRole(Role.OPERATOR)
     @Operation(summary = "注销上报", description = "向监管平台上报无人机注销信息")
     public ResponseEntity<Map<String, Object>> cancel(@RequestBody CancellationRequest request) {
+        requireVisible(request.sysid());
         // 已 CANCELLED 的无人机拒绝所有监管操作
         ComplianceStatus existing = stateManager.get(request.sysid());
         if (existing != null && existing.status() == ComplianceState.CANCELLED) {
@@ -237,6 +250,7 @@ public class RegulatorController {
     @GetMapping("/status/{sysid}")
     @Operation(summary = "合规状态详情", description = "查询单架无人机的合规状态详情")
     public Map<String, Object> getStatus(@PathVariable int sysid) {
+        requireVisible(sysid);
         ComplianceStatus status = stateManager.get(sysid);
         if (status == null) {
             throw new NotFoundException("sysid=" + sysid + " 合规状态记录不存在");
@@ -257,12 +271,33 @@ public class RegulatorController {
         List<ComplianceStatus> all = stateManager.getAll();
         List<Map<String, Object>> result = new ArrayList<>(all.size());
         for (ComplianceStatus status : all) {
+            if (!isVisibleToCurrentScope(status.sysid())) {
+                continue;
+            }
             result.add(toStatusMap(status));
         }
         return result;
     }
 
     // --- 私有辅助方法 ---
+
+    /**
+     * 租户上下文下按设备归属校验监管记录：sysid 不是自动可访问的全局键。
+     * 全局管理员/无请求上下文沿用原行为；租户看不到的 sysid 用与"不存在"相同的 404，
+     * 不泄露它是否存在或其合规状态。注册表缺失时按 fail-closed 处理。
+     */
+    private boolean isVisibleToCurrentScope(int sysid) {
+        if (TenantContext.isGlobalScope()) {
+            return true;
+        }
+        return deviceRegistry != null && deviceRegistry.get(sysid) != null;
+    }
+
+    private void requireVisible(int sysid) {
+        if (!isVisibleToCurrentScope(sysid)) {
+            throw new NotFoundException("sysid=" + sysid + " 合规状态记录不存在");
+        }
+    }
 
     /**
      * 构建 409 Conflict 响应。

@@ -1228,16 +1228,16 @@ curl -H "Authorization: Bearer <token>" \
 
 | 方法 | 路径 | 说明 | 请求体 | 响应 |
 |------|------|------|--------|------|
-| POST | `/login` | 用户登录，返回 JWT 令牌 | {username,password} | 200 {token,expiresIn,username} / 400 / 401 / 429 |
+| POST | `/login` | 用户登录，返回 JWT 令牌 | {username,password} | 200 {token,expiresIn,username,role,tenantId} / 400 / 401 / 429 |
 | POST | `/stream-token` | 签发 SSE 流令牌（EventSource 无头通道） | -（认证头携带） | 200 {token,expiresIn:60} / 403（无角色）/ 503（容量满） |
-| POST | `/refresh` | 刷新令牌 | - | 200 {token,expiresIn} / 401 |
+| POST | `/refresh` | 刷新令牌 | - | 200 {token,expiresIn,role,tenantId} / 401 |
 
 #### 端点详情
 
 **POST /api/v1/auth/login**
 - 请求体: `{username:String, password:String}`
 - 频率限制: 每 IP 每分钟最多 10 次尝试，超限返回 429
-- 响应: 200 - `{token:String, expiresIn:long, username:String}`；400 - 缺少用户名/密码；401 - 凭据无效；429 - 频率超限
+- 响应: 200 - `{token:String, expiresIn:long, username:String, role:String, tenantId:Integer|null}`；400 - 缺少用户名/密码；401 - 凭据无效；429 - 频率超限
 
 **POST /api/v1/auth/stream-token**（需任何已认证角色：JWT / API Key 均可签发，流令牌本身不可再签）
 - 请求头: `Authorization: Bearer <JWT>` 或 `X-API-Key: <key>`
@@ -1251,7 +1251,7 @@ curl -H "Authorization: Bearer <token>" \
 
 **POST /api/v1/auth/refresh**
 - 请求头: `Authorization: Bearer <token>`
-- 响应: 200 - `{token:String, expiresIn:long}`；401 - 令牌缺失/无效/过期
+- 响应: 200 - `{token:String, expiresIn:long, role:String, tenantId:Integer|null}`；401 - 令牌缺失/无效/过期
 
 **curl 示例**:
 ```bash
@@ -2264,6 +2264,12 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/js
 - 响应: 201 - `{keyId, apiKey:"nsk_<64hex>", maskedKey:"nsk_****<last4>", name, scopes, role, sysid?, createdAt, expiresAt, warning:"This is the only time the full API Key will be shown."}`
 - 设备 Key（带 `sysid`）: 设备须已登记（404）且已归属租户（400 fail-closed）；
   `role` 固定 `OPERATOR`、`tenantId` 取自设备行、租户级非 ADMIN 签发者仅限本租户设备（403）
+- `scopes`（2026-12-20 起）是 role 之上的能力限制：空/`[]`/`*` 为历史 role-only；
+  `read`、`write`、`drone:read`、`drone:write`、`drones:read`、`drones:write`、`mission:write`、
+  `ingest` 为已知值，未知 scope 签发返回 400（已存在的未知 scope key 授权时 403 fail-closed）。
+  `ingest` 只允许四条摄取腿 POST（`edge/results`、`loRa/alarm`、`offline-alarm/batch-upload|flush`、`alarms/events`）
+- 设备 Key 的 `sysid` 绑定在设备可见性（`DeviceRegistry.get/all`）强制执行：只能看到绑定机；
+  这是叠加在 role + scopes 之上的约束，不是替代
 - 安全设计: 数据库只存储 SHA-256 哈希，明文 API Key 仅在创建时返回一次
 
 **POST /api/v1/auth/api-key/{keyId}/rotate**

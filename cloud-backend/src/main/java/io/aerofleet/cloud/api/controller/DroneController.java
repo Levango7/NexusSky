@@ -131,6 +131,9 @@ public class DroneController {
     @RequireRole(Role.OPERATOR)
     public Map<String, Object> joystick(@PathVariable("sysid") int sysid,
                                         @RequestBody JsonNode body) {
+        // 与同控制器其他命令端点一致：先做设备可见性/存在性校验（租户上下文下不可见即 404），
+        // 不让 joystick 绕过其它命令共享的 require() 口径。
+        require(sysid);
         int x = body.path("x").asInt(0);
         int y = body.path("y").asInt(0);
         int z = body.path("z").asInt(500);

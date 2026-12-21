@@ -353,13 +353,13 @@ bash scripts/backup/pg-backup.sh
 
 ```bash
 helm upgrade nexussky deploy/helm/nexussky -f my-values.yaml \
-  --set database.builtin.enabled=true --set database.backup.enabled=true
+  --set database.builtin.enabled=true
 kubectl -n nexussky get cronjob <release>-pg-backup
 # 需要立即补一份时手动触发（会自动带上 CronJob 的凭据与卷）：
 kubectl -n nexussky create job --from=cronjob/<release>-pg-backup pg-backup-manual-$(date +%s)
 ```
 
-`database.backup` 出厂 `enabled=false`；用外部 PG / 云数据库 / Operator 时保持关闭，备份交给那层平台。
+`database.backup` 出厂 `enabled=true`，但仅当 `database.builtin.enabled=true` 才渲染；用外部 PG / 云数据库 / Operator 时 `builtin.enabled=false`，备份交给那层平台。内置 PG 若要关闭备份必须显式 `--set database.backup.enabled=false`。
 
 **flight_log 月度分区自动创建（`database.partitioning`）**：切到分区表之后必须开启，
 否则漏建月份会让当月写入**全部失败**（`ERROR: no partition of relation "flight_log" found for row`），
@@ -404,6 +404,6 @@ flyway -url="jdbc:postgresql://<host>:5432/aerofleet_restore" \
 ```
 
 **演练要求**：每季度至少一次真实恢复演练——取生产备份恢复到新库，跑完上面三项核对，
-并记录 **RTO**（从决定恢复到服务可用的耗时，当前目标 < 1h）与 **RPO**（最近一次备份到故障
-之间的数据丢失窗口，当前口径为每日备份 ⇒ RPO ≈ 24h）。记录归档到运维台账；连续两个季度
+并记录 **RTO**（目标 < 1h，**不是已实测承诺**）与 **RPO**（每日备份口径 ⇒ ≈24h；只适用于
+确实开启备份的内置 PG 或由外部平台保证的备份）。记录归档到运维台账；连续两个季度
 未演练视为备份不可信（未验证的备份等于没有备份）。

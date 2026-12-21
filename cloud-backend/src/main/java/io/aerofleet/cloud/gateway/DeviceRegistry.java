@@ -1,6 +1,7 @@
 package io.aerofleet.cloud.gateway;
 
 import io.aerofleet.cloud.security.TenantContext;
+import io.aerofleet.cloud.security.ApiKeyContext;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -467,6 +468,12 @@ public class DeviceRegistry { // MUTANT
      * created on the receive thread, where there is no request context.
      */
     private boolean isVisibleTo(DroneSnapshot snapshot) {
+        // 设备 Key（X-API-Key 带 sysid）是一台设备的凭据，不是整租户的 OPERATOR 令牌：
+        // 即使同租户的其它设备也不能通过它的可见性判定。普通 API Key 的 sysid 为 null，不受影响。
+        Integer boundSysid = ApiKeyContext.getSysid();
+        if (boundSysid != null && !boundSysid.equals(snapshot.sysid)) {
+            return false;
+        }
         Integer tenantId = TenantContext.getEffectiveTenantId();
         return tenantId == null || tenantId.equals(snapshot.tenantId);
     }

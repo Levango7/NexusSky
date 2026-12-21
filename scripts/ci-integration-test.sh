@@ -207,6 +207,7 @@ start_pass_c() { # <日志文件> —— 同一 prod/PG 配置用于首次启动
         --logging.level.org.flywaydb=INFO \
         --aerofleet.flightlog.persist-to-db=true \
         --aerofleet.mission.persist=true \
+        --aerofleet.security.bootstrap-admin-tenant-id=0 \
         --aerofleet.security.bootstrap-admin-username="$CI_USER" \
         --aerofleet.security.bootstrap-admin-password="$CI_PASSWORD"
 }
@@ -697,9 +698,9 @@ echo "   --- Pass C 断言 7：活体设备经 ADMIN 登记穿过白名单，遥
 # 之后自行持续推 GLOBAL_POSITION_INT —— 不需要任何 ARM/起飞触发命令（实测 1 行/秒/机）。
 if [ -n "$TOKEN_C" ]; then
     # 必须带 tenantId：flight_log 的行按"设备归属"盖租户戳（FlightLogService.tenantForWrite →
-    # DeviceRegistry.tenantOf），而未归属设备的行任何具体租户都读不到。Pass C 的引导 ADMIN 的
-    # JWT 里带 tenant_id=1（AdminBootstrapRunner 默认租户，V6 种子 tenant id=1 code=default），
-    # 所以登记成租户 1，整条链路才是租户自洽的 —— 只登记不带归属会得到"写进去了但谁都看不见"。
+    # DeviceRegistry.tenantOf），而未归属设备的行任何具体租户都读不到。Pass C 的引导 ADMIN
+    # 用 tenant-id=0 启动（全局管理员，审计链校验只允许全局 ADMIN），这里显式把设备登记给
+    # 租户 1，整条链路才是租户自洽的 —— 只登记不带归属会得到"写进去了但谁都看不见"。
     PROVISION_RAW=$(curl -sS -w $'\n%{http_code}' -X POST \
         -H "Authorization: Bearer ${TOKEN_C}" \
         -H "Content-Type: application/json" -d '{"tenantId":1}' \

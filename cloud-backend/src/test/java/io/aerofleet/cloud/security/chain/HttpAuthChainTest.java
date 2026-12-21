@@ -4,6 +4,7 @@ import io.aerofleet.cloud.alarm.AlarmEvent;
 import io.aerofleet.cloud.alarm.AlarmEventStore;
 import io.aerofleet.cloud.delivery2.DeliveryTask2;
 import io.aerofleet.cloud.delivery2.DeliveryTask2Repository;
+import io.aerofleet.cloud.edge.EdgeCoordinationService;
 import io.aerofleet.cloud.flightlog.FlightLogEntity;
 import io.aerofleet.cloud.flightlog.FlightLogRepository;
 import io.aerofleet.cloud.mapping.MappingTask;
@@ -13,6 +14,7 @@ import io.aerofleet.cloud.orch.enums.PlanStatus;
 import io.aerofleet.cloud.orch.repository.OrchestrationPlanRepository;
 import io.aerofleet.cloud.security.JwtTokenProvider;
 import io.aerofleet.cloud.security.Role;
+import io.aerofleet.cloud.twin.DigitalTwinService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -101,6 +103,12 @@ class HttpAuthChainTest {
 
     @Autowired
     private MappingTaskRepository mappingRepository;
+
+    @Autowired
+    private EdgeCoordinationService edgeService;
+
+    @Autowired
+    private DigitalTwinService twinService;
 
     private String bearerA;
     private String bearerB;
@@ -545,5 +553,65 @@ class HttpAuthChainTest {
         mvc.perform(get("/api/v1/video-fusion/recording").header("Authorization", bearerA))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.count").value(0));
+    }
+
+    @Test
+    @DisplayName("链级：租户 ADMIN 读审计/轮换全局签名密钥仍 403，全局 ADMIN 可读")
+    void tenantAdminCannotUseGlobalAdminSurfaces() throws Exception {
+        String tenantAdmin = "Bearer " + tokens.generateToken("chain-tenant-admin",
+                Role.ADMIN, TENANT_A, Duration.ofMinutes(10));
+        String globalAdmin = "Bearer " + tokens.generateToken("chain-global-admin",
+                Role.ADMIN, null, Duration.ofMinutes(10));
+
+        mvc.perform(get("/api/v1/audit/logs").header("Authorization", tenantAdmin))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/audit/logs").header("Authorization", globalAdmin))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/mavlink/signing/keys/1/rotate")
+                        .header("Authorization", tenantAdmin)
+                        .contentType("application/json")
+                        .content("{\"key\":\"chain-noop\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("链级：regulator 写/详情与 edge/twin 读按设备租户隔离（正交正向对照）")
+    void tenantScopedServicesRejectCrossTenantDeviceAccess() throws Exception {
+        int owned = 7201;
+        int foreign = 7202;
+        registry.registerIfAbsent(owned);
+        registry.assignTenant(owned, TENANT_A);
+        registry.registerIfAbsent(foreign);
+        registry.assignTenant(foreign, TENANT_B);
+        edgeService.submitResult(owned, "chain-edge-owned", "detection",
+                java.util.Map.of("confidence", 0.9));
+        twinService.syncTwin(owned, 30.0, 120.0, 50.0, 90.0, 10.0, 80.0);
+
+        mvc.perform(post("/api/v1/regulator/verify")
+                        .header("Authorization", bearerB)
+                        .contentType("application/json")
+                        .content("{\"sysid\":" + owned
+                                + ",\"productSerialNo\":\"SN\",\"realNameCertNo\":\"CERT\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/regulator/status/" + owned)
+                        .header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+
+        mvc.perform(get("/api/v1/edge/fusion/" + owned).header("Authorization", bearerB))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/edge/tasks").header("Authorization", bearerB))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['" + owned + "']").doesNotExist());
+        mvc.perform(get("/api/v1/twin/state").header("Authorization", bearerB))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.sysid==" + owned + ")]").isEmpty());
+
+        // 正向对照：A 看得到自己的 edge 结果与孪生态，排除"过滤恒 404/恒空"的假绿。
+        mvc.perform(get("/api/v1/edge/fusion/" + owned).header("Authorization", bearerA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].taskId").value("chain-edge-owned"));
+        mvc.perform(get("/api/v1/twin/state/" + owned).header("Authorization", bearerA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sysid").value(owned));
     }
 }

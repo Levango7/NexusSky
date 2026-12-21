@@ -59,9 +59,10 @@ spec:
         fsGroup: 1001
       containers:
         - name: cloud-backend
-          # 镜像：默认用 ghcr 上 CI 实际产出的 latest（实测 `ghcr.io/levango7/nexussky/cloud-backend` 有 latest、没有 0.1.0）。
-          # 需要可回滚（sha-<short> 目标）时，改用 CI 产物：`sha-<short>`——见 docs/rollback-runbook.md §0③ 与 README。
-          image: ghcr.io/levango7/nexussky/cloud-backend:latest
+          # 2026-12-20 复核：不可变 digest（当时 GHCR latest 的 manifest digest），不再用
+          # :latest + IfNotPresent 的组合——否则节点会长期用缓存旧镜像，rollout 不可复现/不可回滚。
+          # 升级时由 CI/发布流程显式改这里的 digest（可用 `docker buildx imagetools inspect` 查）。
+          image: ghcr.io/levango7/nexussky/cloud-backend@sha256:d4d1653a99f8166832660065c9ad39a17ce51121c8b529f71fa6168794286ab4
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true

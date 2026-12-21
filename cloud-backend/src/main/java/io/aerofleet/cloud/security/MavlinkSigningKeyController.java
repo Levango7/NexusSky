@@ -103,6 +103,11 @@ public class MavlinkSigningKeyController {
     @GetMapping("/keys")
     @RequireRole(Role.OBSERVER)
     public ResponseEntity<Map<String, Object>> listKeys() {
+        ResponseEntity<Map<String, Object>> denied =
+                requireGlobalScope("list MAVLink signing keys");
+        if (denied != null) {
+            return denied;
+        }
         Map<String, Object> resp = new LinkedHashMap<>();
         boolean enabled = signatureConfig != null && signatureConfig.isEnabled()
                 && signingKeyManager != null;
@@ -142,6 +147,11 @@ public class MavlinkSigningKeyController {
     public ResponseEntity<Map<String, Object>> rotateKey(@PathVariable int sysid,
                                                          @RequestBody(required = false)
                                                          Map<String, Object> body) {
+        ResponseEntity<Map<String, Object>> denied =
+                requireGlobalScope("rotate MAVLink signing key");
+        if (denied != null) {
+            return denied;
+        }
         if (signatureConfig == null || signingKeyManager == null
                 || !signatureConfig.isEnabled()) {
             return errorResponse(HttpStatus.SERVICE_UNAVAILABLE,
@@ -243,6 +253,11 @@ public class MavlinkSigningKeyController {
     @GetMapping("/provisioning")
     @RequireRole(Role.ADMIN)
     public ResponseEntity<Map<String, Object>> provisioningSheet() {
+        ResponseEntity<Map<String, Object>> denied =
+                requireGlobalScope("read MAVLink signing provisioning ledger");
+        if (denied != null) {
+            return denied;
+        }
         Map<Integer, SigningKeyManager.KeyEntry> keystore = keystoreEntries();
         Map<Integer, String> issued = deviceRegistry == null
                 ? Map.of() : deviceRegistry.signingKeyFingerprintSnapshot();
@@ -303,5 +318,18 @@ public class MavlinkSigningKeyController {
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("error", message);
         return ResponseEntity.status(status).body(resp);
+    }
+
+    /**
+     * 签名密钥/keystore 是部署级全局资源，没有按租户隔离的维度。租户 ADMIN 的
+     * Administrator 角色不能自动升级为全局特权：非全局上下文一律 403，读写一致。
+     */
+    private ResponseEntity<Map<String, Object>> requireGlobalScope(String operation) {
+        if (TenantContext.isGlobalScope()) {
+            return null;
+        }
+        return errorResponse(HttpStatus.FORBIDDEN,
+                "global ADMIN required to " + operation
+                        + " (signing key material is deployment-global, not tenant-scoped)");
     }
 }

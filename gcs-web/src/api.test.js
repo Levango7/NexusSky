@@ -34,6 +34,11 @@ describe('token 会话管理', () => {
     api.setAuthToken('aa.bb.cc')
     expect(api.getAuthToken()).toBe('aa.bb.cc')
     expect(api.isAuthenticated()).toBe(true)
+    api.setAuthToken('aa.bb.cc', 120)
+    expect(Number(sessionStorage.getItem('nexus_auth_expires_at'))).toBeGreaterThan(Date.now())
+    // 不带 expiresIn 的旧式调用（测试/外部调用）必须清掉上一份过期时刻，不能沿用
+    api.setAuthToken('aa.bb.cc')
+    expect(sessionStorage.getItem('nexus_auth_expires_at')).toBeNull()
   })
 
   it('clearAuthToken 后回到未认证态', () => {

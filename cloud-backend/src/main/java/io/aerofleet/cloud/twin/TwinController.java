@@ -1,7 +1,10 @@
 package io.aerofleet.cloud.twin;
 
+import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.gateway.MavlinkMessageEvent;
+import io.aerofleet.cloud.security.TenantContext;
 import io.aerofleet.mavlink.messages.PredictionResultMsg;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.web.bind.annotation.*;
 import java.util.*;
@@ -18,6 +21,9 @@ public class TwinController {
     private final TwinComparisonService comparisonService;
     private final ApplicationEventPublisher eventPublisher;
 
+    @Autowired(required = false)
+    private DeviceRegistry deviceRegistry;
+
     public TwinController(DigitalTwinService twinService, PredictionService predictionService,
                           TwinComparisonService comparisonService,
                           ApplicationEventPublisher eventPublisher) {
@@ -28,16 +34,22 @@ public class TwinController {
     }
 
     @GetMapping("/state")
-    public Collection<TwinState> allStates() { return twinService.getAllTwins(); }
+    public Collection<TwinState> allStates() {
+        Collection<TwinState> all = twinService.getAllTwins();
+        if (TenantContext.isGlobalScope()) {
+            return all;
+        }
+        return all.stream().filter(t -> isVisibleToCurrentScope(t.sysid)).toList();
+    }
 
     @GetMapping("/state/{sysid}")
-    public TwinState droneState(@PathVariable int sysid) { return twinService.getTwin(sysid); }
+    public TwinState droneState(@PathVariable int sysid) { return visibleTwin(sysid); }
 
     @GetMapping("/predict/{sysid}")
     public PredictionResult predict(@PathVariable int sysid,
                                     @RequestParam(defaultValue = "30") int horizon,
                                     @RequestParam(defaultValue = "false") boolean filtered) {
-        TwinState s = twinService.getTwin(sysid);
+        TwinState s = visibleTwin(sysid);
         if (s == null) return new PredictionResult(sysid, Collections.emptyList(), horizon, 0);
         PredictionResult result = filtered
                 ? toPredictionResult(predictionService.predictWithKalmanFiltered(sysid, horizon))
@@ -85,7 +97,7 @@ public class TwinController {
 
     @GetMapping("/compare/{sysid}")
     public ComparisonResult compare(@PathVariable int sysid) {
-        TwinState actual = twinService.getTwin(sysid);
+        TwinState actual = visibleTwin(sysid);
         if (actual == null) return new ComparisonResult(sysid, 0, 0, 0);
         // 虚实对比：actual 为最新遥测实测态，predicted 为基于当前状态前向预测 1 秒的模型预测态。
         // 理想实现应对比"t-1 时刻对 t 的预测"与"t 时刻实测"，但 DigitalTwinService 未持久化历史预测，
@@ -103,5 +115,23 @@ public class TwinController {
                     actual.syncTimestamp, 0.0);
         }
         return comparisonService.compare(actual, predicted);
+    }
+
+    /**
+     * twin state/predict/compare 是全局内存表；与 Edge 同口径，租户上下文只能看到
+     * 设备注册表里本租户可见的 sysid，全局管理员保持原有行为。
+     */
+    private boolean isVisibleToCurrentScope(int sysid) {
+        if (TenantContext.isGlobalScope()) {
+            return true;
+        }
+        return deviceRegistry != null && deviceRegistry.get(sysid) != null;
+    }
+
+    private TwinState visibleTwin(int sysid) {
+        if (!isVisibleToCurrentScope(sysid)) {
+            return null;
+        }
+        return twinService.getTwin(sysid);
     }
 }

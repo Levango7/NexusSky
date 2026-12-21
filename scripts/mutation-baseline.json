@@ -1,12 +1,12 @@
 {
   "scope": "io.aerofleet.cloud.security.*",
   "tool": "pitest 1.15.0 (mvn -pl cloud-backend -Pmutation pitest:mutationCoverage)",
-  "measuredAt": "2026-12-19",
+  "measuredAt": "2026-12-21",
   "note": "变异分数是**棘轮**：只能涨不能跌。基线取实测值**向下取整到 2 位小数**（留 0.3pp 的运行间抖动余量），所以 CI 上测出 0.954x 也算通过；真回退（掉几个百分点）会红。改基线必须手改本文件（会在 PR diff 里显形）。 **2026-10-23 订正**：testStrength 改用 PIT 自己的口径 killed/(killed+survived)；旧实现 (killed+noCoverage)/total 会把未覆盖算成强度。 **2026-10-24 第五轮**：security 包 102 个存活变异体逐条分诊收口（净增 52 个新用例 + A/B 42/42），27 条定性无害留档 docs/mutation-testing.md 第五轮。 **2026-10-25 记账修正**：本轮记账原写 total=767/killed=649/survived=27（强度 0.96），但 CI 与本地各跑一次都得到 **791/667/33**（强度 0.9529）——767 无法复现，且 #147 并未改动 security 生产代码，最可能是取数时用了改动前的旧报告。按实测重记：分数 667/(791-89)=0.9501→0.95（与旧值持平），强度 667/(667+33)=0.9529→0.95（旧值 0.96 是拿 767 的口径算的，属于记账错误而非测试退步）。棘轮相对 master 的 0.84/0.84 仍是净提升。 **2026-12-19 第六轮**：#432/#434/#435 向 security 包新增 82 个变异体（total 791→873），首轮实测 0.9473 触发棘轮；给 AdminBootstrapRunner 补 3 个断言方向（tenant-id>0 原样写入 + 日志「全局管理员」标注的有/无双向断言）后 killed 701→704、survived 37→34，分数 0.9473→0.9514。rebase 到 #436 后 noCoverage 133→132（一个原未覆盖变异体进入覆盖但存活，定性无害留档 docs/mutation-testing.md 第六轮补记），终值 873/704/35/132，分数 0.9501、强度 0.9526（本地 PIT 实测，PIT_RC=0）。 **2026-12-19 rebase #437 后复测**：#437 新增的 ApiKeyLastUsedTracker 相关测试恰好覆盖 safeFlush L90 路径并杀掉第六轮补记留档的那个变异体，survived 35→34（留档条目作废），终值 873/704/34/133，分数 0.9514、强度 0.9539（另一变异体失去覆盖，noCoverage 132→133）。",
-  "total": 873,
-  "killed": 704,
-  "survived": 34,
-  "noCoverage": 133,
+  "total": 941,
+  "killed": 767,
+  "survived": 38,
+  "noCoverage": 134,
   "timedOut": 2,
   "runError": 0,
   "mutationScore": 0.95,
@@ -17,5 +17,7 @@
     "noCoverage": 111,
     "mutationScore": 0.8201,
     "testStrength": 0.82
-  }
+  },
+  "noteRound7": "2026-12-21 第七轮（复核 P0 安全改动）：security 包新增 ApiKeyScopes 与 RoleInterceptor 的 scope 门，变异体 873→939（+66）；首轮 CI 实测 762 killed / 40 survived，分数 0.9478 < 棘轮 0.95。收口两条：RoleInterceptor.preHandle 的 scope 拒绝**返回值**改直调断言（MockMvc 因 403 已 committed 看不见返回值翻转）；ApiKeyScopes 摄取腿尾部斜杠归一化补断言。本地 PIT 复测 939 total / 767 killed / 36 survived / 134 noCoverage / 2 timedOut，分数 0.9527、强度 0.955，棘轮通过。新增代码剩余存活变异体逐条定性为等价变异体（normalizePath 条件边界、parse 空集替换、resolveRole null/空串同路），不做佯装断言，留档 docs/mutation-testing.md 第七轮。基线维持 0.95/0.95。",
+  "noteRound7b": "2026-12-21 第七轮 b（rebase 到 #445 后复测）：#445 审计修复改了 AuthController（security 包），变异体 939→941（+2）。首轮复测 941/766 killed/39 survived，分数 0.9492 < 0.95 触发棘轮；新增变异体是 ApiKeyLastUsedTracker.safeFlush L90「删除 flush() 调用」（历史上 PIT 翻面过一次，第六轮留档曾作废）。给 ApiKeyLastUsedTrackerTest 补一个 safeFlush 实际会调 flush 的用例（safeFlushActuallyFlushes）：直调私有 safeFlush 后 verify updateLastUsedAt 被调用——删调用即静默 no-op，该断言能区分。复测 941/767 killed/38 survived/134 noCoverage，分数 0.9504、强度 0.9528，棘轮通过。基线维持 0.95/0.95。"
 }

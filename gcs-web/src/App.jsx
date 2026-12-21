@@ -110,7 +110,8 @@ function PanelWrapper({ children }) {
 // 距离与时长格式化：见 utils/geo
 
 export default function App() {
-  // 认证状态
+  // 认证门先于所有数据 hooks：未登录时不挂载 useDrones/useWebSocket，
+  // 否则登录页也会启动 2s 轮询、WS 退避和 401 事件，登录成功前白等一轮重连。
   const { authed, authError, handleLoginSuccess, handleLogout } = useAuth()
 
   // 未认证时只挂登录面板。工作台整棵子树（useDrones 轮询、useWebSocket 连接、各面板）

@@ -1,5 +1,39 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(authz): 租户/设备授权守卫（签名 / 监管 / 审计 / 边缘 / 孪生）与发布 CI 门控
+
+2026-12-20 复核 P0 第二批次（分支已 rebase 到 `origin/master` `85ae7dd4`，含 #442/#443；2026-12-21 再 rebase 到 `3735f875`，含 #444、#445、#447 与 #449）。
+
+- **签名管理面**：`MavlinkSigningKeyController` 的 list / rotate / provisioning 对任何非全局上下文返回 403；租户 ADMIN 的 Administrator 角色不再等于部署级签名密钥特权。
+- **监管**：`RegulatorController` 注入 `DeviceRegistry`；verify/activate/cancel/status 详情先按租户可见性校验（外租户 404），状态列表按可见设备过滤；不会为不可见 sysid 创建合规记录或调用上报。
+- **审计**：`AuditController` 的 `/logs` 与 `/verify` 在非全局上下文（包括租户 ADMIN）返回 403（新增 `ApiExceptionHandler.ForbiddenException` 统一 403 体）；`audit_log` 仍无 `tenant_id`，尚未做行级租户拆分。
+- **Edge / Twin**：`EdgeCoordinationController` 的 submit/all/fusion 与 `TwinController` 的 state/predict/compare 读写都按 `DeviceRegistry` 的租户可见性过滤；外租户读 404/空、写 404。未做持久化层隔离。
+- **设备 Key sysid + API Key scopes**：`DeviceRegistry.isVisibleTo` 增加 `ApiKeyContext.getSysid()` 约束——设备 Key 只看得到绑定那一台机（同租户其他机同样不可见），`get/all` 两条路径一致。`RoleInterceptor` 在 role 之后强制 `scopes`：空/`[]`/`*` 保留 role-only；`read`/`write`、`drone:*`、`mission:write`、`ingest` 按方法+路径限制；未知 scope fail-closed。`ApiKeyController` 签发时拒绝未知 scope（已有未知 scope 的 key 会 403，需要重建）。
+- **joystick**：`DroneController.joystick` 补 `require(sysid)`，与同控制器其他命令端点使用同一可见性口径。
+- **发布门控**：`release.yml` 新增 `verify-ci` job，轮询同一 commit 的 CI workflow（`ci.yml`）run，只有出现 `conclusion=success` 才放行；`release` job `needs: verify-ci`，CI 失败或超时拒绝发布。发布构建本身仍 `-DskipTests`，测试证据由同 SHA CI 提供。
+- **NodePort**：Helm `values.yaml` 与 `deploy/k8s/gcs-web.yaml` 的 gcs-web Service 默认改 `ClusterIP`（经 Ingress TLS），NodePort 需显式 opt-in，避免默认明文旁路。
+- **监控默认收敛**：Alertmanager 默认 receiver 指向 compose 内 `alert-sink`（`deploy/monitoring/alert-sink.py`，JSONL 落盘）；Prometheus/Alertmanager/Grafana/Loki 端口只绑 127.0.0.1；Grafana 默认口令移除，必须显式设置 `GRAFANA_ADMIN_PASSWORD`。
+- **Argo rollout 镜像**：`deploy/argo-rollouts/cloud-backend-rollout.yaml` 的 `:latest` 改为 2026-12-20 查询的 GHCR manifest digest，不再用可变标签 + `IfNotPresent` 缓存旧镜像；升级时必须显式改 digest。
+- **内置 PG 备份默认**：Helm `database.backup.enabled` 默认改 `true`（仅 `database.builtin.enabled=true` 才渲染，外部 PG 仍归平台）；`deployment-guide` 与 `rollback-runbook` 的口径统一为“RPO≈24h / RTO<1h 是目标、不是实测；无 PITR、生产体量待演练”。
+- **测试/文档**：新增 8 个 cloud-backend 权限用例（Audit 1、MavlinkSigning 1、Regulator 2、Edge 2、Twin 1、DeviceRegistry 1）+ 6 个 API Key scope 用例（`ApiKeyScopePolicyTest` 4、`RoleInterceptorTest` 1、`ApiKeyControllerDeviceKeyTest` 1）+ 2 个 `dev-mode=false` 链级用例（`HttpAuthChainTest` 18→20，覆盖租户 ADMIN 的审计/签名 403 与外租户 regulator/edge/twin 404/空）；rebase 到 #444/#445 后 Java **6642**，cloud-backend **4365**；当前口径文档的测试计数同步，报告 §5 状态与 §9 更新。
+- **本地全量回归修正（2026-12-21）**：`RegulatorController` 的 `DeviceRegistry` 改 `@Autowired(required=false)` 字段注入（无 registry 的 regulator 切片上下文 `NoopReportSinkProfileTest` 3 例首跑失败）；`apiErrorSignal.test.js` 的取消 mock 按浏览器语义处理已 aborted 的 signal（`await ensureFreshToken` 让出微任务后，取消可能发生在 fetch 开始前）。全量复跑：Java **6642/6642**（829 个测试类），Vitest **708/708**（62 个文件）。
+- **变异基线收口（2026-12-21）**：security 包新增 `ApiKeyScopes`/`RoleInterceptor` scope 门使变异体 873→939，CI 首轮分数 0.9478 触发棘轮。补 `RoleInterceptor.preHandle` 的 scope 拒绝**返回值**直调断言与 `ApiKeyScopes` 摄取腿尾部斜杠归一化断言，本地 PIT 复测 939/765 killed/38 survived，分数 0.9503、强度 0.9527 ≥ 基线。
+- **rebase 到 #445 后变异基线复收口（2026-12-21）**：#445 审计修复改了 `AuthController`，security 变异体 939→941；首轮复测 0.9492 再触发棘轮。新增存活变异体 `ApiKeyLastUsedTracker.safeFlush L90`（删除 flush() 调用，PIT 翻面复现），给 `ApiKeyLastUsedTrackerTest` 补 `safeFlushActuallyFlushes`（直调私有 safeFlush 后断言 updateLastUsedAt 被调用）。复测 **941/767 killed/38 survived**，分数 **0.9504**、强度 **0.9528**，棘轮通过，基线维持 0.95/0.95；留档 `docs/mutation-testing.md` 第七轮 b。
+- **CI 集成脚本（2026-12-21）**：Pass C 引导 ADMIN 从租户 1 改为 `--aerofleet.security.bootstrap-admin-tenant-id=0`（全局管理员），与审计链校验只允许全局管理员的新守卫对齐；设备登记仍显式归属租户 1。
+- **仍未修**：master required checks 漏项；生产体量恢复演练；真实值班平台通知；Helm/K8s 静态清单的 latest 镜像；Mesh/LoRa/签名时间戳等通信项。见 `docs/project-review-2026-12-20.md` §5 与 §9。
+
+## [Unreleased] — fix: 独立复核一轮（认证会话 / 多机寻址 / 租户默认目标 / 发布与 Helm 外部 Secret）
+
+2026-12-20 独立复核（基线 `origin/master` `c7d88f14`）。详细报告见 `docs/project-review-2026-12-20.md`。
+
+- **登录会话**：`AuthController` login/refresh 响应补 `role`/`tenantId`；`LoginPanel` 用服务端 `role` 与 `expiresIn` 建立会话（此前 ADMIN 被前端当观察者）；`jsonFetch` 的 401 区分登录失败与会话过期，登录/刷新 401 不再广播 `nexus-auth-expired`；临近过期（<60s）时单飞调用 `/auth/refresh`（`gcs-web/src/api.js`）。
+- **前端启动/切机**：认证门后才挂载 `useDrones/useWebSocket`（`App.jsx`）；`loadTelemetry` 加请求序号并换机即清旧数据；`LinkQualityPanel` 换选机清空曲线历史。
+- **多机与租户边界**：`VirtualDrone` 分发前按 `target_system/target_component` 过滤（0=广播仍接受），堵住一帧泛发 ARM 让所有模拟机执行；`DroneCommandService.resolveTarget(0)` 在租户内无在线机时拒绝，不再落到部署级默认 sysid。
+- **发布**：`release.yml` 调用 `set-release-version.py` 前执行 `TAG_VERSION="${TAG#v}"`（原值 vX.Y.Z 会被脚本判格式非法）；`check-release-config.py` 加正反例自测。
+- **Helm existingSecret**：新增 `nexussky.secretName` helper，Deployment、backup/partition CronJob、内置 PG 均指向外部 Secret；`check-deploy-secrets.sh` I 用例断言无 chart Secret 残留引用。
+- **测试/文档**：drone-sim 新增 1 例（`NexusCommandDispatchTest` 2/2），cloud 定向 `AuthControllerTest` 20 例、`DroneCommandServiceTest` 5 例均通过；前端定向 4 文件 9/9 分批通过（新增 7 例、3 个文件）；Java 6585→6586，前端 685→692，测试文件 55→58；10 篇口径文档、API 参考与 docs 篇数（61→62）同步。
+- **未修风险**：租户 ADMIN 写全局签名/监管/审计面、API Key scopes/sysid 未强制、Edge/Twin 跨租户、M9 默认关/集成端口空、发布不等 CI 等，已在复核报告 §5 列明，不能把本轮视为全量安全验收通过。
+
 ## [Unreleased] — fix: 2026-12-15 上线前全检剩余项修复（P0×3 / P1×8 / P2×15 / P3×13）
 
 依据 `deliverables/gstack/pre-launch-check-nexussky-2026-12-15.md`（三线全检，结论 No-Go）逐条收口。
@@ -4428,7 +4462,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-15 共有 359 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-20 共有 361 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4920,7 +4954,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 359 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 361 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
@@ -19056,7 +19090,7 @@ detection map 时只放 kind/lat/lon/id/truthErrorM，漏了 confidence（vision
 
 - **现象**：`Warm Maven Cache` 自 2026-10-07 15:53Z 起**确定性**判红 —— master run `37647669688`
 
-  （head `74af653`）、PR #6 run `37647663158`、PR #7 run `37655262825` 三处红在同一行
+  （head `74af653`）、PR #6 run `37647664258`、PR #7 run `37655262825` 三处红在同一行
 
   `Cannot access central ... in offline mode`，缺的都是 `maven-resources-plugin:3.5.0`；
 
@@ -24975,4 +25009,3 @@ PR #107 唯一失败的那一项，是两行相邻的输出：
 批量改写在本机**无法验证**（多数需要 PostgreSQL / link-sim / SDK harness），
 
 我不盲改自己跑不了的代码。`Invoke-E2eJson` 已在公共库里就绪，供后续批次接入。
-

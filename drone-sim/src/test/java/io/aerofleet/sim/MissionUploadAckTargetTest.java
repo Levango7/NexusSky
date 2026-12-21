@@ -48,7 +48,7 @@ class MissionUploadAckTargetTest {
             int[] seq = {0};
 
             // 宣告 1 项任务
-            send(gcs, addr, drone.getLocalPort(), seq, new MissionCountMsg(1, VirtualDrone.GCS_SYSID, AUTOPILOT_COMP, 0, 0));
+            send(gcs, addr, drone.getLocalPort(), seq, new MissionCountMsg(1, config.sysid, AUTOPILOT_COMP, 0, 0));
 
             // 飞机应来要第 0 项，且要的对象是 GCS
             MissionRequestInt req = awaitFrame(gcs, MissionRequestInt.ID, MissionRequestInt::decode);
@@ -58,7 +58,7 @@ class MissionUploadAckTargetTest {
                     .isEqualTo(VirtualDrone.GCS_SYSID);
 
             // 把唯一一项发过去
-            send(gcs, addr, drone.getLocalPort(), seq, new MissionItemInt(VirtualDrone.GCS_SYSID, AUTOPILOT_COMP, 0,
+            send(gcs, addr, drone.getLocalPort(), seq, new MissionItemInt(config.sysid, AUTOPILOT_COMP, 0,
                     MavEnums.MAV_FRAME_GLOBAL, MavEnums.MAV_CMD_NAV_WAYPOINT,
                     0, 1, 0f, 0f, 0f, 0f,
                     (int) Math.round(22.5907 * 1e7), (int) Math.round(113.9345 * 1e7), 60f, 0));
@@ -82,7 +82,7 @@ class MissionUploadAckTargetTest {
             InetAddress addr = InetAddress.getLoopbackAddress();
             int[] seq = {0};
 
-            send(gcs, addr, drone.getLocalPort(), seq, new MissionCountMsg(0, VirtualDrone.GCS_SYSID, AUTOPILOT_COMP, 0, 0));
+            send(gcs, addr, drone.getLocalPort(), seq, new MissionCountMsg(0, config.sysid, AUTOPILOT_COMP, 0, 0));
 
             MissionAckMsg ack = awaitFrame(gcs, MissionAckMsg.ID, MissionAckMsg::decode);
             assertThat(ack.type).isEqualTo(MavEnums.MAV_MISSION_ACCEPTED);

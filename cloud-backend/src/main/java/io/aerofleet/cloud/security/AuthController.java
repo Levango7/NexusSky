@@ -210,6 +210,8 @@ public class AuthController {
             Map<String, Object> resp = new LinkedHashMap<>();
             resp.put("token", newToken);
             resp.put("expiresIn", expirySeconds);
+            resp.put("role", user.getRole().name());
+            resp.put("tenantId", user.getTenantId());
             return ResponseEntity.ok(resp);
         }
 
@@ -223,6 +225,8 @@ public class AuthController {
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("token", newToken);
         resp.put("expiresIn", expirySeconds);
+        resp.put("role", refreshed.role().name());
+        resp.put("tenantId", null);
         return ResponseEntity.ok(resp);
     }
 

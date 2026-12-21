@@ -98,6 +98,16 @@ export default function LinkQualityPanel() {
     return details.find((d) => d.linkType === item.bestLinkType) || details[0] || null
   }
 
+  // 切换查看对象时一并清空曲线历史：三条曲线与当前选机一一对应，
+  // 不能把上一架的延迟/丢包/带宽点混进下一架的图里。
+  const selectSysid = useCallback((next) => {
+    if (next === selectedRef.current) return
+    selectedRef.current = next
+    historyRef.current = []
+    setHistory([])
+    setSelectedSysid(next)
+  }, [])
+
   const fetchFleet = useCallback(async () => {
     try {
       const data = await api.getCommLinks()
@@ -106,7 +116,7 @@ export default function LinkQualityPanel() {
       // 选中机从机队消失（下线/注销）时回落到第一台
       const current = items.find((it) => it.sysid === selectedRef.current) || items[0] || null
       if (current && current.sysid !== selectedRef.current) {
-        setSelectedSysid(current.sysid)
+        selectSysid(current.sysid)
       }
       const best = bestLinkOf(current)
       if (best) {
@@ -127,7 +137,7 @@ export default function LinkQualityPanel() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [selectSysid])
 
   const fetchControl = useCallback(async () => {
     try {
@@ -302,7 +312,7 @@ export default function LinkQualityPanel() {
           <select
             id="link-quality-drone-select"
             value={current?.sysid ?? ''}
-            onChange={(e) => setSelectedSysid(Number(e.target.value))}
+            onChange={(e) => selectSysid(Number(e.target.value))}
             style={{ width: '100%', padding: '6px 8px', fontSize: 12, background: 'var(--card)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: 4 }}
           >
             {fleet.length === 0 && <option value="">（机队暂无链路质量数据）</option>}
