@@ -393,6 +393,43 @@ SSE 的 `Authorization` 头问题（`EventSource` 带不了自定义头，故 pr
 - **ApiKeyController**：列表查询时按 tenantId 或 userId 过滤
 - **JPA 查询**：所有 Repository 的查询方法包含 `tenantId` 参数过滤
 
+### 4.5 路径带 `{sysid}` 的端点：SysidVisibilityInterceptor
+
+`SysidVisibilityInterceptor`（`cloud-backend/src/main/java/io/aerofleet/cloud/security/SysidVisibilityInterceptor.java`）
+由 `SecurityInterceptorConfig` 注册到 `/api/**`，排在 RBAC 角色拦截器之后。它读取路径模板里的 `sysid`
+变量，按 `DeviceRegistry.get()` 的同一口径判断当前租户域是否可见：
+
+| 情形 | 结果 |
+|---|---|
+| sysid 不是已登记的设备（基站、卫星、地面中继等基础设施，或不存在） | 放行，交控制器按原语义处理 |
+| 已登记，且对当前租户域可见 | 放行 |
+| 已登记但不可见（他租户的设备；或未归属设备而会话带租户域 / `NO_ACCESS`） | 404 `{"error":"sysid N unknown or not visible"}`，控制器不被触达 |
+
+无租户域的会话（全局管理员、dev-mode）在 `DeviceRegistry` 那里本就是全可见，单租户私有化部署不受影响。
+
+**为什么是拦截器**（2026-12-21 审计）：可见性判断此前只在 `DroneController.require()` 与个别控制器里有；
+按 `@PathVariable("sysid")` 扫全仓，另有 11 个控制器共 25 个端点直接拿 sysid 调下游服务——视频流启停、
+语音广播、视觉环绕（会给无人机下飞行任务）、配送控制、指派长机等。任何租户的操作员枚举 1~255 就能对
+别租户的无人机下令。按路径变量名集中拦截，新增端点自动受保护，不依赖每个控制器记得调 `require()`。
+
+**解析与控制器绑定同源（安全复审发现）**：Spring 给 `@PathVariable int` 绑定值时接受 `0x` 前缀、
+正负号并忽略内部空白（`1%202` 绑成 12）。守卫如果自己写一套更严格的解析并在解析失败时放行，
+就会留下「守卫看不懂、控制器却绑得上」的缝（`/video-stream/0x1/start` 可穿过守卫绑成 sysid=1）。
+因此守卫用 Spring 同一套转换器取值，且**解析不出来一律按不可见拒绝**（fail-closed）——全仓
+`{sysid}` 路径变量都是 int，解析不出的请求控制器本来也绑不上；解析不出的原始值不进响应体也不进日志。
+
+**设备 Key 只能寻址自己那台**：`ApiKeyContext.getSysid()` 非空表示绑定单台设备的 Key。此前
+「绑定单台设备」只是签发时的描述，全仓没有任何执行点——一把绑单机的 Key 可以操作整个租户的设备。
+现在守卫对此强制：绑定设备之外的任何 sysid（包括同租户的其它设备）一律 404。
+
+**覆盖边界**：只看路径变量。sysid 放在请求体或查询参数里的端点（如 `POST /radar/config`、
+`POST /regulator/verify`、`POST /scheduling/reservations`）与「资源 ID 间接控制设备」类端点
+（应急指令 / 编排计划 / 自动出警等 `.../{id}/...`）不经此处，由各控制器/服务自行校验——其中
+`DroneCommandService.resolveTarget` 对所有经它下发的 MAVLink 命令有租户 fail-closed 第二道防线，
+但 regulator / scheduling / edge / thermal / video-fusion 等服务仍无补偿检查（2026-12-21 安全
+复审清单，待后续专项收口）。回归测试：`SysidVisibilityInterceptorTest`（规则 12 例 + 真实 MVC
+拦截器链 6 例）。
+
 ## 5. 加密方案
 
 ### 5.1 AES-GCM 加密（Webhook Secret）
