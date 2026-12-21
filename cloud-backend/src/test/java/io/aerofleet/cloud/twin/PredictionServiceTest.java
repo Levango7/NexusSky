@@ -1,5 +1,7 @@
 package io.aerofleet.cloud.twin;
 
+import io.aerofleet.cloud.flightlog.FlightLogService;
+import io.aerofleet.cloud.gateway.TrackPoint;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -9,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /**
  * PredictionService 预测性模拟单测（M13）。
@@ -23,7 +26,7 @@ class PredictionServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new PredictionService();
+        service = new PredictionService(mock(FlightLogService.class));
     }
 
     @Test
@@ -306,6 +309,92 @@ class PredictionServiceTest {
             KalmanPredictionResult r = service.predictWithAutoModel(1, 30.0, 120.0, 100.0, 0, 1, 5, obs, 1.0);
             assertThat(r.model).isEqualTo(TrajectoryPredictor.MotionModel.CV);
             assertThat(r.points).hasSize(5);
+        }
+    }
+
+    @Nested
+    @DisplayName("predictWithKalmanFiltered 无状态窗口卡尔曼滤波")
+    class KalmanFiltered {
+
+        private static final double MPLAT = 111000.0;
+
+        /** 构造一条正北 10m/s、带确定性观测噪声的轨迹（时间升序）。 */
+        private List<TrackPoint> noisyNorthTrack(int n, double noiseAmpDeg) {
+            List<TrackPoint> track = new ArrayList<>();
+            long base = 1_700_000_000_000L;
+            for (int i = 0; i < n; i++) {
+                double trueLat = 30.0 + (10.0 * i) / MPLAT;
+                double noise = (i % 2 == 0 ? 1.0 : -1.0) * noiseAmpDeg;
+                track.add(new TrackPoint(trueLat + noise, 120.0, 100.0, base + i * 1000L));
+            }
+            return track;
+        }
+
+        @Test
+        @DisplayName("update 收敛：窗口内位置协方差显著低于初值")
+        void updateConvergesCovarianceDecreases() {
+            double[] vc = TrajectoryPredictor.velocityComponents(0, 10, 30.0);
+            TrajectoryPredictor.KalmanFilter kf = TrajectoryPredictor.buildCV(
+                    30.0, 120.0, 100.0, vc[0], vc[1], 0, 1.0, 0.5, 0.5, 3.0);
+            double initial = kf.getCovariance()[0][0];
+            for (int i = 1; i <= 20; i++) {
+                kf.predict();
+                double trueLat = 30.0 + (10.0 * i) / MPLAT;
+                kf.update(new double[]{trueLat + 1e-5, 120.0, 100.0});
+            }
+            double finalPosVar = kf.getCovariance()[0][0];
+            // update 环把位置方差压到初值一半以下（收敛到稳态）
+            assertThat(finalPosVar).isLessThan(initial * 0.5);
+        }
+
+        @Test
+        @DisplayName("滤波预测跟踪真值：首末前向点接近真实外推位置")
+        void filteredPredictionTracksTruePosition() {
+            KalmanPredictionResult r = service.predictWithKalmanFiltered(
+                    7, noisyNorthTrack(20, 1e-5), 5);
+
+            assertThat(r.sysid).isEqualTo(7);
+            assertThat(r.model).isEqualTo(TrajectoryPredictor.MotionModel.CV);
+            assertThat(r.points).hasSize(5);
+            // 窗口末真值在第 19 秒；前向第 1 点对应第 20 秒真值
+            double expectedLat = 30.0 + (10.0 * 20) / MPLAT;
+            assertThat(r.points.get(0).lat).isCloseTo(expectedLat,
+                    org.assertj.core.data.Offset.offset(1e-3));
+            assertThat(r.points.get(4).lat).isCloseTo(30.0 + (10.0 * 24) / MPLAT,
+                    org.assertj.core.data.Offset.offset(1e-3));
+        }
+
+        @Test
+        @DisplayName("滤波预测置信度落在 [0.5, 0.99]")
+        void filteredConfidenceInRange() {
+            KalmanPredictionResult r = service.predictWithKalmanFiltered(
+                    1, noisyNorthTrack(20, 1e-5), 10);
+            assertThat(r.confidence).isBetween(0.5, 0.99);
+            assertThat(r.avgSemiMajorMeters).isGreaterThan(0);
+        }
+
+        @Test
+        @DisplayName("空观测窗口返回空预测")
+        void emptyTrackReturnsEmptyPrediction() {
+            KalmanPredictionResult r = service.predictWithKalmanFiltered(
+                    3, List.of(), 5);
+            assertThat(r.sysid).isEqualTo(3);
+            assertThat(r.points).isEmpty();
+        }
+
+        @Test
+        @DisplayName("单点观测仍能前向预测（零速保持位置）")
+        void singlePointTrackStillPredictsForward() {
+            List<TrackPoint> track = List.of(
+                    new TrackPoint(30.0, 120.0, 100.0, 1_700_000_000_000L));
+            KalmanPredictionResult r = service.predictWithKalmanFiltered(9, track, 3);
+
+            assertThat(r.points).hasSize(3);
+            for (TrajectoryPredictor.PredictedPoint p : r.points) {
+                assertThat(p.lat).isCloseTo(30.0, org.assertj.core.data.Offset.offset(1e-9));
+                assertThat(p.lon).isCloseTo(120.0, org.assertj.core.data.Offset.offset(1e-9));
+                assertThat(p.alt).isCloseTo(100.0, org.assertj.core.data.Offset.offset(1e-9));
+            }
         }
     }
 }
