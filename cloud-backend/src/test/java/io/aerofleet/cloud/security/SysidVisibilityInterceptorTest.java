@@ -193,6 +193,9 @@ class SysidVisibilityInterceptorTest {
         void unparseableSysidIsRejected() throws Exception {
             assertThat(preHandle("not-a-number")).isFalse();
             assertThat(response.getStatus()).isEqualTo(404);
+            assertThat(response.getContentType())
+                    .as("拒绝响应必须是 JSON（客户端按 JSON 解析错误体）")
+                    .startsWith("application/json");
             assertThat(response.getContentAsString())
                     .as("原始值由客户端控制，不得进响应体")
                     .isEqualTo("{\"error\":\"sysid unknown or not visible\"}").doesNotContain("not-a-number");
@@ -212,6 +215,33 @@ class SysidVisibilityInterceptorTest {
             assertThat(SysidVisibilityInterceptor.parseSysid(" 3 ")).isEqualTo(3);
             assertThat(SysidVisibilityInterceptor.parseSysid("1.0")).isNull();
             assertThat(SysidVisibilityInterceptor.parseSysid("99999999999")).as("溢出 int 同样绑不上").isNull();
+            // 已是数字原样取 int；null 原样回 null；toString 自己抛异常也按「解析不出」处理
+            assertThat(SysidVisibilityInterceptor.parseSysid(7)).isEqualTo(7);
+            assertThat(SysidVisibilityInterceptor.parseSysid(null)).isNull();
+            assertThat(SysidVisibilityInterceptor.parseSysid(new Object() {
+                @Override
+                public String toString() {
+                    throw new IllegalStateException("boom");
+                }
+            })).isNull();
+        }
+
+        @Test
+        @DisplayName("拒绝日志带租户上下文标签：NO_ACCESS 不打哨兵数字，租户 ID 原样打出")
+        void rejectionLogNamesTenantScope() throws Exception {
+            TenantContext.setTenantId(TenantContext.NO_ACCESS);
+            try (LogWiretap logs = LogWiretap.on(SysidVisibilityInterceptor.class)) {
+                assertThat(preHandle(String.valueOf(DRONE_A))).isFalse();
+                assertThat(logs.lines())
+                        .as("NO_ACCESS 在日志里应是可读标签而不是 -2147483648")
+                        .anyMatch(line -> line.contains("tenant=NO_ACCESS"));
+            }
+
+            TenantContext.setTenantId(TENANT_B);
+            try (LogWiretap logs = LogWiretap.on(SysidVisibilityInterceptor.class)) {
+                assertThat(preHandle(String.valueOf(DRONE_A))).isFalse();
+                assertThat(logs.lines()).anyMatch(line -> line.contains("tenant=" + TENANT_B));
+            }
         }
 
         @Test

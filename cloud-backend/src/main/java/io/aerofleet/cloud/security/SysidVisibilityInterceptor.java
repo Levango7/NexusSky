@@ -74,19 +74,26 @@ public class SysidVisibilityInterceptor implements HandlerInterceptor {
         }
         Integer sysid = parseSysid(raw);
         if (sysid == null) {
-            return reject(request, response, null);
+            reject(request, response, null);
+            return false;
         }
         Integer boundSysid = ApiKeyContext.getSysid();
         if (boundSysid != null && !boundSysid.equals(sysid)) {
-            return reject(request, response, sysid);
+            reject(request, response, sysid);
+            return false;
         }
         if (!registry.isKnownDevice(sysid) || registry.get(sysid) != null) {
             return true;
         }
-        return reject(request, response, sysid);
+        reject(request, response, sysid);
+        return false;
     }
 
-    private static boolean reject(HttpServletRequest request, HttpServletResponse response, Integer sysid)
+    /**
+     * 写 404 拒绝响应并记日志。返回 void 而不是 boolean：写成 {@code return reject(...)} 时
+     * PIT 会把返回值替成 {@code false} 产生等价变异（reject 恒为 false，永远杀不掉）。
+     */
+    private static void reject(HttpServletRequest request, HttpServletResponse response, Integer sysid)
             throws Exception {
         Integer tenant = TenantContext.getEffectiveTenantId();
         log.warn("租户可见性拒绝: method={}, path={}, sysid={}, tenant={}, apiKeyId={}",
@@ -98,7 +105,6 @@ public class SysidVisibilityInterceptor implements HandlerInterceptor {
         response.getWriter().write(sysid == null
                 ? "{\"error\":\"sysid unknown or not visible\"}"
                 : "{\"error\":\"sysid " + sysid + " unknown or not visible\"}");
-        return false;
     }
 
     /** 取路径模板里的 {@code sysid} 原值；路径里没有这个变量时返回 null。 */
