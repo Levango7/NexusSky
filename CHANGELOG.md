@@ -1,5 +1,14 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(users): PUT /users/{id} 改用局部更新 DTO（修复用户编辑必 400）
+
+2026-12-20 复核报告 §5.1 Medium「`PUT /users/{id}` 复用创建 DTO 的 `@NotBlank` 全字段」收口。
+
+- **根因**：`UserController.updateUser` 复用创建 DTO `UserRequest`（username / password / role 均 `@NotBlank` + `@Valid`），而前端 `api.updateUser` 实际发送 `{role, enabled, tenantId, password?}`（不带 username），任何用户编辑都被 Bean Validation 拦成 400（username is required）；只传 `{"enabled": false}` 等局部请求同样 400。直接实例化 Controller 的单测绕过 `@Valid`，一直绿灯。
+- **修复**：新增 `UserUpdateRequest`（password / role / tenantId / enabled 全可选；`enabled` 无默认值——避免省略时把已禁用账号重新启用；不含 username，请求体多带的 username 被 Jackson 忽略）；`updateUser` 改用该 DTO。Controller 内 role 枚举校验、租户收敛、禁止租户管理员提权 / 跨租户迁移的逻辑不变。
+- **测试**：`UserControllerTest` 22→24（省略 enabled 保持禁用、空白 password 不改哈希）；新增 `UserUpdateRequestMvcTest` 8 例（MockMvc standalone，走真实 JSON 反序列化 + JSR-303）：前端 payload 无 username 不再 400、只传 enabled / 只传 password / 空对象 `{}`、username 被忽略、非法 role 仍 400、`POST /users` 创建校验未被放松。
+- **文档**：API 参考补充局部更新语义；复核报告 §5.1 状态更新（并修正 #452 段落里前端计数 708→718 / 63 文件）。Java 全仓 **6676** / cloud-backend **4399**（+10，已 rebase 到 #452 后的 master `83174940`），口径文档同步；前端未改（718 / 63 文件）。
+
 ## [Unreleased] — fix: 失败路径真实性（调度重试 / 一键应急）
 
 2026-12-22 复核报告 P1 正确性批次。
@@ -4471,7 +4480,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-22 共有 362 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-22 共有 363 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4963,7 +4972,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 362 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 363 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

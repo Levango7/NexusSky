@@ -241,7 +241,7 @@ class UserControllerTest {
     @DisplayName("updateUser 正常更新返回 200")
     void updateUser_success_returns200() {
         UserEntity existing = new UserEntity(1, "user1", "oldHash", "ADMIN", 1, true, Instant.now());
-        UserRequest request = new UserRequest();
+        UserUpdateRequest request = new UserUpdateRequest();
         request.setRole("OPERATOR");
         request.setEnabled(false);
 
@@ -260,7 +260,7 @@ class UserControllerTest {
     @Test
     @DisplayName("updateUser 不存在的用户返回 404")
     void updateUser_notFound_returns404() {
-        UserRequest request = new UserRequest();
+        UserUpdateRequest request = new UserUpdateRequest();
         request.setRole("OPERATOR");
 
         when(userRepository.findById(999)).thenReturn(Optional.empty());
@@ -274,7 +274,7 @@ class UserControllerTest {
     @DisplayName("updateUser 包含 password 时更新密码哈希")
     void updateUser_withPassword_updatesHash() {
         UserEntity existing = new UserEntity(1, "user1", "oldHash", "ADMIN", 1, true, Instant.now());
-        UserRequest request = new UserRequest();
+        UserUpdateRequest request = new UserUpdateRequest();
         request.setPassword("newPassword");
 
         when(userRepository.findById(1)).thenReturn(Optional.of(existing));
@@ -300,7 +300,7 @@ class UserControllerTest {
         when(userRepository.findById(1)).thenReturn(Optional.of(existing));
         when(userRepository.save(any(UserEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        UserRequest withTenant = new UserRequest();
+        UserUpdateRequest withTenant = new UserUpdateRequest();
         withTenant.setTenantId(9);
         controller.updateUser(1, withTenant);
 
@@ -308,7 +308,7 @@ class UserControllerTest {
         verify(userRepository).save(captor.capture());
         assertThat(captor.getValue().getTenantId()).as("传了 tenantId 必须落库").isEqualTo(9);
 
-        UserRequest withoutTenant = new UserRequest();
+        UserUpdateRequest withoutTenant = new UserUpdateRequest();
         existing.setTenantId(7); // 复位：证明"不传"保留的是**当前值**，而不是把它清空
         controller.updateUser(1, withoutTenant);
         verify(userRepository, times(2)).save(captor.capture());
@@ -321,7 +321,7 @@ class UserControllerTest {
     @DisplayName("updateUser 不包含 password 时不修改密码")
     void updateUser_withoutPassword_keepsHash() {
         UserEntity existing = new UserEntity(1, "user1", "oldHash", "ADMIN", 1, true, Instant.now());
-        UserRequest request = new UserRequest();
+        UserUpdateRequest request = new UserUpdateRequest();
         request.setRole("OPERATOR");
 
         when(userRepository.findById(1)).thenReturn(Optional.of(existing));
@@ -333,10 +333,46 @@ class UserControllerTest {
     }
 
     @Test
+    @DisplayName("updateUser password 为空白串时不修改密码")
+    void updateUser_blankPassword_keepsHash() {
+        UserEntity existing = new UserEntity(1, "user1", "oldHash", "ADMIN", 1, true, Instant.now());
+        UserUpdateRequest request = new UserUpdateRequest();
+        request.setPassword("   ");
+
+        when(userRepository.findById(1)).thenReturn(Optional.of(existing));
+        when(userRepository.save(any(UserEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        controller.updateUser(1, request);
+
+        verify(passwordEncoder, never()).encode(any());
+    }
+
+    @Test
+    @DisplayName("updateUser 省略 enabled 时保持原值：已禁用账号不会被悄悄重新启用")
+    void updateUser_omittedEnabled_keepsDisabled() {
+        UserEntity existing = new UserEntity(1, "user1", "oldHash", "OPERATOR", 1, false, Instant.now());
+        UserUpdateRequest request = new UserUpdateRequest();
+        request.setRole("OBSERVER");
+
+        when(userRepository.findById(1)).thenReturn(Optional.of(existing));
+        when(userRepository.save(any(UserEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        ResponseEntity<?> resp = controller.updateUser(1, request);
+
+        assertThat(resp.getStatusCode().value()).isEqualTo(200);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) resp.getBody();
+        assertThat(body.get("enabled"))
+                .as("enabled 缺省必须保持 false；若 DTO 默认 true 会在这里翻成 true")
+                .isEqualTo(false);
+        assertThat(existing.isEnabled()).isFalse();
+    }
+
+    @Test
     @DisplayName("updateUser 非法 role 返回 400")
     void updateUser_invalidRole_returns400() {
         UserEntity existing = new UserEntity(1, "user1", "oldHash", "ADMIN", 1, true, Instant.now());
-        UserRequest request = new UserRequest();
+        UserUpdateRequest request = new UserUpdateRequest();
         request.setRole("SUPERUSER");
 
         when(userRepository.findById(1)).thenReturn(Optional.of(existing));
@@ -354,7 +390,7 @@ class UserControllerTest {
     void updateUser_tenantAdminPromoteToAdmin_returns403() {
         TenantContext.setTenantId(1);
         UserEntity existing = new UserEntity(1, "user1", "oldHash", "OPERATOR", 1, true, Instant.now());
-        UserRequest request = new UserRequest();
+        UserUpdateRequest request = new UserUpdateRequest();
         request.setRole("ADMIN");
 
         when(userRepository.findById(1)).thenReturn(Optional.of(existing));
@@ -373,7 +409,7 @@ class UserControllerTest {
     void updateUser_tenantAdminMoveToOtherTenant_returns403() {
         TenantContext.setTenantId(1);
         UserEntity existing = new UserEntity(1, "user1", "oldHash", "OPERATOR", 1, true, Instant.now());
-        UserRequest request = new UserRequest();
+        UserUpdateRequest request = new UserUpdateRequest();
         request.setTenantId(2);
 
         when(userRepository.findById(1)).thenReturn(Optional.of(existing));
