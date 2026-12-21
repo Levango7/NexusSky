@@ -1,6 +1,7 @@
 package io.aerofleet.cloud.alarm;
 
 import io.aerofleet.cloud.mission.emergency.EmergencyCommand;
+import io.aerofleet.cloud.mission.emergency.EmergencyCommandPhase;
 import io.aerofleet.cloud.mission.emergency.EmergencyCommandWorkflow;
 import io.aerofleet.cloud.mission.emergency.OneClickEmergencyResponse;
 import io.aerofleet.cloud.security.RequireRole;
@@ -277,11 +278,12 @@ public class AlarmController {
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("commandId", created.getId());
         resp.put("eventId", id);
-        if (executing != null) {
+        if (executing != null && executing.getCurrentPhase() != EmergencyCommandPhase.FAILED) {
             resp.put("status", executing.getCurrentPhase().name());
             resp.put("message", "emergency response triggered successfully");
         } else {
-            resp.put("status", "FAILED");
+            resp.put("status", executing != null
+                    ? executing.getCurrentPhase().name() : EmergencyCommandPhase.FAILED.name());
             resp.put("message", "failed to execute emergency response");
         }
         resp.put("timestamp", System.currentTimeMillis());

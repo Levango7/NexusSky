@@ -376,6 +376,35 @@ class AlarmControllerTest {
     }
 
     @Test
+    @DisplayName("POST /events/{id}/respond 编排启动失败时返回 status=FAILED，不报成功")
+    void triggerEmergencyResponseOrchestrationFailureReportsFailed() {
+        ResponseEntity<Map<String, Object>> created = controller.receiveEvent(
+                eventBody("dev-1", "FIRE", "CRITICAL"));
+        String eventId = (String) created.getBody().get("eventId");
+
+        EmergencyOrchService failing = Mockito.mock(EmergencyOrchService.class);
+        Mockito.when(failing.start(Mockito.anyInt(), Mockito.anyInt(), Mockito.anyInt(),
+                        Mockito.anyInt(), Mockito.anyList()))
+                .thenThrow(new RuntimeException("orchestration down"));
+        EmergencyCommandWorkflow failingWorkflow = new EmergencyCommandWorkflow();
+        OneClickEmergencyResponse failingOneClick =
+                new OneClickEmergencyResponse(failingWorkflow, failing);
+        AlarmController failingController =
+                new AlarmController(engine, store, failingWorkflow, failingOneClick);
+
+        ResponseEntity<Map<String, Object>> resp =
+                failingController.triggerEmergencyResponse(eventId);
+
+        Map<String, Object> body = resp.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.get("status")).isEqualTo("FAILED");
+        assertThat(body.get("message")).asString().contains("failed");
+        String commandId = (String) body.get("commandId");
+        assertThat(failingWorkflow.getCommand(commandId).getCurrentPhase())
+                .isEqualTo(io.aerofleet.cloud.mission.emergency.EmergencyCommandPhase.FAILED);
+    }
+
+    @Test
     @DisplayName("POST /events/{id}/respond 安防报警事件类型正确映射")
     void triggerEmergencyResponseSecurityAlarmMapping() {
         ResponseEntity<Map<String, Object>> created = controller.receiveEvent(

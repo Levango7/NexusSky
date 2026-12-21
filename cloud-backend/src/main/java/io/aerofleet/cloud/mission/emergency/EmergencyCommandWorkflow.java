@@ -24,6 +24,7 @@ import java.util.stream.Collectors;
  * <pre>
  * RECEIVED → ASSESSED → DEPLOYED → EXECUTING → EVALUATED → CLOSED
  *   接报       研判       部署        执行        评估        总结
+ * 执行启动失败时 DEPLOYED / EXECUTING 可转入 FAILED（终态）；异常失败经 transitionPhase 记录。
  * </pre>
  */
 @Service

@@ -7,6 +7,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * {@link OneClickEmergencyResponse} 一键应急响应单测。
@@ -64,6 +68,28 @@ class OneClickEmergencyResponseTest {
     @DisplayName("execute 命令不存在返回 null")
     void executeNotFound() {
         assertThat(oneClick.execute("nonexistent")).isNull();
+    }
+
+    @Test
+    @DisplayName("编排启动失败：标 FAILED，不进入 EXECUTING，不记录 plan -1 started")
+    void executeOrchestrationFailureMarksFailed() {
+        EmergencyOrchService failing = mock(EmergencyOrchService.class);
+        when(failing.start(anyInt(), anyInt(), anyInt(), anyInt(), anyList()))
+                .thenThrow(new RuntimeException("orchestration down"));
+        OneClickEmergencyResponse failingOneClick =
+                new OneClickEmergencyResponse(workflow, failing);
+        EmergencyCommand cmd = createCommand(EmergencyCommand.IncidentType.FIRE);
+
+        EmergencyCommand result = failingOneClick.execute(cmd.getId());
+
+        assertThat(result).isNotNull();
+        assertThat(result.getCurrentPhase()).isEqualTo(EmergencyCommandPhase.FAILED);
+        assertThat(workflow.getCommand(cmd.getId()).getCurrentPhase())
+                .isEqualTo(EmergencyCommandPhase.FAILED);
+        assertThat(result.getPhaseHistory())
+                .noneMatch(t -> t.getToPhase() == EmergencyCommandPhase.EXECUTING);
+        assertThat(result.getExecutionLog()).anyMatch(line -> line.contains("orchestration failed"));
+        assertThat(result.getExecutionLog()).noneMatch(line -> line.contains("plan -1 started"));
     }
 
     @Test
