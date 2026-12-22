@@ -50,7 +50,7 @@ public enum EmergencyCommandPhase {
      * 合法转移规则（严格顺序推进，不允许跳跃或回退）：
      * <pre>
      * RECEIVED  → ASSESSED
-     * ASSESSED  → DEPLOYED
+     * ASSESSED  → DEPLOYED / FAILED（资源不足等部署失败）
      * DEPLOYED  → EXECUTING / FAILED
      * EXECUTING → EVALUATED / FAILED
      * EVALUATED → CLOSED
@@ -78,7 +78,7 @@ public enum EmergencyCommandPhase {
     public Set<EmergencyCommandPhase> validNextPhases() {
         return switch (this) {
             case RECEIVED -> EnumSet.of(ASSESSED);
-            case ASSESSED -> EnumSet.of(DEPLOYED);
+            case ASSESSED -> EnumSet.of(DEPLOYED, FAILED);
             case DEPLOYED -> EnumSet.of(EXECUTING, FAILED);
             case EXECUTING -> EnumSet.of(EVALUATED, FAILED);
             case EVALUATED -> EnumSet.of(CLOSED);

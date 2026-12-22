@@ -12,9 +12,9 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 语音对讲管理服务（P0-1 安防报警→无人机自动出警闭环）。
  * <p>
- * 管理无人机语音对讲状态，支持启动/停止双向语音对讲与广播喊话。
- * <p>
- * <b>广播喊话</b>：将文本转为语音指令发送给无人机（模拟 TTS + MAVLink 指令下发）。
+ * 当前**没有真实音频/TTS 下行通道**，因此服务整体 fail-closed：
+ * 对讲启停与广播都返回 {@code UNSUPPORTED}，不伪造 ACTIVE/SENT 状态，也不写入“已发送”广播历史。
+ * 后续若接入真实音频设备/协议，应替换这里的实现并保留调用方契约。
  * <p>
  * <b>线程安全</b>：使用 {@link ConcurrentHashMap} 维护每架无人机的语音对讲状态。
  *
@@ -51,62 +51,48 @@ public class VoiceIntercomService {
         /** 对讲中。 */
         ACTIVE,
         /** 未对讲。 */
-        INACTIVE
+        INACTIVE,
+        /** 当前未实现真实音频下行，任何启停请求都不得报成功。 */
+        UNSUPPORTED
     }
 
     /**
      * 启动双向语音对讲。
      * <p>
-     * 将状态置为 {@link IntercomStatus#ACTIVE}，若已是 ACTIVE 则幂等返回。
+     * 当前未实现真实音频下行，保持 {@link IntercomStatus#UNSUPPORTED}，不伪造启动时间。
      *
      * @param sysid 无人机 systemId
      * @return 启动后的对讲状态
      */
     public IntercomState startIntercom(int sysid) {
-        IntercomState state = intercomStates.computeIfAbsent(sysid,
-                id -> new IntercomState(id, IntercomStatus.INACTIVE));
-        if (state.status == IntercomStatus.ACTIVE) {
-            log.info("intercom already active: sysid={}", sysid);
-            return state;
-        }
-        state.status = IntercomStatus.ACTIVE;
-        state.startTimeMs = System.currentTimeMillis();
-        log.info("intercom started: sysid={}", sysid);
-        return state;
+        log.warn("intercom start rejected: sysid={} reason=voice downlink not implemented", sysid);
+        return getStatus(sysid);
     }
 
     /**
      * 停止语音对讲。
      * <p>
-     * 将状态置为 {@link IntercomStatus#INACTIVE}，若已是 INACTIVE 则幂等返回。
+     * 当前未实现真实音频下行，保持 {@link IntercomStatus#UNSUPPORTED}，不伪造停止时间。
      *
      * @param sysid 无人机 systemId
      * @return 停止后的对讲状态
      */
     public IntercomState stopIntercom(int sysid) {
-        IntercomState state = intercomStates.computeIfAbsent(sysid,
-                id -> new IntercomState(id, IntercomStatus.INACTIVE));
-        if (state.status == IntercomStatus.INACTIVE) {
-            log.info("intercom already inactive: sysid={}", sysid);
-            return state;
-        }
-        state.status = IntercomStatus.INACTIVE;
-        state.stopTimeMs = System.currentTimeMillis();
-        log.info("intercom stopped: sysid={}", sysid);
-        return state;
+        log.warn("intercom stop rejected: sysid={} reason=voice downlink not implemented", sysid);
+        return getStatus(sysid);
     }
 
     /**
      * 获取语音对讲状态。
      * <p>
-     * 未启动过对讲的无人机返回 {@link IntercomStatus#INACTIVE} 状态。
+     * 当前所有无人机都返回 {@link IntercomStatus#UNSUPPORTED} 状态。
      *
      * @param sysid 无人机 systemId
      * @return 对讲状态
      */
     public IntercomState getStatus(int sysid) {
         return intercomStates.computeIfAbsent(sysid,
-                id -> new IntercomState(id, IntercomStatus.INACTIVE));
+                id -> new IntercomState(id, IntercomStatus.UNSUPPORTED));
     }
 
     /**
@@ -137,20 +123,10 @@ public class VoiceIntercomService {
         }
         int effectiveVolume = volume > 0 ? Math.min(volume, MAX_VOLUME) : DEFAULT_VOLUME;
 
-        // 模拟 TTS + MAVLink 指令下发
-        String ttsInstruction = "TTS:" + text + "@volume=" + effectiveVolume;
-        log.info("broadcast: sysid={} text='{}' volume={}", sysid, text, effectiveVolume);
-
-        BroadcastRecord record = new BroadcastRecord(
-                sysid, text, effectiveVolume, ttsInstruction, System.currentTimeMillis());
-        synchronized (broadcastHistory) {
-            broadcastHistory.add(record);
-            while (broadcastHistory.size() > MAX_HISTORY) {
-                broadcastHistory.remove(0);
-            }
-        }
-
-        return new BroadcastResult(sysid, "SENT", "broadcast sent", effectiveVolume);
+        // 没有真实 TTS/音频下行：绝不写“已发送”历史、绝不返回 SENT。
+        log.warn("broadcast unsupported: sysid={} reason=voice downlink not implemented", sysid);
+        return new BroadcastResult(sysid, "UNSUPPORTED",
+                "voice downlink is not implemented; no audio was sent", effectiveVolume);
     }
 
     /**
@@ -237,7 +213,7 @@ public class VoiceIntercomService {
     public static final class BroadcastResult {
         /** 无人机 systemId。 */
         public final int sysid;
-        /** 状态（SENT/FAILED）。 */
+        /** 状态（UNSUPPORTED/FAILED；当前实现不会产生 SENT）。 */
         public final String status;
         /** 消息。 */
         public final String message;

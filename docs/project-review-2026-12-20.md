@@ -223,11 +223,11 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 ### 5.6 AI/编排/调度（“别被演示骗了”）
 
 - **M9 应急编排**：引擎默认 `false`（`application.properties:266`）；开启后 `EmergencyOrchEngineService` 的四个集成端口仍为 null，位置审批/载荷日志不闭环；所以“全流程闭环”不能成立。**未修**。
-- **一键应急响应**：`autoDeploy` 不查在线/租户就造 1..N 架次；编排返回 -1 仍进入 EXECUTING 并记“plan -1 started”（`OneClickEmergencyResponse.java:79-90,119-124,148-158`）。**2026-12-22 部分已修**：编排启动失败现进入 FAILED 终态、不再进入 EXECUTING 或记录“plan -1 started”；`autoDeploy` 仍按预设 1..N 分配、不查在线/租户，未修。
+- **一键应急响应**：`autoDeploy` 不查在线/租户就造 1..N 架次；编排返回 -1 仍进入 EXECUTING 并记“plan -1 started”（`OneClickEmergencyResponse.java:79-90,119-124,148-158`）。**2026-12-22 已修**：编排启动失败现进入 FAILED 终态、不再进入 EXECUTING 或记录“plan -1 started”；`autoDeploy` 改为只取 `DeviceRegistry.all()` 中当前租户可见的在线设备，按 sysid 取前预设数量；无在线可见设备转 FAILED 并记录原因、不启动编排，少于预设时按实际可用数量降级部署并记录降级。**未修**：选机仍只看 sysid 顺序，不考虑能力/电量/距离。
 - **调度重试 bug**：`failTask` 后 `retryTask→assignTask` 命中旧幂等记录直接返回，不入队也不下发，但返回 true；单派/greedy 不筛 online，能力分恒 50（`TaskAssignmentService.java:154-179,517-547,675-725`）。**2026-12-22 部分已修**：`retryTask` 仅接受失败任务，显式移除旧分配后重新分配并重新入队/发布，失败时恢复旧记录且不消耗次数；单派/greedy 不筛 online、能力分恒 50 仍未修。
 - **M11 自适应圆弧**：切线 clamp 后仍用原 R 定心采样，短边圆弧可能不闭合（`AdaptivePathStrategy.java:430-435,460-501`）；执行默认关闭，属 advisory/测试 harness，不在主链。**未修**。
 - **CV 评测/外源**：greedy 按 5m+truth cap、重复贴 A 会多计 TP；外源失败返空仍记 external，与“回退 truth”不符（`CvEvalService.java:112-124,247-263`、`ExternalVisionSource.java:76-95`）。**未修**。
-- **DroneLock** 仅内存 Map、`isLocked` 无业务调用、不下发禁飞命令，报锁定成功却不禁飞（`DroneLockService.java:30-74`）；**语音对讲**只拼文本记历史、回 SENT 未下发（`VoiceIntercomService.java:128-153`）；**通信质量**里存在随机数造值路径（`LinkQualityMonitor.java:57-98`）。这些“界面有回执 ≠ 动作发生”应列为对外口径一级风险。**未修**。
+- **DroneLock** 仅内存 Map、`isLocked` 无业务调用、不下发禁飞命令，报锁定成功却不禁飞（`DroneLockService.java:30-74`）；**语音对讲**只拼文本记历史、回 SENT 未下发（`VoiceIntercomService.java:128-153`）；**通信质量**里存在随机数造值路径（`LinkQualityMonitor.java:57-98`）。这些“界面有回执 ≠ 动作发生”应列为对外口径一级风险。**2026-12-22 部分已修**：DroneLock 现在按动作真实下发 DISARM/NAV_LAND/RTL，只有飞控 ACCEPTED ACK 后才记锁，离线或失败返回 400 且不记锁；`DroneCommandService` 在锁定期拒绝出站命令，解锁后放行。语音对讲没有真实音频/TTS 下行通道，改为明确 fail-closed：状态 UNSUPPORTED、POST 返回 501、不写历史、不返回 SENT。**仍未修**：通信质量随机数造值路径。
 
 ---
 
@@ -334,4 +334,14 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **调度失败重试真正重派**：`TaskAssignmentService` 新增 `failedTasks` 失败态标记；`retryTask` 只接受失败任务，先移除为查询保留的旧 `AssignmentResult` 再调用分配，因此会重新入队、重新发布分配帧并可选到新机；无可分配机时恢复旧记录、不消耗重试次数。取消/完成后清除失败标记。新增 `TaskAssignmentServiceTest` 2 例。
 - **一键应急编排失败不再假成功**：`EmergencyCommandPhase` 新增 `FAILED` 终态（仅 DEPLOYED/EXECUTING 可转入，CLOSED/FAILED 都无后继）；`OneClickEmergencyResponse.execute` 先启动编排、成功后才进 `EXECUTING`，失败时转 FAILED 并记录失败；编排成功但执行阶段推进竞态失败会 `abort(planId)` 再转 FAILED；`AlarmController` 对此返回 `status=FAILED` 与失败消息。新增/调整 `EmergencyCommandPhaseTest`、`OneClickEmergencyResponseTest`、`AlarmControllerTest` 共 3 个用例（并修正既有合法后继集合断言）。
 - **验证**：定向 7 个测试类通过；cloud-backend 全量 **4389/4389**，Java 全仓 **6666/6666**（832 个测试类），`BUILD SUCCESS`。Vitest 无前端改动，仍 **718/718**（63 个文件，#451 后口径）。文档计数 6666/4389 已同步。
-- **仍未闭合**：`autoDeploy` 不查在线/租户（按 1..N 分配）；M9 端口；DroneLock/语音对讲未实际下发；Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；存储回补、审计租户列、备份恢复演练与真机 T1；master required checks。
+- **仍未闭合**：`autoDeploy` 不查在线/租户（按 1..N 分配）；M9 端口；DroneLock/语音对讲未实际下发；Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；存储回补、审计租户列、备份恢复演练与真机 T1；master required checks。（其中 `autoDeploy`/DroneLock/语音对讲已在 §11 处理；语音对讲为 fail-closed）
+
+## 11. 一键分配与远程动作真实性批次（2026-12-22）
+
+基线 `origin/master` `83174940`（#452 已合并）。本批收口“未实际发生却回执成功”的三处：
+
+- **autoDeploy 使用真实在线可见设备**：`OneClickEmergencyResponse` 构造注入 `DeviceRegistry`；`autoDeploy` 从 `DeviceRegistry.all()`（已有租户/设备 Key 可见性过滤）过滤 `online`，按 sysid 取前预设数量；无在线可见设备时 `ASSESSED → FAILED` 并在 executionLog 记录原因，`execute` 直接返回 FAILED 且不调用编排；少于预设时按实际可用数量降级部署并记录 `degraded deployment`（真实单机/小机队可用）。**仍未修**：选机仍不按能力/电量/距离排序。
+- **DroneLock 真实下发与守卫**：`DroneLockService` 注入 `DroneCommandService`；`DISARM`→`disarm`、`FORCE_LAND`→新增 `land`（NAV_LAND）、`RETURN_TO_LAUNCH`→`rtl`，仅 ACCEPTED ACK 后记锁；离线/被拒/超时由控制器返回 400 且保持未锁。`DroneCommandService` 通过延迟注入的 `DroneLockService` 在锁定期拒绝普通出站命令/手动控制/任务发送，解锁后放行。**未修**：锁状态仍只存内存，重启不保留；解锁不代替重新 arm。
+- **语音对讲 fail-closed**：没有真实音频/TTS 下行通道；`VoiceIntercomService` 状态固定 `UNSUPPORTED`、不写广播历史，`broadcast` 不返回 SENT；控制器 start/stop/broadcast 返回 501，GET status 返回 200 + UNSUPPORTED，空/超长文本仍 400。原“看似发送成功”测试改为 fail-closed 契约测试。**未修**：真实音频对讲/喊话能力本身。
+- **验证**：定向 11 个测试类全部通过；cloud-backend 全量 **4404/4404**，Java 全仓 **6681/6681**（834 个测试类），`BUILD SUCCESS`；Vitest 无前端改动仍 718。门禁与文档计数 4404/6681 同步。
+- **仍未闭合**：M9 端口；Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；通信质量随机数造值；存储回补、审计租户列、备份恢复演练与真机 T1；master required checks。

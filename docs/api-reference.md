@@ -309,8 +309,8 @@ curl -X POST -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/geo
 
 | 方法 | 路径 | 说明 | 请求体 | 响应 |
 |------|------|------|--------|------|
-| POST | `/{sysid}/lock` | 锁定无人机（禁止起飞/强制降落/返航锁定） | LockRequest | 200 LockState / 404 / 400 |
-| POST | `/{sysid}/unlock` | 解锁无人机 | LockRequest | 200 LockState / 404 / 400 |
+| POST | `/{sysid}/lock` | 锁定无人机（下发 DISARM/FORCE_LAND/RETURN_TO_LAUNCH；ACK accepted 后才记锁） | LockRequest | 200 LockState / 404 / 400 |
+| POST | `/{sysid}/unlock` | 解锁无人机（清除锁定守卫；不代替重新 arm） | LockRequest | 200 LockState / 404 / 400 |
 | GET | `/{sysid}` | 获取锁定状态 | - | 200 LockState / 404 |
 | GET | `/locked` | 获取所有已锁定无人机 | - | 200 List<LockState> |
 | GET | `/all` | 获取所有无人机锁定状态 | - | 200 List<LockState> |
@@ -321,12 +321,14 @@ curl -X POST -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/geo
 **POST /api/v1/drone-lock/{sysid}/lock**
 - 路径参数: `sysid` (int) - 无人机系统 ID
 - 请求体: `{reason:String, lockedBy:String, action:"DISARM"|"FORCE_LAND"|"RETURN_TO_LAUNCH"}`
-- 响应: 200 - 锁定状态（幂等，已锁定返回当前状态）；404 - 无人机未注册；400 - lockedBy 缺失或 action 非法
+- 动作映射: `DISARM`→`MAV_CMD_COMPONENT_ARM_DISARM(400, p1=0)`；`FORCE_LAND`→`MAV_CMD_NAV_LAND(21)`；`RETURN_TO_LAUNCH`→`MAV_CMD_NAV_RETURN_TO_LAUNCH(20)`。
+- 响应: 200 - 已收到飞控 ACCEPTED ACK 并记录锁定（幂等，已锁定返回当前状态）；404 - 无人机未注册；400 - 参数非法、设备离线、命令被拒或 ACK 超时（均不记锁）。
+- 锁定期间 `DroneCommandService` 的通用入站命令/手动控制/任务发送会以 `drone <sysid> is locked` 拒绝，解锁后恢复。
 
 **POST /api/v1/drone-lock/{sysid}/unlock**
 - 路径参数: `sysid` (int) - 无人机系统 ID
 - 请求体: `{unlockedBy:String}`
-- 响应: 200 - 解锁后的状态；404 - 无人机未注册；400 - 未锁定或 unlockedBy 缺失
+- 响应: 200 - 解锁后的状态（清除命令守卫；不自动重新 arm）；404 - 无人机未注册；400 - 未锁定或 unlockedBy 缺失
 
 **GET /api/v1/drone-lock/{sysid}**
 - 路径参数: `sysid` (int) - 无人机系统 ID
@@ -1390,20 +1392,20 @@ curl -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/autodispatc
 
 | 方法 | 路径 | 说明 | 请求体 | 响应 |
 |------|------|------|--------|------|
-| POST | `/{sysid}/start` | 启动双向语音对讲 | - | 200 {sysid,status,startTimeMs,stopTimeMs} / 404 |
-| POST | `/{sysid}/stop` | 停止语音对讲 | - | 200 {sysid,status,startTimeMs,stopTimeMs} |
-| GET | `/{sysid}/status` | 语音对讲状态查询 | - | 200 {sysid,status,startTimeMs,stopTimeMs} |
-| POST | `/{sysid}/broadcast` | 广播喊话（文本转语音） | {text,volume?} | 200 {sysid,status,message,volume,timestamp} / 400 |
+| POST | `/{sysid}/start` | 启动双向语音对讲（当前未实现真实音频下行，固定 501） | - | 501 {sysid,status:"UNSUPPORTED",message,...} |
+| POST | `/{sysid}/stop` | 停止语音对讲（当前未实现，固定 501） | - | 501 {sysid,status:"UNSUPPORTED",message,...} |
+| GET | `/{sysid}/status` | 语音对讲状态查询 | - | 200 {sysid,status:"UNSUPPORTED",message,...} |
+| POST | `/{sysid}/broadcast` | 广播喊话（文本转语音；当前未实现真实下行） | {text,volume?} | 501 {sysid,status:"UNSUPPORTED",message,volume,timestamp} / 400 |
 
 #### 端点详情
 
 **POST /api/v1/voice-intercom/{sysid}/start**
 - 路径参数: `sysid` (int) - 无人机系统 ID
-- 响应: 200 - `{sysid, status:"ACTIVE"|"INACTIVE", startTimeMs, stopTimeMs}`；404 - 无人机未注册
+- 响应: **501** - `{sysid, status:"UNSUPPORTED", startTimeMs:0, stopTimeMs:0, message}`；当前没有真实音频/TTS 下行通道，不伪造 ACTIVE。
 
 ECHO `POST /api/v1/voice-intercom/{sysid}/broadcast`
 - 请求体: `{text:String, volume:int?}`（volume 默认 0，使用设备默认值）
-- 响应: 200 - `{sysid, status:"BROADCASTING"|"FAILED", message, volume, timestamp}`；400 - 文本为空或过长
+- 响应: **501** - `{sysid, status:"UNSUPPORTED", message:"voice downlink is not implemented; no audio was sent", volume, timestamp}`；400 - 文本为空或过长（`status:"FAILED"`）。不写入“已发送”广播历史。
 
 ### 基础路径 `/api/v1/video-stream`
 

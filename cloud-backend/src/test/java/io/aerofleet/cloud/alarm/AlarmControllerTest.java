@@ -3,6 +3,7 @@ package io.aerofleet.cloud.alarm;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.BadRequestException;
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler.NotFoundException;
 import io.aerofleet.cloud.api.service.EmergencyOrchService;
+import io.aerofleet.cloud.gateway.DeviceRegistry;
 import io.aerofleet.cloud.mission.emergency.EmergencyCommand;
 import io.aerofleet.cloud.mission.emergency.EmergencyCommandWorkflow;
 import io.aerofleet.cloud.mission.emergency.OneClickEmergencyResponse;
@@ -41,6 +42,7 @@ class AlarmControllerTest {
     private AlarmLinkageEngine engine;
     private EmergencyCommandWorkflow emergencyWorkflow;
     private OneClickEmergencyResponse oneClickResponse;
+    private DeviceRegistry deviceRegistry;
     private AlarmController controller;
     private final ApplicationEventPublisher noopPublisher = event -> { };
 
@@ -99,7 +101,12 @@ class AlarmControllerTest {
         AlarmToOrchBridge bridge = new AlarmToOrchBridge(orchService);
         engine = new AlarmLinkageEngine(store, bridge);
         emergencyWorkflow = new EmergencyCommandWorkflow();
-        oneClickResponse = new OneClickEmergencyResponse(emergencyWorkflow, orchService);
+        deviceRegistry = new DeviceRegistry();
+        for (int i = 1; i <= 12; i++) {
+            deviceRegistry.registerIfAbsent(i);
+        }
+        oneClickResponse =
+                new OneClickEmergencyResponse(emergencyWorkflow, orchService, deviceRegistry);
         controller = new AlarmController(engine, store, emergencyWorkflow, oneClickResponse);
     }
 
@@ -388,7 +395,7 @@ class AlarmControllerTest {
                 .thenThrow(new RuntimeException("orchestration down"));
         EmergencyCommandWorkflow failingWorkflow = new EmergencyCommandWorkflow();
         OneClickEmergencyResponse failingOneClick =
-                new OneClickEmergencyResponse(failingWorkflow, failing);
+                new OneClickEmergencyResponse(failingWorkflow, failing, deviceRegistry);
         AlarmController failingController =
                 new AlarmController(engine, store, failingWorkflow, failingOneClick);
 

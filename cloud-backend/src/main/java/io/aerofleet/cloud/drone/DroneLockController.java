@@ -71,7 +71,12 @@ public class DroneLockController {
             throw new BadRequestException("lockedBy is required");
         }
         LockState.Action action = parseAction(request.getAction());
-        return lockService.lock(sysid, request.getReason(), request.getLockedBy(), action);
+        try {
+            return lockService.lock(sysid, request.getReason(), request.getLockedBy(), action);
+        } catch (IllegalStateException e) {
+            // 离线 / command ACK 超时或被拒：明确返回失败，不把未执行的锁当成成功。
+            throw new BadRequestException(e.getMessage());
+        }
     }
 
     /**

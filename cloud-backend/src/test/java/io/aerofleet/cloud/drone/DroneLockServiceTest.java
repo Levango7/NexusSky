@@ -1,13 +1,23 @@
 package io.aerofleet.cloud.drone;
 
 import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.gateway.UdpGateway;
+import io.aerofleet.cloud.mission.common.DroneCommandService;
+import io.aerofleet.cloud.telemetry.PendingAcks;
+import io.aerofleet.mavlink.enums.MavEnums;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /**
  * {@link DroneLockService} 单元测试：远程锁定/解锁/状态管理。
@@ -17,8 +27,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DisplayName("DroneLockService 远程锁定/解锁")
 class DroneLockServiceTest {
 
+    private DroneCommandService acceptedCommands() {
+        DroneCommandService commands = mock(DroneCommandService.class);
+        when(commands.disarm(anyInt())).thenReturn(MavEnums.MAV_RESULT_ACCEPTED);
+        when(commands.land(anyInt())).thenReturn(MavEnums.MAV_RESULT_ACCEPTED);
+        when(commands.rtl(anyInt())).thenReturn(MavEnums.MAV_RESULT_ACCEPTED);
+        return commands;
+    }
+
     private DroneLockService newService(DeviceRegistry registry) {
-        return new DroneLockService(registry);
+        return new DroneLockService(registry, acceptedCommands());
     }
 
     // ------------------------------------------------------------------
@@ -242,5 +260,76 @@ class DroneLockServiceTest {
 
         // 不抛异常
         svc.clearLockState(99);
+    }
+
+    @Test
+    @DisplayName("lock 按动作真实下发 disarm/land/rtl，不只在内存里记锁")
+    void lockDispatchesRealCommandByAction() {
+        DeviceRegistry registry = new DeviceRegistry();
+        registry.registerIfAbsent(1);
+        registry.registerIfAbsent(2);
+        registry.registerIfAbsent(3);
+        DroneCommandService commands = acceptedCommands();
+        DroneLockService svc = new DroneLockService(registry, commands);
+
+        svc.lock(1, "r", "op", LockState.Action.DISARM);
+        svc.lock(2, "r", "op", LockState.Action.FORCE_LAND);
+        svc.lock(3, "r", "op", LockState.Action.RETURN_TO_LAUNCH);
+
+        verify(commands).disarm(1);
+        verify(commands).land(2);
+        verify(commands).rtl(3);
+        assertThat(svc.isLocked(1)).isTrue();
+        assertThat(svc.isLocked(2)).isTrue();
+        assertThat(svc.isLocked(3)).isTrue();
+    }
+
+    @Test
+    @DisplayName("lock 命令被拒/超时：不记锁，不当成功")
+    void lockCommandFailureDoesNotMarkLocked() {
+        DeviceRegistry registry = new DeviceRegistry();
+        registry.registerIfAbsent(1);
+        DroneCommandService commands = mock(DroneCommandService.class);
+        when(commands.disarm(1)).thenThrow(
+                new DroneCommandService.CommandException("command 400 rejected", 4));
+        DroneLockService svc = new DroneLockService(registry, commands);
+
+        assertThatThrownBy(() -> svc.lock(1, "r", "op", LockState.Action.DISARM))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("DISARM failed");
+        assertThat(svc.isLocked(1)).isFalse();
+        assertThat(svc.getLockState(1).isLocked()).isFalse();
+    }
+
+    @Test
+    @DisplayName("锁离线无人机：拒绝，不发命令")
+    void lockOfflineDroneIsRejected() {
+        DeviceRegistry registry = new DeviceRegistry();
+        registry.registerIfAbsent(1).online = false;
+        DroneCommandService commands = mock(DroneCommandService.class);
+        DroneLockService svc = new DroneLockService(registry, commands);
+
+        assertThatThrownBy(() -> svc.lock(1, "r", "op", LockState.Action.DISARM))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("offline");
+        verifyNoInteractions(commands);
+    }
+
+    @Test
+    @DisplayName("已锁定无人机的后续 MAVLink 命令被守卫拒绝，不发给网关")
+    void lockedDroneRejectsOutboundCommands() {
+        UdpGateway gateway = mock(UdpGateway.class);
+        DeviceRegistry registry = new DeviceRegistry();
+        registry.registerIfAbsent(1);
+        DroneCommandService commands =
+                new DroneCommandService(gateway, new PendingAcks(), registry, 1);
+        DroneLockService lockService = mock(DroneLockService.class);
+        when(lockService.isLocked(1)).thenReturn(true);
+        ReflectionTestUtils.setField(commands, "droneLockService", lockService);
+
+        assertThatThrownBy(() -> commands.arm(1))
+                .isInstanceOf(DroneCommandService.CommandException.class)
+                .hasMessageContaining("locked");
+        verifyNoInteractions(gateway);
     }
 }

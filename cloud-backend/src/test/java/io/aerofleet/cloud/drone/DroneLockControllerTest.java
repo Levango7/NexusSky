@@ -2,6 +2,8 @@ package io.aerofleet.cloud.drone;
 
 import io.aerofleet.cloud.api.exception.ApiExceptionHandler;
 import io.aerofleet.cloud.gateway.DeviceRegistry;
+import io.aerofleet.cloud.mission.common.DroneCommandService;
+import io.aerofleet.mavlink.enums.MavEnums;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -18,6 +20,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * {@link DroneLockController} REST API 端点测试（MockMvc standaloneSetup）。
@@ -31,13 +36,18 @@ class DroneLockControllerTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private DeviceRegistry registry;
+    private DroneCommandService commands;
     private DroneLockService lockService;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         registry = new DeviceRegistry();
-        lockService = new DroneLockService(registry);
+        commands = mock(DroneCommandService.class);
+        when(commands.disarm(anyInt())).thenReturn(MavEnums.MAV_RESULT_ACCEPTED);
+        when(commands.land(anyInt())).thenReturn(MavEnums.MAV_RESULT_ACCEPTED);
+        when(commands.rtl(anyInt())).thenReturn(MavEnums.MAV_RESULT_ACCEPTED);
+        lockService = new DroneLockService(registry, commands);
         DroneLockController controller = new DroneLockController(lockService, registry);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new ApiExceptionHandler())
@@ -80,6 +90,24 @@ class DroneLockControllerTest {
                 .andExpect(jsonPath("$.action").value("FORCE_LAND"))
                 .andExpect(jsonPath("$.lockTimeMs").isNumber())
                 .andExpect(jsonPath("$.unlockTimeMs").value(0));
+    }
+
+    @Test
+    @DisplayName("POST /lock 命令被拒时返回 400，且不记成已锁定")
+    void lockCommandFailureReturns400AndLeavesUnlocked() throws Exception {
+        registry.registerIfAbsent(2);
+        when(commands.disarm(2)).thenThrow(
+                new DroneCommandService.CommandException("command 400 rejected", 4));
+
+        mockMvc.perform(post("/api/v1/drone-lock/2/lock")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(lockBody("test", "op", "DISARM"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(
+                        org.hamcrest.Matchers.containsString("lock action DISARM failed")));
+        mockMvc.perform(get("/api/v1/drone-lock/2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.locked").value(false));
     }
 
     @Test

@@ -46,8 +46,8 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | /api/v1/drone-lock/{sysid}/lock | 锁定无人机 |
-| POST | /api/v1/drone-lock/{sysid}/unlock | 解锁无人机 |
+| POST | /api/v1/drone-lock/{sysid}/lock | 锁定无人机（真实下发 MAVLink，ACK 后记锁） |
+| POST | /api/v1/drone-lock/{sysid}/unlock | 解锁无人机（清除锁定守卫） |
 | GET | /api/v1/drone-lock/{sysid} | 获取锁定状态 |
 | GET | /api/v1/drone-lock/locked | 获取所有已锁定无人机 |
 | GET | /api/v1/drone-lock/all | 获取所有无人机锁定状态 |
@@ -274,10 +274,10 @@
 | POST | /api/v1/autodispatch/{dispatchId}/abort | 中止出警任务 |
 | GET | /api/v1/autodispatch/config | 获取自动出警配置 |
 | PUT | /api/v1/autodispatch/config | 更新自动出警配置 |
-| POST | /api/v1/voice-intercom/{sysid}/start | 启动双向语音对讲 |
-| POST | /api/v1/voice-intercom/{sysid}/stop | 停止语音对讲 |
-| GET | /api/v1/voice-intercom/{sysid}/status | 语音对讲状态查询 |
-| POST | /api/v1/voice-intercom/{sysid}/broadcast | 广播喊话 |
+| POST | /api/v1/voice-intercom/{sysid}/start | 当前未实现，返回 501 UNSUPPORTED |
+| POST | /api/v1/voice-intercom/{sysid}/stop | 当前未实现，返回 501 UNSUPPORTED |
+| GET | /api/v1/voice-intercom/{sysid}/status | 返回 UNSUPPORTED，不伪造 ACTIVE |
+| POST | /api/v1/voice-intercom/{sysid}/broadcast | 当前未实现，返回 501，不假装已发送 |
 | GET | /api/v1/video-stream/{sysid}/url | 获取视频流 URL |
 | POST | /api/v1/video-stream/{sysid}/start | 启动视频流推送 |
 | POST | /api/v1/video-stream/{sysid}/stop | 停止视频流 |
