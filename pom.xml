@@ -53,7 +53,7 @@
          ================================================================ -->
 
     <!-- 安全覆写：Trivy/Semgrep 门禁红因，详见下方 dependencyManagement 注释 -->
-    <tomcat.version>10.1.59</tomcat.version>
+    <tomcat.version>10.1.62</tomcat.version>
     <netty.version>4.1.138.Final</netty.version>
     <postgresql.version>42.7.13</postgresql.version>
     <jackson.version>2.21.7</jackson.version>
@@ -105,21 +105,24 @@
            依据：CVE-2026-65182/65905/68525（tomcat 10.1.59；10.1.58 已从
            Central 撤回，元数据里不存在）、CVE-2026-75595/59901（netty
            4.1.138.Final）、CVE-2026-54291（postgresql 42.7.13）、
-           CVE-2026-68497（jackson-core/databind 2.21.7）。-->
+           CVE-2026-68497（jackson-core/databind 2.21.7）。
+           2026-12-23 追加：CVE-2026-118028（GHSA-hjgg-fgrg-v37h，CRITICAL，
+           Tomcat RewriteValve 规则匹配不中断，影响 10.1.20–10.1.61，修复版
+           10.1.62）——10.1.59 落入区间，三件套一起抬到 10.1.62。-->
       <dependency>
         <groupId>org.apache.tomcat.embed</groupId>
         <artifactId>tomcat-embed-core</artifactId>
-        <version>10.1.59</version>
+        <version>10.1.62</version>
       </dependency>
       <dependency>
         <groupId>org.apache.tomcat.embed</groupId>
         <artifactId>tomcat-embed-el</artifactId>
-        <version>10.1.59</version>
+        <version>10.1.62</version>
       </dependency>
       <dependency>
         <groupId>org.apache.tomcat.embed</groupId>
         <artifactId>tomcat-embed-websocket</artifactId>
-        <version>10.1.59</version>
+        <version>10.1.62</version>
       </dependency>
       <dependency>
         <groupId>io.netty</groupId>

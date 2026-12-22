@@ -1,5 +1,12 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(deps): Tomcat 10.1.59 → 10.1.62（CVE-2026-118028，Security Scan 阻断）
+
+CI 必需检查 `Security Scan` 的 Trivy 扫描在 2026-12-23 报 `tomcat-embed-core` 命中 CVE-2026-118028（GHSA-hjgg-fgrg-v37h，CRITICAL：RewriteValve `[F]/[G]/[R]` 规则匹配不中断），影响 10.1.20–10.1.61、修复版 10.1.62；与本 PR 改动无关，但会阻断所有新 PR（同日更早的 master CI 还是绿的，是 Trivy DB 刷新后才出现）。
+
+- 根 pom 的 `tomcat-embed-core` / `tomcat-embed-el` / `tomcat-embed-websocket` 三件套及 `tomcat.version` 属性由 10.1.59 抬到 **10.1.62**（10.1.62 / 10.1.63 在 OSV 均无命中，取首个修复版）。
+- 验证：`dependency:tree` 确认解析为 10.1.62；cloud-backend 全量 **4411/4411** 通过；测试计数不变（Java 6689 / cloud 4411 / 前端 718）。
+
 ## [Unreleased] — fix(comm): 通信与审批真实性收口（签名时间戳原子 / PendingAcks 清理 / NTRIP 关旧连接 / 审批写穿 fail-closed / 链路质量标注模拟）
 
 2026-12-23 复核报告 P1 正确性下一批（§5.1/§5.2/§5.6 中可独立验收的五处）。
@@ -4509,7 +4516,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-23 共有 366 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-23 共有 367 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5001,7 +5008,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 366 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 367 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
