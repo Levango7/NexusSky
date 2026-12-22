@@ -306,8 +306,11 @@ class NtripRtcmForwarderTest {
 
         @Override
         public void close() {
-            closed = true;
-            closeCount.incrementAndGet();
+            // 幂等：关停时 close() 与 worker 的 try-with-resources 可能各调一次
+            if (!closed) {
+                closed = true;
+                closeCount.incrementAndGet();
+            }
         }
     }
 

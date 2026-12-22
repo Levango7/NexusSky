@@ -128,40 +128,36 @@ public class NtripRtcmForwarder implements AutoCloseable {
         Rtcm3Framer framer = new Rtcm3Framer();
         byte[] buf = new byte[8192];
         while (running) {
-            NtripClient client = newClient();
-            activeClient = client;
-            try {
-                client.connect();
-                log.info("NTRIP caster 已连接：{}:{}/{}", host, port, mountpoint);
-                while (running) {
-                    int n = client.read(buf);
-                    if (n == -1) {
-                        throw new IOException("caster 关闭了连接（EOF）");
-                    }
-                    bytesReceived.addAndGet(n);
-                    byte[] chunk = new byte[n];
-                    System.arraycopy(buf, 0, chunk, 0, n);
-                    for (byte[] rtcm : framer.feed(chunk)) {
-                        rtcmFrames.incrementAndGet();
-                        forward(rtcm);
-                    }
-                }
-            } catch (IOException e) {
-                if (!running) {
-                    return;   // 关停路径：别把 close() 咬出的异常当故障刷日志
-                }
-                log.warn("NTRIP 链路中断，{}ms 后重连（累计重连 {}）：{}",
-                        reconnectDelayMs, reconnects.incrementAndGet(), e.getMessage());
-            } finally {
-                // 旧实现重连时直接 new NtripClient 丢弃引用，旧 socket 只能等 GC
-                // 终结或进程退出才释放：断线重连一次泄漏一个 fd（长跑把 caster 侧
-                // 并发连接数打满，表现为"越重连越连不上"）。这里保证每次都关。
-                activeClient = null;
+            // try-with-resources：旧实现重连时直接 new NtripClient 丢弃引用，旧 socket
+            // 只能等 GC 终结或进程退出才释放——断线重连一次泄漏一个 fd（长跑把 caster
+            // 侧并发连接数打满，表现为"越重连越连不上"）。每轮结束必关。
+            try (NtripClient client = newClient()) {
+                activeClient = client;
                 try {
-                    client.close();
-                } catch (RuntimeException ignored) {
-                    // close 自身失败不影响重连
+                    client.connect();
+                    log.info("NTRIP caster 已连接：{}:{}/{}", host, port, mountpoint);
+                    while (running) {
+                        int n = client.read(buf);
+                        if (n == -1) {
+                            throw new IOException("caster 关闭了连接（EOF）");
+                        }
+                        bytesReceived.addAndGet(n);
+                        byte[] chunk = new byte[n];
+                        System.arraycopy(buf, 0, chunk, 0, n);
+                        for (byte[] rtcm : framer.feed(chunk)) {
+                            rtcmFrames.incrementAndGet();
+                            forward(rtcm);
+                        }
+                    }
+                } catch (IOException e) {
+                    if (!running) {
+                        return;   // 关停路径：别把 close() 咬出的异常当故障刷日志
+                    }
+                    log.warn("NTRIP 链路中断，{}ms 后重连（累计重连 {}）：{}",
+                            reconnectDelayMs, reconnects.incrementAndGet(), e.getMessage());
                 }
+            } finally {
+                activeClient = null;
                 // 断线后字节流边界作废，framer 必须重建
                 framer = new Rtcm3Framer();
             }
