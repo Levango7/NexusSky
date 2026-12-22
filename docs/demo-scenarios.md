@@ -79,7 +79,7 @@
 当前项目测试基线：**6689 tests，0 failures**（全部通过）。
 | 模块 | 测试数 | 说明 |
 |---|---|---|
-| mavlink-core | 536 | MAVLink 协议编解码、CRC 一致性 |
+| mavlink-core | 537 | MAVLink 协议编解码、CRC 一致性 |
 | orchestration-core | 126 | M9 五阶段编排引擎、覆盖优化、优先级/重规划、机队状态端口 |
 | drone-sim | 1375 | Mesh 路由、卫星链路、视觉感知、故障模拟 |
 | link-sim | 139 | 链路损伤、画像、控制通道 |
