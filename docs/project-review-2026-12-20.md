@@ -207,7 +207,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | 默认 NodePort 30080 直接暴露 gcs-web/nginx，绕开 Ingress TLS；生产默认风险 | `values.yaml:160-161`、`service.yaml:58-69`、`ingress.yaml:14-31` | **后续 P0 已修**：Helm values 与 `deploy/k8s/gcs-web.yaml` 默认改 ClusterIP，走 Ingress TLS；NodePort 需显式 opt-in |
 | Alertmanager receiver 无 webhook/email；Prometheus/Grafana/Loki 绑定 0.0.0.0；Grafana 默认 admin/nexussky | `deploy/monitoring/alertmanager.yml:18-20` 等 | **后续 P0 已修（监控）**：默认 receiver 指向同 compose 的 alert-sink（JSONL 落盘）；Prometheus/AM/Grafana/Loki 端口只绑 127.0.0.1；Grafana 默认口令移除，必须显式 `GRAFANA_ADMIN_PASSWORD`。生产仍应接真实值班平台。 |
 | Argo Rollouts 用 `:latest + IfNotPresent`，与 Helm 模板的 latest→Always 相反 | `deploy/argo-rollouts/cloud-backend-rollout.yaml:62-65` | **后续 P0 已修**：rollout 固定为 GHCR manifest digest（2026-12-20 查询 latest 的 digest），不再用可变 latest + 缓存；升级须显式改 digest。Helm/K8s 静态清单的 latest 属后续批量发布改造 |
-| master required checks（38）漏 `orchestration-core` 与 `e2e-dock-mqtt`；红色仍可合并 | branch protection 只读 API + `ci.yml` | **未修**（需仓库管理员补保护，不是代码） |
+| master required checks（38）漏 `orchestration-core` 与 `e2e-dock-mqtt`；红色仍可合并 | branch protection 只读 API + `ci.yml` | **已修（2026-12-23）**：required status checks 38 → **40**，补 `Java orchestration-core` 与 `E2E dock MQTT (真 broker + 真后端 transport=mqtt + 设备侧对端)`；历史 6 次 CI 运行两 job 6/6 通过（分支保护 API 变更，无代码 diff） |
 | `check-release-config.py` 只验存在性，不验 tag 前缀/先测试后发布 | 本次已补 tag 前缀；其余未补 | **部分修复** |
 
 ### 5.5 存储 / 合规 / 运营
@@ -224,9 +224,9 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 
 - **M9 应急编排**：引擎默认 `false`（`application.properties:266`）；开启后 `EmergencyOrchEngineService` 的四个集成端口仍为 null，位置审批/载荷日志不闭环；所以“全流程闭环”不能成立。**未修**。
 - **一键应急响应**：`autoDeploy` 不查在线/租户就造 1..N 架次；编排返回 -1 仍进入 EXECUTING 并记“plan -1 started”（`OneClickEmergencyResponse.java:79-90,119-124,148-158`）。**2026-12-22 已修**：编排启动失败现进入 FAILED 终态、不再进入 EXECUTING 或记录“plan -1 started”；`autoDeploy` 改为只取 `DeviceRegistry.all()` 中当前租户可见的在线设备，按 sysid 取前预设数量；无在线可见设备转 FAILED 并记录原因、不启动编排，少于预设时按实际可用数量降级部署并记录降级。**未修**：选机仍只看 sysid 顺序，不考虑能力/电量/距离。
-- **调度重试 bug**：`failTask` 后 `retryTask→assignTask` 命中旧幂等记录直接返回，不入队也不下发，但返回 true；单派/greedy 不筛 online，能力分恒 50（`TaskAssignmentService.java:154-179,517-547,675-725`）。**2026-12-22 部分已修**：`retryTask` 仅接受失败任务，显式移除旧分配后重新分配并重新入队/发布，失败时恢复旧记录且不消耗次数；单派/greedy 不筛 online、能力分恒 50 仍未修。
-- **M11 自适应圆弧**：切线 clamp 后仍用原 R 定心采样，短边圆弧可能不闭合（`AdaptivePathStrategy.java:430-435,460-501`）；执行默认关闭，属 advisory/测试 harness，不在主链。**未修**。
-- **CV 评测/外源**：greedy 按 5m+truth cap、重复贴 A 会多计 TP；外源失败返空仍记 external，与“回退 truth”不符（`CvEvalService.java:112-124,247-263`、`ExternalVisionSource.java:76-95`）。**未修**。
+- **调度重试 bug**：`failTask` 后 `retryTask→assignTask` 命中旧幂等记录直接返回，不入队也不下发，但返回 true；单派/greedy 不筛 online，能力分恒 50（`TaskAssignmentService.java:154-179,517-547,675-725`）。**2026-12-22 部分已修**：`retryTask` 仅接受失败任务，显式移除旧分配后重新分配并重新入队/发布，失败时恢复旧记录且不消耗次数。**2026-12-23 已修剩余**：`assignTask`/`assignTasks`（GA 与贪心）统一跳过 `online=false`，无在线机返回失败“无在线无人机”；`scoreDrone` 能力分改用 `capabilityMatch(d, req)`（按任务类型电量门槛 + 当前负载，离线为 0）。**仍未修**：一键应急选机仍只看 sysid 顺序，不按能力/电量/距离排序。
+- **M11 自适应圆弧**：切线 clamp 后仍用原 R 定心采样，短边圆弧可能不闭合（`AdaptivePathStrategy.java:430-435,460-501`）；执行默认关闭，属 advisory/测试 harness，不在主链。**已修（2026-12-23）**：切线被 clamp 时按 `R_eff = t / tan(θ/2)` 反推有效半径定心与采样，起止切点都落在两段直线上；新增 5m 短边 + R=10m 用例。
+- **CV 评测/外源**：greedy 按 5m+truth cap、重复贴 A 会多计 TP；外源失败返空仍记 external，与“回退 truth”不符（`CvEvalService.java:112-124,247-263`、`ExternalVisionSource.java:76-95`）。**2026-12-23 部分已修**：`ExternalVisionSource.detectChecked()` 区分调用失败与成功零检出，`CaptureService.detectFromExternal` 在 JPEG 拉取失败 / 非 200 / 响应整体非法时真正回退 `ProjectionVisionSource` 并标 `truth(fallback)`（旧实现内部吞异常返空，catch 永不触发）；推理成功零检出仍记 `external`。**仍未修**：`CvEvalService.greedy` 无真值 id 一对一，重复检出多计 TP。
 - **DroneLock** 仅内存 Map、`isLocked` 无业务调用、不下发禁飞命令，报锁定成功却不禁飞（`DroneLockService.java:30-74`）；**语音对讲**只拼文本记历史、回 SENT 未下发（`VoiceIntercomService.java:128-153`）；**通信质量**里存在随机数造值路径（`LinkQualityMonitor.java:57-98`）。这些“界面有回执 ≠ 动作发生”应列为对外口径一级风险。**2026-12-22 部分已修**：DroneLock 现在按动作真实下发 DISARM/NAV_LAND/RTL，只有飞控 ACCEPTED ACK 后才记锁，离线或失败返回 400 且不记锁；`DroneCommandService` 在锁定期拒绝出站命令，解锁后放行。语音对讲没有真实音频/TTS 下行通道，改为明确 fail-closed：状态 UNSUPPORTED、POST 返回 501、不写历史、不返回 SENT。**2026-12-23 部分已修**：`LinkQuality` 增加 `simulated` 来源标记，`LinkQualityMonitor` 产出一律 `simulated=true`，`/comm-adapt/quality*` 返回 `simulated`/`dataSource` 字段——随机占位值不再冒充实测。**仍未修**：真实链路指标采集（需 link-sim 接入真实遥测后替换采集实现）。
 
 ---
@@ -357,3 +357,14 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **审批写穿失败 fail-closed**：`persistTicket` 由吞 WARN 改为记 ERROR + 计数并返回布尔；`create` 失败撤单返回 null，`approve`/`reject` 失败回滚内存状态并返回新增 `Code.PERSIST_FAILED` → 控制器 503。后台路径（claim/recordAttempt/expire）记 ERROR 并计数，不阻断调度。新增 4 例（submit/approve/reject 失败 + 控制器 503）。
 - **链路质量标注模拟来源**：`LinkQuality` 增加 `simulated`；`LinkQualityMonitor` 产出一律 `simulated=true`；`/api/v1/comm-adapt/quality*` 返回 `simulated` 与 `dataSource: SIMULATED|MEASURED`。新增 1 例。**仍未修**：真实链路指标采集。
 - **仍未闭合（本批明确不做）**：Mesh 载荷转发（需新增数据消息类型 + 逐目的地发送能力，属协议级改造）、LoRa sender id（分片头 3→4 字节，需同步两个适配器与线格式测试）、通信质量真实遥测源；以及 §5/§7 其余项（M9 端口、调度在线过滤/能力分、M11、CV、存储回补、审计租户列、备份恢复演练与真机 T1、master required checks）。
+
+## 13. 调度真实性 / M11 / CV 外源 / 必过检查批次（2026-12-23）
+
+基线 `origin/master` `6d2db2c1`（含 #455）。本批收口 §5.4/§5.6 中可独立验收的三处修正，并补齐分支保护：
+
+- **调度只派在线无人机 + 能力分不再恒定**：`TaskAssignmentService.assignTask` / `assignTasks`（GA 与贪心）全部跳过 `online=false`；无在线机时返回失败“无在线无人机”且不建分配记录；`scoreDrone` 能力分由常量 50 改为 `capabilityMatch(d, req)`（按任务类型电量门槛 + 当前负载计算，离线为 0）。新增 4 例，2 个旧测试类的夹具同步为在线机。
+- **M11 短边圆弧闭合**：`AdaptivePathStrategy.dubinsArc` 在切线长度被相邻段 clamp 后按 `R_eff = t / tan(θ/2)` 反推有效半径定心与采样（旧实现仍用原 R，短边处圆弧终点偏离出射段）。新增 1 例（5m 短边 + R=10m）。
+- **CV 外源失败真正回退**：`ExternalVisionSource.detectChecked()` 区分调用失败与成功零检出；`CaptureService.detectFromExternal` 在 JPEG 拉取失败 / 非 200 / 响应整体非法时回退 `ProjectionVisionSource` 并标 `truth(fallback)`（旧实现内部吞异常返空，catch 永不触发）；推理成功零检出仍记 `external`。新增 5 例 + `ExternalVisionSourceTest` 5 例。**仍未修**：`CvEvalService.greedy` 无真值 id 一对一，重复检出多计 TP。
+- **master 必过检查补齐**：分支保护 required status checks 38 → **40**，补 `Java orchestration-core` 与 `E2E dock MQTT (真 broker + 真后端 transport=mqtt + 设备侧对端)`（历史 6 次 CI 运行两 job 6/6 通过）。走 GitHub API，无代码 diff。
+- **验证**：cloud-backend **4425/4425**（+14）、drone-sim **1376/1376**（+1）、Java 全仓 **6704/6704**（+15）；前端未改仍 718。口径文档计数已同步（6689→6704、cloud 4411→4425、drone-sim 1375→1376）。
+- **仍未闭合**：Mesh 载荷转发、LoRa sender id、通信质量真实遥测源、M9 四端口、CV greedy 重复 TP、存储回补、审计租户列、备份恢复演练与真机 T1、发布运维项。

@@ -388,7 +388,8 @@ public class AdaptivePathStrategy {
      *   <li>转角 θ = acos(in·out)</li>
      *   <li>切线长度 t = R·tan(θ/2)，限制不超过相邻段长度的 {@value #TANGENT_LEN_FRACTION}</li>
      *   <li>切点 start = curr − in·t，end = curr + out·t（本地坐标）</li>
-     *   <li>圆心 O = start + R·n̂，n̂ 为入射方向法向（指向转角内侧）</li>
+     *   <li>有效半径 R_eff = t / tan(θ/2)（t 被 clamp 时随 t 缩小），圆心 O = start + R_eff·n̂，
+     *       n̂ 为入射方向法向（指向转角内侧）——保证 start/end 都在以 O 为心、R_eff 为半径的圆上</li>
      *   <li>圆弧从 start 到 end 绕 O 采样 {@value #ARC_SAMPLES} 个点</li>
      * </ul>
      * 退化情况（相邻段过短、转角过小、切线长度≈0）直接返回 curr 单点。
@@ -427,7 +428,8 @@ public class AdaptivePathStrategy {
         }
 
         // 切线长度 t = R * tan(θ/2)
-        double tangentLen = turnRadius * Math.tan(turnAngle / 2.0);
+        double tanHalf = Math.tan(turnAngle / 2.0);
+        double tangentLen = turnRadius * tanHalf;
         // 限制切线长度不超过相邻段的 TANGENT_LEN_FRACTION，避免切点越过 prev/next
         tangentLen = Math.min(tangentLen, len1 * TANGENT_LEN_FRACTION);
         tangentLen = Math.min(tangentLen, len2 * TANGENT_LEN_FRACTION);
@@ -457,8 +459,12 @@ public class AdaptivePathStrategy {
             normalN = inE;
             normalE = -inN;
         }
-        double centerN = startN + turnRadius * normalN;
-        double centerE = startE + turnRadius * normalE;
+        // 切线长度被相邻段长度 clamp 时，若仍按原 turnRadius 定心，终点不在该圆上
+        // （圆弧端点落不到出射段的切点，路径在短边处不闭合）。按 t = R_eff * tan(θ/2)
+        // 反推有效半径，保证起止切点都在同一圆上。
+        double effectiveRadius = tangentLen / tanHalf;
+        double centerN = startN + effectiveRadius * normalN;
+        double centerE = startE + effectiveRadius * normalE;
 
         // 起始角和终止角（从圆心到切点的极角）
         double startAngle = Math.atan2(startE - centerE, startN - centerN);
@@ -491,8 +497,8 @@ public class AdaptivePathStrategy {
         for (int s = 0; s <= ARC_SAMPLES; s++) {
             double t = (double) s / ARC_SAMPLES;
             double angle = startAngle + deltaAngle * t;
-            double n = centerN + turnRadius * Math.cos(angle);
-            double e = centerE + turnRadius * Math.sin(angle);
+            double n = centerN + effectiveRadius * Math.cos(angle);
+            double e = centerE + effectiveRadius * Math.sin(angle);
             arc.add(new double[]{
                     GeoUtil.latOf(curr[0], curr[1], n, e),
                     GeoUtil.lonOf(curr[0], curr[1], n, e),
