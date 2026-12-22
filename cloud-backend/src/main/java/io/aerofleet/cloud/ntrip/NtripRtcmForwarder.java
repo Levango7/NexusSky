@@ -59,6 +59,8 @@ public class NtripRtcmForwarder implements AutoCloseable {
 
     private volatile boolean running;
     private Thread worker;
+    /** 当前连接（供 close() 主动打断阻塞读、以及重连时确保旧连接被关闭）。 */
+    private volatile NtripClient activeClient;
     private final AtomicLong reconnects = new AtomicLong();
     private final AtomicLong bytesReceived = new AtomicLong();
     private final AtomicLong rtcmFrames = new AtomicLong();
@@ -106,16 +108,28 @@ public class NtripRtcmForwarder implements AutoCloseable {
     @PreDestroy
     public synchronized void close() {
         running = false;
+        NtripClient c = activeClient;
+        if (c != null) {
+            // 先关连接再 interrupt：read() 阻塞在 socket 上时，interrupt 叫不醒它
+            // （NIO 才响应中断），不关就最多要等 readTimeout 才退出。
+            c.close();
+        }
         if (worker != null) {
             worker.interrupt();
         }
     }
 
+    /** 连接工厂（测试可覆写以注入假 caster 客户端）。 */
+    NtripClient newClient() {
+        return new NtripClient(host, port, mountpoint, user, password);
+    }
+
     private void runLoop() {
         Rtcm3Framer framer = new Rtcm3Framer();
-        NtripClient client = new NtripClient(host, port, mountpoint, user, password);
         byte[] buf = new byte[8192];
         while (running) {
+            NtripClient client = newClient();
+            activeClient = client;
             try {
                 client.connect();
                 log.info("NTRIP caster 已连接：{}:{}/{}", host, port, mountpoint);
@@ -138,11 +152,22 @@ public class NtripRtcmForwarder implements AutoCloseable {
                 }
                 log.warn("NTRIP 链路中断，{}ms 后重连（累计重连 {}）：{}",
                         reconnectDelayMs, reconnects.incrementAndGet(), e.getMessage());
+            } finally {
+                // 旧实现重连时直接 new NtripClient 丢弃引用，旧 socket 只能等 GC
+                // 终结或进程退出才释放：断线重连一次泄漏一个 fd（长跑把 caster 侧
+                // 并发连接数打满，表现为"越重连越连不上"）。这里保证每次都关。
+                activeClient = null;
+                try {
+                    client.close();
+                } catch (RuntimeException ignored) {
+                    // close 自身失败不影响重连
+                }
+                // 断线后字节流边界作废，framer 必须重建
+                framer = new Rtcm3Framer();
             }
-            // 断线后字节流边界作废，framer 必须重建
-            framer = new Rtcm3Framer();
-            client = new NtripClient(host, port, mountpoint, user, password);
-            sleepQuietly(reconnectDelayMs);
+            if (running) {
+                sleepQuietly(reconnectDelayMs);
+            }
         }
     }
 

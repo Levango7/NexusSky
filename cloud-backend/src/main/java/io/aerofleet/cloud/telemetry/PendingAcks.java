@@ -142,6 +142,11 @@ public class PendingAcks {
                     @SuppressWarnings("unchecked")
                     CompletableFuture<Object> f = (CompletableFuture<Object>) p.future;
                     f.complete(response);
+                    // 同一 Pending 可能挂在多个 key 下（expectMissionRequest 同时挂
+                    // MISSION_REQUEST / MISSION_REQUEST_INT）。只从命中的 key 移除会在
+                    // 另一个 key 下留下一个已完成的"影子等待者"：它永不再被消费，
+                    // 却一直占着表项（泄漏），且每来一个响应都要遍历它。
+                    removeEverywhere(p);
                     consumedHere = true;
                     matched = true;
                 }
@@ -224,6 +229,10 @@ public class PendingAcks {
                 if (p.future == future && e.getValue().remove(p)) {
                     removed = true;
                 }
+            }
+            if (e.getValue().isEmpty()) {
+                // 空 key 不清理会随"上传结束残留等待者"不断累积 map 条目
+                pendings.remove(e.getKey(), e.getValue());
             }
         }
         if (removed) {

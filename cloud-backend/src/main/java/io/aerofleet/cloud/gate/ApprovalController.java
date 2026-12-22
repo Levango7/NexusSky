@@ -195,6 +195,10 @@ public class ApprovalController {
             case NOT_FOUND -> ResponseEntity.status(404)
                     .body(Map.of("error", "approval not found"));
             case CONFLICT -> ResponseEntity.status(409).body(body);
+            // 状态落库失败：内存已回滚，明确 503 让调用方重试，不假装 200
+            case PERSIST_FAILED -> ResponseEntity.status(503).body(Map.of(
+                    "error", "approval state could not be persisted; retry",
+                    "approval", body));
             default -> ResponseEntity.ok(body);
         };
     }

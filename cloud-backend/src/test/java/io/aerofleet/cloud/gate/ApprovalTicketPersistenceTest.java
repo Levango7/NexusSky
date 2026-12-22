@@ -129,19 +129,62 @@ class ApprovalTicketPersistenceTest {
     }
 
     @Test
-    @DisplayName("仓库异常不炸审批主链：submit/approve 照常返回")
-    void repositoryFailureDoesNotBreakApproval() {
+    @DisplayName("落库失败 fail-closed：submit 返回 null 且不留内存幽灵单")
+    void repositoryFailureOnCreateFailsClosed() {
         when(repository.save(any(ApprovalTicketEntity.class)))
                 .thenThrow(new RuntimeException("db down"));
 
         ApprovalRequest request = service.submit(9, "ARM_START_MISSION",
                 "s", params(1L, 5L), 7);
-        ApprovalService.Outcome outcome =
-                service.approve(request.getId(), "alice", "", "", 7);
 
+        assertThat(request).isNull();
+        assertThat(service.size()).isZero();
+        assertThat(service.persistFailureCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("落库失败 fail-closed：approve 返回 PERSIST_FAILED、内存回滚为 PENDING、不发布事件")
+    void repositoryFailureOnApproveRollsBack() {
+        ApprovalRequest request = service.submit(9, "ARM_START_MISSION",
+                "s", params(1L, 5L), 7);
         assertThat(request).isNotNull();
-        assertThat(outcome.code()).isEqualTo(ApprovalService.Code.APPROVED);
-        assertThat(service.pendingCount(null)).isZero();
+        long expiresBefore = request.getExpiresAt();
+        org.mockito.Mockito.reset(repository);
+        when(repository.save(any(ApprovalTicketEntity.class)))
+                .thenThrow(new RuntimeException("db down"));
+
+        ApprovalService.Outcome outcome =
+                service.approve(request.getId(), "alice", "ok", "", 7);
+
+        assertThat(outcome.code()).isEqualTo(ApprovalService.Code.PERSIST_FAILED);
+        // 内存回滚：仍是 PENDING，审批人看到的还是"待批"，可以重试
+        ApprovalRequest after = service.get(request.getId(), 7);
+        assertThat(after.getStatus()).isEqualTo(ApprovalRequest.Status.PENDING);
+        assertThat(after.getDecidedBy()).isNull();
+        assertThat(after.getDecidedAt()).isZero();
+        assertThat(after.getExpiresAt()).isEqualTo(expiresBefore);
+        assertThat(service.pendingCount(7)).isEqualTo(1);
+        assertThat(service.persistFailureCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("落库失败 fail-closed：reject 返回 PERSIST_FAILED 且回滚为 PENDING")
+    void repositoryFailureOnRejectRollsBack() {
+        ApprovalRequest request = service.submit(9, "ARM_START_MISSION",
+                "s", params(1L, 5L), 7);
+        org.mockito.Mockito.reset(repository);
+        when(repository.save(any(ApprovalTicketEntity.class)))
+                .thenThrow(new RuntimeException("db down"));
+
+        ApprovalService.Outcome outcome =
+                service.reject(request.getId(), "bob", "no", "", 7);
+
+        assertThat(outcome.code()).isEqualTo(ApprovalService.Code.PERSIST_FAILED);
+        ApprovalRequest after = service.get(request.getId(), 7);
+        assertThat(after.getStatus()).isEqualTo(ApprovalRequest.Status.PENDING);
+        assertThat(after.getDecidedBy()).isNull();
+        assertThat(after.getSettledAt()).isZero();
+        assertThat(service.pendingCount(7)).isEqualTo(1);
     }
 
     @Test
