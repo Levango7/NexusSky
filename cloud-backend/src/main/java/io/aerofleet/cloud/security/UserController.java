@@ -166,18 +166,21 @@ public class UserController {
     }
 
     /**
-     * 更新用户。
+     * 更新用户（局部更新）。
      * <p>
-     * 不允许修改 username；可选修改 password（请求体包含 password 字段时）。
+     * 不允许修改 username；请求体各字段均可选，省略的字段保持原值：
+     * role（校验枚举）、password（非空白才修改）、tenantId、enabled。
+     * 使用独立的 {@link UserUpdateRequest} 而非创建 DTO：后者 username/password/role
+     * 均 {@code @NotBlank}，会让只传部分字段的 PUT 直接被 Bean Validation 400。
      *
      * @param id      用户 ID
-     * @param request 请求体 {role, enabled, tenantId, password?}
+     * @param request 请求体 {role?, enabled?, tenantId?, password?}
      * @return 200 + 更新后的用户（不含 passwordHash），不存在返回 404
      */
     @PutMapping("/{id}")
     @RequireRole(Role.ADMIN)
     public ResponseEntity<?> updateUser(@PathVariable Integer id,
-                                        @Valid @RequestBody UserRequest request) {
+                                        @Valid @RequestBody UserUpdateRequest request) {
         return userRepository.findById(id)
                 .map(user -> {
                     // 跨租户访问控制：非全局管理员只能更新本租户用户

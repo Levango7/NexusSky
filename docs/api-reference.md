@@ -2197,8 +2197,8 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/js
 - 响应: 201 - `{id, username, role, tenantId, enabled, createdAt}`（不含 passwordHash）；400 - username 已存在或 role 非法
 
 **PUT /api/v1/users/{id}** （需 ADMIN 角色）
-- 请求体: `{role?:String, enabled?:Boolean, tenantId?:Integer, password?:String}`（不允许修改 username）
-- 响应: 200 - 更新后的用户（不含 passwordHash）；404 - 用户不存在
+- 请求体: `{role?:String, enabled?:Boolean, tenantId?:Integer, password?:String}`（局部更新：省略的字段保持原值，`enabled` 不传不会重新启用已禁用账号；不允许修改 username，请求体里的 `username` 被忽略）
+- 响应: 200 - 更新后的用户（不含 passwordHash）；400 - role 非法；404 - 用户不存在
 
 **DELETE /api/v1/users/{id}** （需 ADMIN 角色）
 - 响应: 204 - 删除成功；400 - 不允许删除自己；404 - 用户不存在

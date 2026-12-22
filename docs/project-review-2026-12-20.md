@@ -165,7 +165,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | High | API Key 的 `scopes`/`sysid` 字段只入上下文，未在授权决定中强制；设备 Key 可被当同租户 OPERATOR 使用 | `ApiKeyFilter.java:124-133`、`RoleInterceptor.java:131-138` | **后续 P0 已修**：scopes 在 `RoleInterceptor` 强制（role 之上的限制：空/`[]`/`*` 为历史 role-only；`read`、`write`、`drone:*`、`mission:write`、`ingest`；未知 scope 签发 400、已有未知 scope 403 fail-closed）；设备 Key 的 `sysid` 在 `DeviceRegistry.get/all` 可见性强制。历史自由文本 scopes 的 key 需迁移 |
 | High | `/edge/tasks`、`/fusion/{id}`、`/twin/state` 直接读全局内存表；`POST /edge/results` 可写任意 sysid | `EdgeCoordinationController.java:21-36`、`TwinController.java:30-44`、`EdgeCoordinationService.java:13,32-38` | **后续 P0 已修**：读写统一按 DeviceRegistry 的租户可见性过滤；外租户读写 404/空；已加 Edge/Twin 用例 |
 | High | `resolveTarget(0)` 在租户内无在线机时回落到部署级 defaultTargetSysid；`joystick` 又未做 `require(sysid)` | `DroneCommandService.java` `resolveTarget(0)`；`DroneController.java:130-152` | **本轮已修租户回落路径并补 `joystick require(sysid)`**；租户审计要求对所有 sysid 入口统一访问校验，仍建议后续抽公共 guard |
-| Medium | `PUT /users/{id}` 复用创建 DTO 的 `@NotBlank` 全字段，无法只禁用/改角色；直调 Controller 单测漏过 MVC 校验 | `UserRequest.java:16-25`、`UserController.java:177-180` | **未修**（另有 DTO 化批次在途） |
+| Medium | `PUT /users/{id}` 复用创建 DTO 的 `@NotBlank` 全字段，无法只禁用/改角色；直调 Controller 单测漏过 MVC 校验 | `UserRequest.java:16-25`、`UserController.java:177-180` | **已修（2026-12-22）**：新增 `UserUpdateRequest` 局部更新 DTO（四字段全可选、`enabled` 无默认值），PUT 改用它；`UserUpdateRequestMvcTest` 8 例覆盖 HTTP 层校验（前端 payload 无 username 不再 400） |
 | Medium | 审批状态落库异常被 WARN 吞，接口仍 200；重启以 DB 旧状态水合，可能丢批准或重复自动命令 | `ApprovalService.java:413-431,710-719` | **未修** |
 
 **判断**：单靠“RBAC=ADMIN/OPERATOR/OBSERVER”不足以叫多租户安全。需要把“当前租户/当前设备可达性”变成服务层强制的统一 guard，并用 `dev-mode=false` 的链级测试覆盖每个 sysid/写接口。
@@ -333,5 +333,5 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 
 - **调度失败重试真正重派**：`TaskAssignmentService` 新增 `failedTasks` 失败态标记；`retryTask` 只接受失败任务，先移除为查询保留的旧 `AssignmentResult` 再调用分配，因此会重新入队、重新发布分配帧并可选到新机；无可分配机时恢复旧记录、不消耗重试次数。取消/完成后清除失败标记。新增 `TaskAssignmentServiceTest` 2 例。
 - **一键应急编排失败不再假成功**：`EmergencyCommandPhase` 新增 `FAILED` 终态（仅 DEPLOYED/EXECUTING 可转入，CLOSED/FAILED 都无后继）；`OneClickEmergencyResponse.execute` 先启动编排、成功后才进 `EXECUTING`，失败时转 FAILED 并记录失败；编排成功但执行阶段推进竞态失败会 `abort(planId)` 再转 FAILED；`AlarmController` 对此返回 `status=FAILED` 与失败消息。新增/调整 `EmergencyCommandPhaseTest`、`OneClickEmergencyResponseTest`、`AlarmControllerTest` 共 3 个用例（并修正既有合法后继集合断言）。
-- **验证**：定向 7 个测试类通过；cloud-backend 全量 **4389/4389**，Java 全仓 **6666/6666**（832 个测试类），`BUILD SUCCESS`。Vitest 无前端改动，仍 **708/708**（#451 后口径）。文档计数 6666/4389 已同步。
+- **验证**：定向 7 个测试类通过；cloud-backend 全量 **4389/4389**，Java 全仓 **6666/6666**（832 个测试类），`BUILD SUCCESS`。Vitest 无前端改动，仍 **718/718**（63 个文件，#451 后口径）。文档计数 6666/4389 已同步。
 - **仍未闭合**：`autoDeploy` 不查在线/租户（按 1..N 分配）；M9 端口；DroneLock/语音对讲未实际下发；Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；存储回补、审计租户列、备份恢复演练与真机 T1；master required checks。
