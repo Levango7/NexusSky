@@ -166,6 +166,17 @@ class LinkQualityMonitorTest {
     }
 
     @Test
+    @DisplayName("collectQuality 产出必须标记 simulated=true（随机占位值不得冒充实测）")
+    void collectQuality_marksSimulated() {
+        List<LinkQuality> qualities = monitor.collectQuality(1);
+        assertTrue(qualities.stream().allMatch(LinkQuality::isSimulated),
+                "LinkQualityMonitor 无真实遥测输入，产出的每条链路都必须标记 simulated");
+        CommQualityScore score = monitor.getOverallQuality(1);
+        assertNotNull(score);
+        assertTrue(score.getDetails().values().stream().allMatch(LinkQuality::isSimulated));
+    }
+
+    @Test
     @DisplayName("removeDrone 应移除指定无人机的数据")
     void removeDrone_shouldRemoveData() {
         int sysid = 1;

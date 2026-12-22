@@ -166,16 +166,16 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | High | `/edge/tasks`、`/fusion/{id}`、`/twin/state` 直接读全局内存表；`POST /edge/results` 可写任意 sysid | `EdgeCoordinationController.java:21-36`、`TwinController.java:30-44`、`EdgeCoordinationService.java:13,32-38` | **后续 P0 已修**：读写统一按 DeviceRegistry 的租户可见性过滤；外租户读写 404/空；已加 Edge/Twin 用例 |
 | High | `resolveTarget(0)` 在租户内无在线机时回落到部署级 defaultTargetSysid；`joystick` 又未做 `require(sysid)` | `DroneCommandService.java` `resolveTarget(0)`；`DroneController.java:130-152` | **本轮已修租户回落路径并补 `joystick require(sysid)`**；租户审计要求对所有 sysid 入口统一访问校验，仍建议后续抽公共 guard |
 | Medium | `PUT /users/{id}` 复用创建 DTO 的 `@NotBlank` 全字段，无法只禁用/改角色；直调 Controller 单测漏过 MVC 校验 | `UserRequest.java:16-25`、`UserController.java:177-180` | **已修（2026-12-22）**：新增 `UserUpdateRequest` 局部更新 DTO（四字段全可选、`enabled` 无默认值），PUT 改用它；`UserUpdateRequestMvcTest` 8 例覆盖 HTTP 层校验（前端 payload 无 username 不再 400） |
-| Medium | 审批状态落库异常被 WARN 吞，接口仍 200；重启以 DB 旧状态水合，可能丢批准或重复自动命令 | `ApprovalService.java:413-431,710-719` | **未修** |
+| Medium | 审批状态落库异常被 WARN 吞，接口仍 200；重启以 DB 旧状态水合，可能丢批准或重复自动命令 | `ApprovalService.java:413-431,710-719` | **已修（2026-12-23）**：写穿失败记 ERROR 并计数；`create` 失败撤掉内存单返回 null（不留幽灵审批）；`approve`/`reject` 失败回滚内存状态并返回 `PERSIST_FAILED` → 控制器 503，不再假装 200 |
 
 **判断**：单靠“RBAC=ADMIN/OPERATOR/OBSERVER”不足以叫多租户安全。需要把“当前租户/当前设备可达性”变成服务层强制的统一 guard，并用 `dev-mode=false` 的链级测试覆盖每个 sysid/写接口。
 
 ### 5.2 多机/通信/安全正确性
 
 - **Mesh 路由并不转发载荷**：`MeshRouter.sendTo` 只返 SENT，`forwardFrame` 空转，丢弃 dest；RREP/拓扑恒发组播地址（`MeshRouter.java` 相关方法、`UdpTransportAdapter.java`）。现有测试只证明路由表/SENT，不证明双跳载荷到达。**未修**。
-- **LoRa 重组只按 8-bit frameId，无 sender id**（`LoRaTransport.java`）——广播信道两节点同号会混片。**未修**。
-- **签名 timeStamp 非原子**（`MavlinkSigner.java`）心跳/REST/NTRIP 并发可得到相同/回退时间戳，重放校验可能拒绝合法帧。**未修**。
-- **NTRIP 重连不关闭旧连接**、**PendingAcks 同一 pending 挂两个 key 导致泄漏**（`NtripRtcmForwarder.java`、`PendingAcks.java`）。**未修**。
+- **LoRa 重组只按 8-bit frameId，无 sender id**（`LoRaTransport.java`）——广播信道两节点同号会混片。**未修**（需改分片头线格式并同步两个适配器，留作独立批次）。
+- **签名 timeStamp 非原子**（`MavlinkSigner.java`）心跳/REST/NTRIP 并发可得到相同/回退时间戳，重放校验可能拒绝合法帧。**已修（2026-12-23）**：`nextTimestamp` 改 `ConcurrentHashMap.compute` 原子取号；新增 8 线程 × 400 次并发用例断言无重复、无回退。
+- **NTRIP 重连不关闭旧连接**、**PendingAcks 同一 pending 挂两个 key 导致泄漏**（`NtripRtcmForwarder.java`、`PendingAcks.java`）。**已修（2026-12-23）**：NTRIP 重连/关停都在 finally 关闭旧 client（`close()` 先关连接再 interrupt，避免阻塞读等 30s 超时）；`PendingAcks.offer` 满足后 `removeEverywhere` 摘掉另一个 key 下的影子等待者，`discard` 顺带清理空 key。
 - **延迟**：没有 RTT 自适应、乱序/抖动缓冲；`link-sim` 的排队计时是墙钟，存在自引延迟；应用层仅固定重试。**未修**。
 - **真机**：没有真实 PX4/ArduPilot 飞控、串口、QGC/SiK、真实 caster、多跳 mesh 或卫星。`README`/`capability-map` 已自认，但销售/路线图文案容易越界。
 
@@ -227,7 +227,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **调度重试 bug**：`failTask` 后 `retryTask→assignTask` 命中旧幂等记录直接返回，不入队也不下发，但返回 true；单派/greedy 不筛 online，能力分恒 50（`TaskAssignmentService.java:154-179,517-547,675-725`）。**2026-12-22 部分已修**：`retryTask` 仅接受失败任务，显式移除旧分配后重新分配并重新入队/发布，失败时恢复旧记录且不消耗次数；单派/greedy 不筛 online、能力分恒 50 仍未修。
 - **M11 自适应圆弧**：切线 clamp 后仍用原 R 定心采样，短边圆弧可能不闭合（`AdaptivePathStrategy.java:430-435,460-501`）；执行默认关闭，属 advisory/测试 harness，不在主链。**未修**。
 - **CV 评测/外源**：greedy 按 5m+truth cap、重复贴 A 会多计 TP；外源失败返空仍记 external，与“回退 truth”不符（`CvEvalService.java:112-124,247-263`、`ExternalVisionSource.java:76-95`）。**未修**。
-- **DroneLock** 仅内存 Map、`isLocked` 无业务调用、不下发禁飞命令，报锁定成功却不禁飞（`DroneLockService.java:30-74`）；**语音对讲**只拼文本记历史、回 SENT 未下发（`VoiceIntercomService.java:128-153`）；**通信质量**里存在随机数造值路径（`LinkQualityMonitor.java:57-98`）。这些“界面有回执 ≠ 动作发生”应列为对外口径一级风险。**2026-12-22 部分已修**：DroneLock 现在按动作真实下发 DISARM/NAV_LAND/RTL，只有飞控 ACCEPTED ACK 后才记锁，离线或失败返回 400 且不记锁；`DroneCommandService` 在锁定期拒绝出站命令，解锁后放行。语音对讲没有真实音频/TTS 下行通道，改为明确 fail-closed：状态 UNSUPPORTED、POST 返回 501、不写历史、不返回 SENT。**仍未修**：通信质量随机数造值路径。
+- **DroneLock** 仅内存 Map、`isLocked` 无业务调用、不下发禁飞命令，报锁定成功却不禁飞（`DroneLockService.java:30-74`）；**语音对讲**只拼文本记历史、回 SENT 未下发（`VoiceIntercomService.java:128-153`）；**通信质量**里存在随机数造值路径（`LinkQualityMonitor.java:57-98`）。这些“界面有回执 ≠ 动作发生”应列为对外口径一级风险。**2026-12-22 部分已修**：DroneLock 现在按动作真实下发 DISARM/NAV_LAND/RTL，只有飞控 ACCEPTED ACK 后才记锁，离线或失败返回 400 且不记锁；`DroneCommandService` 在锁定期拒绝出站命令，解锁后放行。语音对讲没有真实音频/TTS 下行通道，改为明确 fail-closed：状态 UNSUPPORTED、POST 返回 501、不写历史、不返回 SENT。**2026-12-23 部分已修**：`LinkQuality` 增加 `simulated` 来源标记，`LinkQualityMonitor` 产出一律 `simulated=true`，`/comm-adapt/quality*` 返回 `simulated`/`dataSource` 字段——随机占位值不再冒充实测。**仍未修**：真实链路指标采集（需 link-sim 接入真实遥测后替换采集实现）。
 
 ---
 
@@ -345,3 +345,15 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **语音对讲 fail-closed**：没有真实音频/TTS 下行通道；`VoiceIntercomService` 状态固定 `UNSUPPORTED`、不写广播历史，`broadcast` 不返回 SENT；控制器 start/stop/broadcast 返回 501，GET status 返回 200 + UNSUPPORTED，空/超长文本仍 400。原“看似发送成功”测试改为 fail-closed 契约测试。**未修**：真实音频对讲/喊话能力本身。
 - **验证**：定向 11 个测试类全部通过；cloud-backend 全量 **4404/4404**，Java 全仓 **6681/6681**（834 个测试类），`BUILD SUCCESS`；Vitest 无前端改动仍 718。门禁与文档计数 4404/6681 同步。
 - **仍未闭合**：M9 端口；Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；通信质量随机数造值；存储回补、审计租户列、备份恢复演练与真机 T1；master required checks。
+
+
+## 12. 通信与审批真实性批次（2026-12-23）
+
+基线 `origin/master` `b38034b4`（含 #452/#453/#454）。本批收口"声称完成但实际未发生/未持久化"的五处可独立验收的缺口：
+
+- **签名时间戳原子化**：`MavlinkSigner.nextTimestamp` 由 `get→算→put` 改为 `compute`，同一流并发取号不再撞号（对端按严格递增判重放）。新增并发用例（8 线程 × 400 次，无重复且 `lastTimestamp` 等于最大值）。
+- **PendingAcks 影子等待者**：`expectMissionRequest` 把同一 `Pending` 挂在 MISSION_REQUEST / MISSION_REQUEST_INT 两个 key 下；旧 `offer` 只从命中的 key 移除，另一个 key 永久残留已完成等待者（泄漏 + 每次响应白遍历）。现在满足后 `removeEverywhere`，`discard` 清理空 key。新增 2 例。
+- **NTRIP 重连关旧连接**：旧实现重连直接 `new NtripClient` 丢弃引用，旧 socket 泄漏；`close()` 只 interrupt 不关 socket（read 阻塞要等 30s 超时才退出）。现在重连/关停都在 finally 关闭 client，`close()` 先关连接再 interrupt。新增 1 例（假 client 断言 close 次数）。
+- **审批写穿失败 fail-closed**：`persistTicket` 由吞 WARN 改为记 ERROR + 计数并返回布尔；`create` 失败撤单返回 null，`approve`/`reject` 失败回滚内存状态并返回新增 `Code.PERSIST_FAILED` → 控制器 503。后台路径（claim/recordAttempt/expire）记 ERROR 并计数，不阻断调度。新增 4 例（submit/approve/reject 失败 + 控制器 503）。
+- **链路质量标注模拟来源**：`LinkQuality` 增加 `simulated`；`LinkQualityMonitor` 产出一律 `simulated=true`；`/api/v1/comm-adapt/quality*` 返回 `simulated` 与 `dataSource: SIMULATED|MEASURED`。新增 1 例。**仍未修**：真实链路指标采集。
+- **仍未闭合（本批明确不做）**：Mesh 载荷转发（需新增数据消息类型 + 逐目的地发送能力，属协议级改造）、LoRa sender id（分片头 3→4 字节，需同步两个适配器与线格式测试）、通信质量真实遥测源；以及 §5/§7 其余项（M9 端口、调度在线过滤/能力分、M11、CV、存储回补、审计租户列、备份恢复演练与真机 T1、master required checks）。

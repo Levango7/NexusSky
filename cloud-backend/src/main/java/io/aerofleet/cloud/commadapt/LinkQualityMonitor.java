@@ -97,6 +97,11 @@ public class LinkQualityMonitor {
         );
         qualities.add(cellular);
 
+        // 显式标记模拟来源：这三条链路的数值是随机生成的占位值，不是真实测量。
+        for (LinkQuality lq : qualities) {
+            lq.setSimulated(true);
+        }
+
         // P1-fix: 使用 ConcurrentHashMap 替代 EnumMap，保证多线程安全
         Map<LinkQuality.LinkType, LinkQuality> droneData = qualityData.computeIfAbsent(
                 sysid, k -> new ConcurrentHashMap<>());

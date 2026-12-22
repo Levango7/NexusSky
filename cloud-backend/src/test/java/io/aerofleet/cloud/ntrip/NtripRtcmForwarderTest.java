@@ -230,6 +230,90 @@ class NtripRtcmForwarderTest {
         }
     }
 
+    @Test
+    @DisplayName("重连/关停都关闭旧连接：每次重连关掉上一个 client，关停时关掉当前 client")
+    void reconnectAndShutdownClosePreviousClient() throws Exception {
+        UdpGateway gateway = mock(UdpGateway.class);
+        DeviceRegistry registry = registryWith(61);
+        List<RecordingClient> created = new java.util.concurrent.CopyOnWriteArrayList<>();
+        CountDownLatch reconnected = new CountDownLatch(1);
+        NtripRtcmForwarder forwarder = new NtripRtcmForwarder(gateway, registry,
+                "127.0.0.1", 2101, "MOUNT", "", "", 20) {
+            @Override
+            NtripClient newClient() {
+                // 第 1 个连接读一次就抛 IOException（模拟断线）；第 2 个连接阻塞到被关闭
+                RecordingClient c = new RecordingClient(created.size() == 0);
+                created.add(c);
+                if (created.size() >= 2) {
+                    reconnected.countDown();
+                }
+                return c;
+            }
+        };
+        forwarder.start();
+        try {
+            assertThat(reconnected.await(5, TimeUnit.SECONDS))
+                    .as("断线后应重连并创建第 2 个 client").isTrue();
+            // 等重连后的旧 client 关闭（finally 在重连前执行，这里给一点调度余量）
+            long deadline = System.currentTimeMillis() + 3000;
+            while (created.get(0).closeCount.get() == 0 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10);
+            }
+            assertThat(created.get(0).closeCount.get())
+                    .as("旧连接必须被关闭（旧实现直接丢弃引用 → fd 泄漏）").isEqualTo(1);
+            assertThat(created.get(1).closeCount.get()).isZero();
+        } finally {
+            forwarder.close();
+        }
+        assertThat(created).isNotEmpty();
+        for (RecordingClient c : created) {
+            assertThat(c.closeCount.get()).as("关停后所有连接都应关闭").isEqualTo(1);
+        }
+    }
+
+    /** 可观测 close 次数的假 NtripClient：第 1 次 read 抛断线，其余阻塞。 */
+    private static final class RecordingClient extends NtripClient {
+        final java.util.concurrent.atomic.AtomicInteger closeCount =
+                new java.util.concurrent.atomic.AtomicInteger();
+        private final boolean failOnFirstRead;
+        private volatile boolean closed;
+
+        RecordingClient(boolean failOnFirstRead) {
+            super("127.0.0.1", 2101, "MOUNT", "", "");
+            this.failOnFirstRead = failOnFirstRead;
+        }
+
+        @Override
+        public void connect() {
+            // 假客户端：无需真实握手
+        }
+
+        @Override
+        public int read(byte[] buf) throws java.io.IOException {
+            if (failOnFirstRead) {
+                throw new java.io.IOException("simulated caster drop");
+            }
+            while (!closed) {
+                try {
+                    Thread.sleep(20);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return -1;
+                }
+            }
+            return -1;
+        }
+
+        @Override
+        public void close() {
+            // 幂等：关停时 close() 与 worker 的 try-with-resources 可能各调一次
+            if (!closed) {
+                closed = true;
+                closeCount.incrementAndGet();
+            }
+        }
+    }
+
     /** 读到 \r\n\r\n 为止（NTRIP 请求头结束）。请求无 body，此后本测试不再读这条连接。 */
     private static void readUntilHeaderEnd(InputStream in) throws Exception {
         ByteArrayOutputStream head = new ByteArrayOutputStream();

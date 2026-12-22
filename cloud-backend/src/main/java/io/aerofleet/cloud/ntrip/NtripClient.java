@@ -40,7 +40,7 @@ import java.util.Base64;
  * 挂载点不存在（404）时抛 {@link NtripException}，并把 caster 的响应头带在消息里——
  * NTRIP 的排障几乎全靠那一行状态码与 {@code Ntrip-Version} 头。
  */
-public final class NtripClient implements AutoCloseable {
+public class NtripClient implements AutoCloseable {
 
     private final String host;
     private final int port;

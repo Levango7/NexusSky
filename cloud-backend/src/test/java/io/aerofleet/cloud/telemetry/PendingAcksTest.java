@@ -421,6 +421,39 @@ class PendingAcksTest {
         assertThat(f).isNotCompleted();
     }
 
+    @Test
+    @DisplayName("PA-expectMissionRequest-被满足后两个 key 一并清空（不留影子等待者）")
+    void testExpectMissionRequest_satisfiedClearsBothKeys() {
+        PendingAcks pa = new PendingAcks();
+        CompletableFuture<Integer> f = pa.expectMissionRequest(1);
+        assertThat(pa.size()).isEqualTo(2);
+
+        boolean matched = pa.offer(MissionRequestInt.ID, new MissionRequestInt(3, 1, 0, 0), 1);
+
+        assertThat(matched).isTrue();
+        assertThat(f).isCompletedWithValue(3);
+        // 旧实现只从命中的 key 移除：另一个 key（MISSION_REQUEST）下留着一个
+        // 已完成的等待者，size 恒为 1，且每个响应都要白遍历一次。
+        assertThat(pa.size()).isZero();
+        // 影子清干净后，迟到的另一变体响应不会再被"认领"
+        assertThat(pa.offer(MissionRequest.ID, new MissionRequest(3, 1, 0, 0), 1)).isFalse();
+    }
+
+    @Test
+    @DisplayName("PA-discard-清理空 key：反复丢弃后 size 为 0 且不再累积表项")
+    void testDiscard_prunesEmptyKeys() {
+        PendingAcks pa = new PendingAcks();
+        for (int i = 0; i < 20; i++) {
+            CompletableFuture<Integer> f = pa.expectMissionRequest(1);
+            assertThat(pa.discard(f)).isTrue();
+        }
+        assertThat(pa.size()).isZero();
+        // 表项已清理：新等待者照常工作
+        CompletableFuture<CommandAck> ack = pa.expectCommandAck(400, 1);
+        assertThat(pa.offer(CommandAck.ID, new CommandAck(400, 0, 0, 0, 0, 0), 1)).isTrue();
+        assertThat(ack).isCompleted();
+    }
+
     // ==================== 并发安全测试 ====================
 
     @Test
