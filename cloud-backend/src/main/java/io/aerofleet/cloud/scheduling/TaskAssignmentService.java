@@ -98,9 +98,7 @@ public class TaskAssignmentService {
     private static final double WEIGHT_BATTERY = 0.3;
     private static final double WEIGHT_DISTANCE = 0.2;
     private static final double WEIGHT_PRIORITY = 0.1;
-    /** 基础能力分（0-100） */
-    private static final double BASE_CAPABILITY_SCORE = 50.0;
-    /** 默认距离满分（无位置数据时） */
+    /** 距离满分（无位置数据时） */
     private static final double DEFAULT_DISTANCE_SCORE = 100.0;
     /** 优先级乘数：priority 0-10 → 0-100 */
     private static final double PRIORITY_MULTIPLIER = 10.0;
@@ -164,11 +162,19 @@ public class TaskAssignmentService {
             log.warn("No drones available for task {}", req.getTaskId());
             return new AssignmentResult(req.getTaskId(), -1, 0, "无可用无人机", false);
         }
+        boolean anyOnline = drones.stream().anyMatch(d -> d.online);
+        if (!anyOnline) {
+            log.warn("No online drone available for task {}", req.getTaskId());
+            return new AssignmentResult(req.getTaskId(), -1, 0, "无在线无人机", false);
+        }
 
         // 优先选择没有正在执行任务的空闲无人机
         DroneSnapshot best = null;
         double bestScore = -1;
         for (DroneSnapshot d : drones) {
+            if (!d.online) {
+                continue; // 跳过离线无人机（心跳超时的机不得接新任务）
+            }
             Set<String> activeTasks = droneToTaskIds.get(d.sysid);
             if (activeTasks != null && !activeTasks.isEmpty()) {
                 continue; // 跳过有正在执行任务的无人机
@@ -180,9 +186,12 @@ public class TaskAssignmentService {
             }
         }
 
-        // 所有无人机都有正在执行的任务时，回退到选择评分最高的无人机（允许排队）
+        // 所有在线无人机都有正在执行的任务时，回退到选择评分最高的在线无人机（允许排队）
         if (best == null) {
             for (DroneSnapshot d : drones) {
+                if (!d.online) {
+                    continue;
+                }
                 double score = scoreDrone(d, req);
                 if (score > bestScore) {
                     bestScore = score;
@@ -192,7 +201,7 @@ public class TaskAssignmentService {
         }
 
         if (best == null) {
-            return new AssignmentResult(req.getTaskId(), -1, 0, "无合适无人机", false);
+            return new AssignmentResult(req.getTaskId(), -1, 0, "无在线无人机", false);
         }
 
         AssignmentResult result = new AssignmentResult(req.getTaskId(), best.sysid, bestScore,
@@ -221,15 +230,29 @@ public class TaskAssignmentService {
      * @return 与输入顺序对应的分配结果列表
      */
     public synchronized List<AssignmentResult> assignTasks(List<TaskRequest> requests) {
-        List<DroneSnapshot> drones = registry.all();
+        List<DroneSnapshot> allDrones = registry.all();
         List<AssignmentResult> results = new ArrayList<>();
-        if (drones.isEmpty()) {
+        if (allDrones.isEmpty()) {
             for (TaskRequest req : requests) {
                 results.add(new AssignmentResult(req.getTaskId(), -1, 0, "无可用无人机", false));
             }
             return results;
         }
         if (requests.isEmpty()) {
+            return results;
+        }
+        // 只把在线无人机交给分配算法：离线机不得接任务（GA 的 fitness 虽给 0 分，
+        // 但 greedy/回退路径与“均衡奖励”仍可能把它选中）。
+        List<DroneSnapshot> drones = new ArrayList<>(allDrones.size());
+        for (DroneSnapshot d : allDrones) {
+            if (d.online) {
+                drones.add(d);
+            }
+        }
+        if (drones.isEmpty()) {
+            for (TaskRequest req : requests) {
+                results.add(new AssignmentResult(req.getTaskId(), -1, 0, "无在线无人机", false));
+            }
             return results;
         }
 
@@ -434,7 +457,8 @@ public class TaskAssignmentService {
         }
         double score = 50.0; // 基础能力分
         int threshold;
-        switch (req.getTaskType()) {
+        String taskType = req.getTaskType() == null ? "" : req.getTaskType();
+        switch (taskType) {
             case "RESCUE": threshold = 60; break;
             case "SPRAY":  threshold = 50; break;
             case "RELAY":  threshold = 40; break;
@@ -515,13 +539,16 @@ public class TaskAssignmentService {
         chrom[j] = tmp;
     }
 
-    /** 贪心分配（fallback）：逐任务选择评分最高的无人机。 */
+    /** 贪心分配（fallback）：逐任务选择评分最高的在线无人机。 */
     private int[] greedyAssign(List<TaskRequest> tasks, List<DroneSnapshot> drones) {
         int[] mapping = new int[tasks.size()];
         for (int i = 0; i < tasks.size(); i++) {
             int best = 0;
             double bestScore = -1;
             for (int j = 0; j < drones.size(); j++) {
+                if (!drones.get(j).online) {
+                    continue;
+                }
                 double s = scoreDrone(drones.get(j), tasks.get(i));
                 if (s > bestScore) {
                     bestScore = s;
@@ -535,7 +562,8 @@ public class TaskAssignmentService {
 
     /** 综合评分：能力(40%) + 电量(30%) + 距离(20%) + 优先级(10%) */
     private double scoreDrone(DroneSnapshot d, TaskRequest req) {
-        double capabilityScore = BASE_CAPABILITY_SCORE;
+        // 能力分不再恒为 50：按任务类型电量门槛 + 当前负载计算（离线机为 0）。
+        double capabilityScore = capabilityMatch(d, req);
         double batteryScore = d.battery > 0 ? d.battery : 0;
         double distanceScore = DEFAULT_DISTANCE_SCORE;
         if (!Double.isNaN(d.lat) && !Double.isNaN(d.lon) && d.lat != 0 && d.lon != 0) {

@@ -69,8 +69,10 @@ class TaskAssignmentServiceTest {
     void assignTaskSelectsHighestScoreDrone() {
         DroneSnapshot d1 = new DroneSnapshot(1);
         d1.battery = 80;
+        d1.online = true;
         DroneSnapshot d2 = new DroneSnapshot(2);
         d2.battery = 95; // 电量更高，得分更高
+        d2.online = true;
         registry.add(d1, d2);
 
         TaskRequest req = new TaskRequest("t-1", "SURVEY", 5, 30.0, 120.0, 100.0);
@@ -83,10 +85,78 @@ class TaskAssignmentServiceTest {
     }
 
     @Test
+    @DisplayName("assignTask 跳过离线无人机，即使其电量更高")
+    void assignTaskSkipsOfflineDrones() {
+        DroneSnapshot offline = new DroneSnapshot(1);
+        offline.battery = 100;
+        offline.online = false;
+        DroneSnapshot online = new DroneSnapshot(2);
+        online.battery = 30;
+        online.online = true;
+        registry.add(offline, online);
+
+        AssignmentResult result = service.assignTask(
+                new TaskRequest("t-off", "SURVEY", 5, 30.0, 120.0, 100.0));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getAssignedSysid()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("assignTask 全部离线：失败并返回“无在线无人机”，不产生分配记录")
+    void assignTaskAllOfflineFails() {
+        DroneSnapshot d1 = new DroneSnapshot(1);
+        d1.battery = 100;
+        DroneSnapshot d2 = new DroneSnapshot(2);
+        d2.battery = 90;
+        registry.add(d1, d2); // 默认 online=false
+
+        AssignmentResult result = service.assignTask(
+                new TaskRequest("t-alloff", "SURVEY", 5, 30.0, 120.0, 100.0));
+
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getAssignedSysid()).isEqualTo(-1);
+        assertThat(result.getReason()).contains("无在线无人机");
+        assertThat(service.getAllAssignments()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("assignTasks 全离线：逐任务失败并返回“无在线无人机”")
+    void assignTasksAllOfflineFails() {
+        registry.add(new DroneSnapshot(1), new DroneSnapshot(2));
+
+        List<AssignmentResult> results = service.assignTasks(List.of(
+                new TaskRequest("bo-1", "SURVEY", 5, 30.0, 120.0, 100.0),
+                new TaskRequest("bo-2", "SPRAY", 3, 31.0, 121.0, 100.0)));
+
+        assertThat(results).hasSize(2);
+        assertThat(results).allSatisfy(r -> {
+            assertThat(r.isSuccess()).isFalse();
+            assertThat(r.getReason()).contains("无在线无人机");
+        });
+    }
+
+    @Test
+    @DisplayName("assignTask 能力分随任务类型与电量变化（不再恒为 50）")
+    void assignTaskCapabilityScoreDependsOnTaskTypeAndBattery() {
+        DroneSnapshot d = onlineDrone(1, 40); // 低于 RESCUE 门槛 60、高于 SURVEY 门槛 30
+        registry.add(d);
+
+        AssignmentResult survey = service.assignTask(
+                new TaskRequest("cap-survey", "SURVEY", 5, 30.0, 120.0, 100.0));
+        AssignmentResult rescue = service.assignTask(
+                new TaskRequest("cap-rescue", "RESCUE", 5, 30.0, 120.0, 100.0));
+
+        // 同一架机、同一优先级/位置：RESCUE 的能力分更低 → 综合分更低
+        assertThat(rescue.getScore()).isLessThan(survey.getScore());
+    }
+
+    @Test
     @DisplayName("assignTask 同 taskId 幂等：重复请求不二次入队/发帧/预约")
     void assignTaskSameTaskIdIsIdempotent() {
         DroneSnapshot d = new DroneSnapshot(1);
         d.battery = 80;
+        d.online = true;
         registry.add(d);
         TaskRequest req = new TaskRequest("t-dup", "SURVEY", 5, 30.0, 120.0, 100.0);
 
@@ -112,8 +182,10 @@ class TaskAssignmentServiceTest {
     void assignTasksSkipsDuplicateTaskIds() {
         DroneSnapshot d1 = new DroneSnapshot(1);
         d1.battery = 80;
+        d1.online = true;
         DroneSnapshot d2 = new DroneSnapshot(2);
         d2.battery = 60;
+        d2.online = true;
         registry.add(d1, d2);
         TaskRequest a = new TaskRequest("t-a", "SURVEY", 5, 30.0, 120.0, 100.0);
         AssignmentResult pre = service.assignTask(a);
@@ -132,8 +204,10 @@ class TaskAssignmentServiceTest {
     void assignTaskScoreReflectsBattery() {
         DroneSnapshot low = new DroneSnapshot(1);
         low.battery = 10;
+        low.online = true;
         DroneSnapshot high = new DroneSnapshot(2);
         high.battery = 100;
+        high.online = true;
         registry.add(low, high);
 
         TaskRequest req = new TaskRequest("t-battery", "SURVEY", 5, 30.0, 120.0, 100.0);
@@ -157,6 +231,7 @@ class TaskAssignmentServiceTest {
     void assignTaskScoreReflectsPriority() {
         DroneSnapshot d = new DroneSnapshot(1);
         d.battery = 50;
+        d.online = true;
         registry.add(d);
 
         TaskRequest lowPri = new TaskRequest("t-low", "SURVEY", 0, 30.0, 120.0, 100.0);
@@ -173,10 +248,12 @@ class TaskAssignmentServiceTest {
     void assignTaskScoreReflectsDistance() {
         DroneSnapshot near = new DroneSnapshot(1);
         near.battery = 50;
+        near.online = true;
         near.lat = 30.001;
         near.lon = 120.001;
         DroneSnapshot far = new DroneSnapshot(2);
         far.battery = 50;
+        far.online = true;
         far.lat = 31.0;
         far.lon = 121.0;
         registry.add(near, far);
@@ -322,6 +399,7 @@ class TaskAssignmentServiceTest {
 
         DroneSnapshot d = new DroneSnapshot(1);
         d.battery = 80;
+        d.online = true;
         registry.add(d);
 
         service.assignTask(new TaskRequest("t-1", "SURVEY", 5, 30.0, 120.0, 100.0));
@@ -345,6 +423,7 @@ class TaskAssignmentServiceTest {
     void cancelTaskRemovesAssignment() {
         DroneSnapshot d = new DroneSnapshot(1);
         d.battery = 80;
+        d.online = true;
         registry.add(d);
         service.assignTask(new TaskRequest("t-1", "SURVEY", 5, 30.0, 120.0, 100.0));
 

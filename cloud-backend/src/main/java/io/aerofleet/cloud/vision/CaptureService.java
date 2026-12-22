@@ -290,35 +290,44 @@ public class CaptureService {
     /**
      * F1 source=external 分支：拉 JPEG → ExternalVisionSource（HTTP 推理）→ 定位评分。
      * <p>
-     * 外部源异常时回退投影简化（异常 5.1.2 同款降级），source 记 truth(fallback)（spec S1）。
+     * 外部源失败（JPEG 拉不到 / 传输异常 / 非 200 / 响应整体非法）时真正回退投影简化，
+     * source 记 truth(fallback)（spec S1）；旧实现里 ExternalVisionSource 内部吞异常返空，
+     * 这里的 catch 永不触发，失败被标成 external。推理成功但零检出仍记 external。
      * 检出无真值 id，按最近真值评分。
      */
-    private DetectionBatch detectFromExternal(JsonNode shot, double[] camNe,
-                                              double alt, double roll, double pitch,
-                                              double yaw, double gpitch, double gyaw) {
+    DetectionBatch detectFromExternal(JsonNode shot, double[] camNe,
+                                      double alt, double roll, double pitch,
+                                      double yaw, double gpitch, double gyaw) {
         List<Map<String, Object>> out = new ArrayList<>();
         long frameSeq = shot.path("frameSeq").asLong();
         byte[] jpeg = fetchJpeg(frameSeq);
-        if (jpeg == null) {
-            return new DetectionBatch(out, "external");
-        }
         CameraShot camShot = toCameraShot(shot);
         CameraPose pose = new CameraPose(roll, pitch, yaw, gpitch, gyaw);
-        List<VisionDetection> detections;
-        try {
-            detections = externalSource != null
-                    ? externalSource.detect(camShot, pose, jpeg)
-                    : List.of();
-        } catch (Exception e) {
-            log.warn("ExternalVisionSource.detect failed, falling back to ProjectionVisionSource: {}",
-                    e.getMessage());
-            detections = fallback.detect(camShot, pose);
-            out.addAll(locateAndScore(detections, camNe, alt, roll, pitch, yaw, gpitch, gyaw,
-                    IMAGE_W, IMAGE_H));
-            return new DetectionBatch(out, "truth(fallback)");
+        if (jpeg == null) {
+            return externalFallback(out, camShot, pose, camNe, alt, roll, pitch, yaw, gpitch, gyaw);
         }
-        out.addAll(locateAndScore(detections, camNe, alt, roll, pitch, yaw, gpitch, gyaw, JPEG_W, JPEG_H));
+        ExternalVisionSource.DetectResult result = externalSource != null
+                ? externalSource.detectChecked(camShot, pose, jpeg)
+                : ExternalVisionSource.DetectResult.failed();
+        if (!result.ok()) {
+            log.warn("ExternalVisionSource failed, falling back to ProjectionVisionSource (frame {})",
+                    frameSeq);
+            return externalFallback(out, camShot, pose, camNe, alt, roll, pitch, yaw, gpitch, gyaw);
+        }
+        out.addAll(locateAndScore(result.detections(), camNe, alt, roll, pitch, yaw, gpitch, gyaw,
+                JPEG_W, JPEG_H));
         return new DetectionBatch(out, "external");
+    }
+
+    /** 外源不可用时的投影简化回退：产出与 truth 同源，来源标 truth(fallback)。 */
+    private DetectionBatch externalFallback(List<Map<String, Object>> out, CameraShot camShot,
+                                            CameraPose pose, double[] camNe, double alt,
+                                            double roll, double pitch, double yaw,
+                                            double gpitch, double gyaw) {
+        List<VisionDetection> detections = fallback.detect(camShot, pose);
+        out.addAll(locateAndScore(detections, camNe, alt, roll, pitch, yaw, gpitch, gyaw,
+                IMAGE_W, IMAGE_H));
+        return new DetectionBatch(out, "truth(fallback)");
     }
 
     /**

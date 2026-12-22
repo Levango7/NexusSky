@@ -1,5 +1,16 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix: 调度只派在线机并按任务类型/负载计能力分；M11 短边圆弧闭合；CV 外源失败回退 truth(fallback)；master 必过检查补 2 项
+
+2026-12-23 复核报告 §5.4/§5.6 可独立验收的三处修正 + 分支保护补齐。
+
+- **调度只派在线无人机 + 能力分不再恒定**：`TaskAssignmentService` 的单派 `assignTask`、批量 `assignTasks`（GA/贪心）全部跳过 `online=false` 的机；无在线机时返回失败（“无在线无人机”）且不建分配记录；`scoreDrone` 能力分由常量 50 改为 `capabilityMatch(d, req)`（按任务类型电量门槛 + 当前负载计算，离线为 0）。新增 4 例（跳过离线高电量机、单派/批量全离线失败、RESCUE vs SURVEY 能力分差异）；同步 2 个旧测试类的夹具为在线机。
+- **M11 自适应圆弧短边闭合**：`AdaptivePathStrategy.dubinsArc` 在切线长度被相邻段 clamp 后，按 `R_eff = t / tan(θ/2)` 反推有效半径定心与采样，圆弧起止切点都落在两段直线上（旧实现仍用原 R，短边处终点偏离出射段）。新增 1 例（5m 短边 + R=10m：圆弧首/末点落在切点、采样连续）。
+- **CV 外源失败真正回退**：`ExternalVisionSource` 新增 `detectChecked()` 区分“调用失败”与“成功但零检出”；`CaptureService.detectFromExternal` 在 JPEG 拉取失败 / HTTP 非 200 / 响应整体非法时真正回退 `ProjectionVisionSource` 并标 `truth(fallback)`（旧实现内部吞异常返空，catch 永不触发，失败被标成 `external`）；推理成功零检出仍记 `external`。新增 5 例（500 / 非法响应 / JPEG 404 回退，空数组 / 有检出保持 external）+ `ExternalVisionSourceTest` 5 例。**仍未修**：`CvEvalService.greedy` 无真值 id 一对一、重复检出多计 TP。
+- **master 必过检查补齐**：分支保护 required status checks 38 → **40**，补上 `Java orchestration-core` 与 `E2E dock MQTT (真 broker + 真后端 transport=mqtt + 设备侧对端)`（历史 6 次 CI 运行 6/6 通过）。此变更走 GitHub API，无代码 diff。
+- **测试**：cloud-backend **4425/4425**（+14）、drone-sim **1376/1376**（+1）、Java 全仓 **6704/6704**（+15）；前端未改仍 718。当前口径文档计数已同步。
+- **仍未闭合**：Mesh 载荷转发、LoRa sender id、通信质量真实遥测源、M9 四端口、CV greedy 重复 TP、存储回补、审计租户列、备份恢复演练与真机 T1、发布运维项。
+
 ## [Unreleased] — fix(deps): Tomcat 10.1.59 → 10.1.62（CVE-2026-118028，Security Scan 阻断）
 
 CI 必需检查 `Security Scan` 的 Trivy 扫描在 2026-12-23 报 `tomcat-embed-core` 命中 CVE-2026-118028（GHSA-hjgg-fgrg-v37h，CRITICAL：RewriteValve `[F]/[G]/[R]` 规则匹配不中断），影响 10.1.20–10.1.61、修复版 10.1.62；与本 PR 改动无关，但会阻断所有新 PR（同日更早的 master CI 还是绿的，是 Trivy DB 刷新后才出现）。
@@ -4516,7 +4527,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-23 共有 367 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-23 共有 368 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5008,7 +5019,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 367 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 368 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

@@ -460,6 +460,49 @@ class AdaptivePathStrategyTest {
             assertThat(smoothed.size()).isGreaterThan(4);
             assertThat(smoothed).hasSize(20);
         }
+
+        @Test
+        @DisplayName("短边导致切线被 clamp 时圆弧仍闭合到出射段切点（有效半径随 t 缩小）")
+        void clampedTangentArcStillClosesOnOutgoingSegment() {
+            // 每段 5m 的北→东直角；R=10m 时理论切线 10m 被 clamp 到 0.45*5=2.25m。
+            // 旧实现仍按 R=10m 定心：出射段切点不在该圆上，圆弧终点偏离出射段（不闭合）。
+            double lat0 = 30.0;
+            double lon0 = 120.0;
+            double seg = 5.0;
+            double[] p0 = new double[]{lat0, lon0, 10.0};
+            double[] p1 = new double[]{GeoUtil.latOf(lat0, lon0, seg, 0), lon0, 10.0};
+            double[] p2 = new double[]{p1[0], GeoUtil.lonOf(lat0, lon0, seg, seg), 10.0};
+            List<double[]> path = Arrays.asList(p0, p1, p2);
+
+            List<double[]> smoothed = strategy.smoothPathWithDubins(path, 10.0);
+
+            assertThat(smoothed).hasSize(11); // 2 端点 + 9 圆弧采样点
+            double expectedTangent = seg * 0.45; // 2.25m
+            double[] arcFirst = smoothed.get(1);
+            double[] arcLast = smoothed.get(9);
+
+            // 圆弧起点在入射段上（拐点以南 expectedTangent 处）
+            assertThat(GeoUtil.east(p1[0], p1[1], arcFirst[0], arcFirst[1]))
+                    .isCloseTo(0.0, within(0.05));
+            assertThat(GeoUtil.north(p1[0], p1[1], arcFirst[0], arcFirst[1]))
+                    .isCloseTo(-expectedTangent, within(0.05));
+
+            // 圆弧终点在出射段上（拐点以东 expectedTangent 处，纬度不越过拐点）
+            assertThat(GeoUtil.north(p1[0], p1[1], arcLast[0], arcLast[1]))
+                    .isCloseTo(0.0, within(0.05));
+            assertThat(GeoUtil.east(p1[0], p1[1], arcLast[0], arcLast[1]))
+                    .isCloseTo(expectedTangent, within(0.05));
+
+            // 圆弧内部连续（相邻采样点距离 ≈ 弧长/8，无跳变）
+            for (int i = 2; i <= 9; i++) {
+                double[] a = smoothed.get(i - 1);
+                double[] b = smoothed.get(i);
+                double step = Math.hypot(
+                        GeoUtil.north(a[0], a[1], b[0], b[1]),
+                        GeoUtil.east(a[0], a[1], b[0], b[1]));
+                assertThat(step).isLessThan(1.0);
+            }
+        }
     }
 
     // ==================================================================

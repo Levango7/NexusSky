@@ -32,6 +32,10 @@ import java.util.List;
  * 失败语义（spec N1）：非 200 / 超时 / 非法 JSON / 单条字段非法 → WARN 并丢弃，
  * 返回已解析部分（全部失败返回空列表），不向调用方抛异常。
  * <p>
+ * 调用方需要区分「推理失败」与「推理成功但零检出」时用 {@link #detectChecked}：
+ * 传输失败/非 200/整体响应非法 → {@code ok=false}；200 且响应结构合法 → {@code ok=true}
+ * （个别条目非法只跳过该条）。{@link #detect} 保持旧契约，失败也返回空列表。
+ * <p>
  * 装配：仅 {@code aerofleet.vision.source=external} 时注册（与 NoopReportSink
  * 同款条件装配）；endpoint 缺失时构造 WARN，detect 恒返回空列表（spec N2 双保险）。
  */
@@ -71,10 +75,32 @@ public class ExternalVisionSource implements VisionSource {
         return List.of();
     }
 
+    /**
+     * 一次外部推理调用的结果：{@code ok=false} 表示调用失败（无可用推理结果），
+     * 与 {@code ok=true, detections=[]}（推理成功但没检出目标）区分开。
+     */
+    public record DetectResult(boolean ok, List<VisionDetection> detections) {
+        public static DetectResult ok(List<VisionDetection> detections) {
+            return new DetectResult(true, detections);
+        }
+
+        public static DetectResult failed() {
+            return new DetectResult(false, List.of());
+        }
+    }
+
     @Override
     public List<VisionDetection> detect(CameraShot shot, CameraPose pose, byte[] jpeg) {
+        return detectChecked(shot, pose, jpeg).detections();
+    }
+
+    /**
+     * 与 {@link #detect(CameraShot, CameraPose, byte[])} 同一条 HTTP 通路，但返回是否成功，
+     * 供上层在失败时真正回退到投影源并把来源标为 truth(fallback)。
+     */
+    public DetectResult detectChecked(CameraShot shot, CameraPose pose, byte[] jpeg) {
         if (jpeg == null || jpeg.length == 0 || endpoint.isEmpty()) {
-            return List.of();
+            return DetectResult.failed();
         }
         try {
             HttpRequest req = HttpRequest.newBuilder(URI.create(endpoint))
@@ -85,24 +111,28 @@ public class ExternalVisionSource implements VisionSource {
             HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) {
                 log.warn("external inference {} -> HTTP {}", endpoint, resp.statusCode());
-                return List.of();
+                return DetectResult.failed();
             }
-            return parseDetections(resp.body());
+            List<VisionDetection> parsed = parseDetections(resp.body());
+            return parsed == null ? DetectResult.failed() : DetectResult.ok(parsed);
         } catch (Exception e) {
             log.warn("external inference failed (frame {}): {}",
                     shot == null ? -1 : shot.frameSeq(), e.getMessage());
-            return List.of();
+            return DetectResult.failed();
         }
     }
 
-    /** 解析推理服务响应；非法整体/非法单条按 spec N1 丢弃不抛。 */
+    /**
+     * 解析推理服务响应；非法整体（非 JSON 数组）返回 null 表示失败；
+     * 非法单条按 spec N1 丢弃该条、保留其余。
+     */
     private List<VisionDetection> parseDetections(String body) {
         List<VisionDetection> out = new ArrayList<>();
         try {
             JsonNode arr = mapper.readTree(body);
             if (!arr.isArray()) {
                 log.warn("external inference response is not a JSON array");
-                return out;
+                return null;
             }
             for (JsonNode n : arr) {
                 double u = n.path("u").asDouble(Double.NaN);
@@ -127,7 +157,7 @@ public class ExternalVisionSource implements VisionSource {
             }
         } catch (Exception e) {
             log.warn("external inference response parse failed: {}", e.getMessage());
-            return List.of();
+            return null;
         }
         return out;
     }
