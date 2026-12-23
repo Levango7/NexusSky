@@ -556,15 +556,17 @@ class HttpAuthChainTest {
     }
 
     @Test
-    @DisplayName("链级：租户 ADMIN 读审计/轮换全局签名密钥仍 403，全局 ADMIN 可读")
+    @DisplayName("链级：租户 ADMIN 可读本租户审计（V52 作用域），轮换全局签名密钥仍 403；全局 ADMIN 可读全平台")
     void tenantAdminCannotUseGlobalAdminSurfaces() throws Exception {
         String tenantAdmin = "Bearer " + tokens.generateToken("chain-tenant-admin",
                 Role.ADMIN, TENANT_A, Duration.ofMinutes(10));
         String globalAdmin = "Bearer " + tokens.generateToken("chain-global-admin",
                 Role.ADMIN, null, Duration.ofMinutes(10));
 
+        // V52：审计读取按租户作用域——租户 ADMIN 读本租户（可能为空但 200），不再整体 403；
+        // 全局 ADMIN 读全平台。写侧（轮换全局签名密钥）仍要求全局作用域。
         mvc.perform(get("/api/v1/audit/logs").header("Authorization", tenantAdmin))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isOk());
         mvc.perform(get("/api/v1/audit/logs").header("Authorization", globalAdmin))
                 .andExpect(status().isOk());
         mvc.perform(post("/api/v1/mavlink/signing/keys/1/rotate")

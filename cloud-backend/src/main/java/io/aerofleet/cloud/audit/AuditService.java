@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
+import io.aerofleet.cloud.security.TenantContext;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -118,12 +120,15 @@ public class AuditService {
         // 截断到毫秒后：落库值本身就是毫秒精度，数据库再怎么四舍五入都不动它，
         // 读回重算必然一致。
         Instant ts = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        // 租户归属：取请求上下文的可写租户（NO_ACCESS 哨兵归 null，见 getWritableTenantId）。
+        // 该字段**不进** entry_hash 规范串，加列不破坏历史哈希链（见 V52 说明）。
+        Integer tenantId = TenantContext.getWritableTenantId();
         AuditLog entry;
         synchronized (chainLock) {
             String prevHash = currentChainHead();
             String entryHash = computeHash(prevHash, ts, userId, action, target, detail, ip);
             lastHash = entryHash;
-            entry = new AuditLog(ts, userId, action, target, detail, ip, prevHash, entryHash);
+            entry = new AuditLog(ts, userId, action, target, detail, ip, tenantId, prevHash, entryHash);
 
             logs.addLast(entry);
             // 超出容量时丢弃最旧记录
@@ -187,6 +192,40 @@ public class AuditService {
             return all;
         }
         return all.subList(0, limit);
+    }
+
+    /**
+     * 查询某租户的最近 N 条审计日志（租户 ADMIN 的读取路径）。
+     * <p>
+     * 只返回 {@code tenant_id == tenantId} 的行；全局管理员操作的记录（tenant_id 为 null）
+     * 不会出现在任何租户视图中。DB 不可用时回退到内存缓冲并按同一租户过滤。
+     *
+     * @param tenantId 租户 ID（非 null；调用方需先排除全局/无权限）
+     * @param limit    最大返回条数
+     * @return 不可修改的审计日志列表（最新在前）
+     */
+    public List<AuditLog> findRecentForTenant(Integer tenantId, int limit) {
+        if (tenantId == null) {
+            return List.of();
+        }
+        if (persistToDb && auditLogRepository != null) {
+            try {
+                int page = limit <= 0 ? Integer.MAX_VALUE : limit;
+                return auditLogRepository
+                        .findByTenantIdOrderByIdDesc(tenantId, PageRequest.of(0, page)).stream()
+                        .map(AuditLogEntity::toAuditLog)
+                        .toList();
+            } catch (Exception e) {
+                log.warn("审计日志租户查询失败，回退内存缓冲: {}", e.getMessage());
+            }
+        }
+        List<AuditLog> mine = memorySnapshot().stream()
+                .filter(a -> tenantId.equals(a.getTenantId()))
+                .toList();
+        if (limit <= 0 || limit >= mine.size()) {
+            return mine;
+        }
+        return mine.subList(0, limit);
     }
 
     /**

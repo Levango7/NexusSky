@@ -33,6 +33,11 @@ import java.util.Map;
  * 口径与 {@link io.aerofleet.cloud.api.controller.FlightLogController} 一致（缺省 200、上限 5000），
  * 但本端点不提供"取全部"的入口。
  * <p>
+ * <b>租户作用域（V52）</b>：全局管理员（{@link TenantContext#isGlobalScope()}）可见全平台；
+ * 租户 ADMIN 只读 {@code tenant_id} 等于本租户的行；无租户作用域（NO_ACCESS）直接 403。
+ * 历史行（{@code tenant_id} 为 null，加列前采集）不会出现在任何租户视图中，仅全局管理员可见。
+ * 哈希链校验 {@code /verify} 仍只允许全局管理员（链跨租户、无法按租户切段）。
+ * <p>
  * RBAC 通过 {@link RequireRole} 注解声明，当 {@code aerofleet.security.rbac-enabled=true}
  * 且非 dev-mode 时由 {@link io.aerofleet.cloud.security.RoleInterceptor} 拦截校验。
  */
@@ -65,9 +70,17 @@ public class AuditController {
     @RequireRole(Role.ADMIN)
     public ResponseEntity<List<Map<String, Object>>> getLogs(
             @RequestParam(value = "limit", required = false) Integer limit) {
-        requireGlobalScope();
-
-        List<AuditLog> logs = auditService.findRecent(boundedLimit(limit));
+        int n = boundedLimit(limit);
+        List<AuditLog> logs;
+        if (TenantContext.isGlobalScope()) {
+            // 全局管理员（含全局 API Key）可见全平台
+            logs = auditService.findRecent(n);
+        } else if (TenantContext.isNoAccess()) {
+            throw new ForbiddenException("audit log requires an authenticated tenant scope");
+        } else {
+            // 租户 ADMIN 只读本租户（V52 tenant_id 下推，见 AuditService.findRecentForTenant）
+            logs = auditService.findRecentForTenant(TenantContext.getEffectiveTenantId(), n);
+        }
 
         List<Map<String, Object>> result = logs.stream()
                 .map(this::toJson)
@@ -136,6 +149,7 @@ public class AuditController {
         m.put("target", log.getTarget());
         m.put("detail", log.getDetail() != null ? log.getDetail() : "");
         m.put("ip", log.getIp() != null ? log.getIp() : "");
+        m.put("tenantId", log.getTenantId());
         m.put("prevHash", log.getPrevHash());
         m.put("entryHash", log.getEntryHash());
         return m;
