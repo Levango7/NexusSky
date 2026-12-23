@@ -126,11 +126,22 @@ PG 15.19 实测 986,953 行（19 列，`ORDER BY id` 流式游标，fetch 1000�
 ```
 UDP/TCP 接收 → 解析/校验/签名 → 有界内存队列(RingBuffer)
   → 按 sysid hash 分片的多线程批写器 → PostgreSQL batch
-  → 队列满/DB 故障 → 本地 JSONL/WAL 兜底 → 恢复后按 seq 幂等补写
+  → 队列满/DB 故障 → 本地 JSONL/WAL 兜底 → FlightLogReplayJob 每分钟幂等补写回库
 ```
 
 仓库已具备：`BatchedWriteQueue`（队列 20000、批 50、flush 200 ms；队列满写 JSONL）、
 接收线程外写库、`scripts/capacity-baseline.sh --drones N --hz H --clients C --duration D` 压测入口。
+
+**JSONL 自动回补（已实现）**：`FlightLogService.replayPendingJsonl()` 由
+`FlightLogReplayJob` 每分钟调用，扫描 `aerofleet.flightlog.dir` 下的
+`flight-YYYY-MM-DD.jsonl`，逐行还原成 `FlightLogEntity` 补写进 `flight_log`。
+幂等靠两层：① V42 的 `(tenant_id, sysid, seq)` 唯一索引，重复行按
+`DuplicateKeyException` 跳过；② 逐文件检查点 `.replay-state.json`（记录已处理行数），
+让 `seq` 为空的历史行也不会重复写入。数据库仍不可用时停在当前行之前、下一轮续写，不丢不重。
+配置：`aerofleet.flightlog.replay-enabled`（默认 true）、`replay-interval-ms`（60000）、
+`replay-checkpoint-rows`（200）、`replay-max-rows-per-run`（20000）；`persist-to-db=false` 时自动跳过。
+注意它只在 `FlightLogRetentionJob` 的 30 天保留窗口内补写，出故障后应在一个保留周期内恢复；
+多副本部署需配合 leader lock（与其余 `@Scheduled` 同一运维项），否则 `seq` 为空的历史行理论上可能重复。
 
 必须处理的 10 个问题：
 1. 批提交（50–500 行/批，100–200 ms flush，JDBC batch + 预编译 + 关 autocommit）；

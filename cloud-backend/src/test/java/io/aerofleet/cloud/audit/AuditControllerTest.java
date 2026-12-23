@@ -105,7 +105,7 @@ class AuditControllerTest {
                 .getLogs(1).getBody().get(0);
 
         assertThat(body).containsKeys("timestamp", "userId", "action", "target",
-                "detail", "ip", "prevHash", "entryHash");
+                "detail", "ip", "tenantId", "prevHash", "entryHash");
         assertThat(body.get("timestamp")).isEqualTo("2026-10-29T03:00:00Z");
         assertThat(body.get("userId")).isEqualTo("admin");
         assertThat(body.get("action")).isEqualTo("POST");
@@ -115,17 +115,39 @@ class AuditControllerTest {
     }
 
     @Test
-    @DisplayName("租户上下文不能借 ADMIN 角色读取全局审计日志或校验链")
-    void tenantScopeCannotReadGlobalAudit() {
+    @DisplayName("租户 ADMIN 只读本租户审计（V52）；链校验仍仅全局管理员")
+    void tenantScopeReadsOwnTenantOnly() {
         AuditService service = serviceReturning(log());
+        when(service.findRecentForTenant(anyInt(), anyInt())).thenReturn(List.of(log()));
         TenantContext.setTenantId(7);
+        try {
+            ResponseEntity<List<Map<String, Object>>> resp =
+                    new AuditController(service).getLogs(null);
+
+            // 不再走全局 findRecent；改用租户过滤
+            verify(service, never()).findRecent(anyInt());
+            verify(service).findRecentForTenant(7, AuditController.DEFAULT_LIMIT);
+            assertThat(resp.getBody()).hasSize(1);
+
+            // 哈希链跨租户，链校验仍禁止租户管理员
+            assertThatThrownBy(() -> new AuditController(service).verify())
+                    .isInstanceOf(ForbiddenException.class);
+            verify(service, never()).verifyChain();
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    @Test
+    @DisplayName("已认证但无任何租户可见（NO_ACCESS）读取审计 403")
+    void noAccessScopeIsForbidden() {
+        AuditService service = serviceReturning(log());
+        TenantContext.setTenantId(TenantContext.NO_ACCESS);
         try {
             assertThatThrownBy(() -> new AuditController(service).getLogs(null))
                     .isInstanceOf(ForbiddenException.class);
-            assertThatThrownBy(() -> new AuditController(service).verify())
-                    .isInstanceOf(ForbiddenException.class);
             verify(service, never()).findRecent(anyInt());
-            verify(service, never()).verifyChain();
+            verify(service, never()).findRecentForTenant(anyInt(), anyInt());
         } finally {
             TenantContext.clear();
         }

@@ -27,6 +27,9 @@ public interface AuditLogRepository extends JpaRepository<AuditLogEntity, Long> 
     /** 最近 N 条（Pageable 限定），最新的在前。 */
     List<AuditLogEntity> findAllByOrderByIdDesc(Pageable pageable);
 
+    /** 某租户的最近 N 条（V52 tenant_id），最新的在前。 */
+    List<AuditLogEntity> findByTenantIdOrderByIdDesc(Integer tenantId, Pageable pageable);
+
     /** 链尾一行（哈希链续接用）。 */
     Optional<AuditLogEntity> findFirstByOrderByIdDesc();
 

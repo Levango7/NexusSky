@@ -14,11 +14,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -93,6 +95,27 @@ public class FlightLogService {
     /** writer 线程空闲轮询间隔（毫秒），也决定关闭时的最长排空延迟。 */
     @Value("${aerofleet.flightlog.write-flush-ms:200}")
     private long writeFlushIntervalMs;
+
+    // ===== JSONL 回补配置（DB 故障/队列满时落盘的记录，恢复后自动补写） =====
+
+    /** 回补总开关（默认开）；{@code persist-to-db=false} 时无论开关都不跑。 */
+    @Value("${aerofleet.flightlog.replay-enabled:true}")
+    private boolean replayEnabled;
+
+    /** 每隔多少行落一次检查点；崩溃重放时最多重复这么多行（靠唯一约束幂等）。 */
+    @Value("${aerofleet.flightlog.replay-checkpoint-rows:200}")
+    private int replayCheckpointRows;
+
+    /** 单轮最多补写的行数（0 = 不限），避免一轮占满连接池/CPU。 */
+    @Value("${aerofleet.flightlog.replay-max-rows-per-run:20000}")
+    private int replayMaxRowsPerRun;
+
+    /** 回补只认 JSONL 日志文件，忽略检查点与其他杂项。 */
+    private static final java.util.regex.Pattern JSONL_NAME =
+            java.util.regex.Pattern.compile("^flight-\\d{4}-\\d{2}-\\d{2}\\.jsonl$");
+
+    /** 回补检查点：{@code {"flight-2026-12-20.jsonl": <已处理行数>}}。 */
+    private static final String REPLAY_STATE_FILE = ".replay-state.json";
 
     /**
      * 写库失败计数（可选注入）。失败时整批降级写 JSONL——数据不丢，但**查询看不到**，
@@ -329,6 +352,189 @@ public class FlightLogService {
 
     /** 待落库条目：实体给 DB 路径，原始 map 给 JSONL 兜底路径（同一条账的两份表示）。 */
     record PendingLog(FlightLogEntity entity, Map<String, Object> jsonl) {
+    }
+
+    // ===== JSONL 回补（把 DB 故障期间落盘的记录补写回库） =====
+
+    /** 回补结果（供任务日志/测试断言）；{@code ran=false} 表示因配置或环境跳过。 */
+    public record ReplayResult(boolean ran, String reason, int scanned, int inserted,
+                               int duplicates, int failed, boolean complete) {
+        static ReplayResult skipped(String reason) {
+            return new ReplayResult(false, reason, 0, 0, 0, 0, true);
+        }
+    }
+
+    /**
+     * 扫描 {@code dir} 下的 {@code flight-YYYY-MM-DD.jsonl}，把其中尚未入库的记录补写进数据库。
+     * <p>
+     * 幂等性：{@code (tenant_id, sysid, seq)} 上 V42 建了唯一索引，重复行会命中
+     * {@link org.springframework.dao.DuplicateKeyException} 视为"已入库"跳过；历史行 seq 为 null
+     * 时唯一索引不约束，改由检查点（{@value #REPLAY_STATE_FILE}，逐文件记录已处理行数）保证不重复。
+     * <p>
+     * 失败语义：遇到解析失败（末行可能正被写入线程追加一半）或数据库错误时<b>停在当前行之前</b>，
+     * 把已处理进度落检查点后返回 {@code complete=false}，下一轮从该行续写，不丢也不重复。
+     * <p>
+     * 与保留任务的关系：{@link FlightLogRetentionJob} 只保留最近 30 天 JSONL，因此回补按分钟跑，
+     * 要求在保留期窗口内把积压清空。
+     */
+    public synchronized ReplayResult replayPendingJsonl() {
+        if (!replayEnabled) {
+            return ReplayResult.skipped("replay-disabled");
+        }
+        if (!persistToDb) {
+            return ReplayResult.skipped("persist-disabled");
+        }
+        if (jdbcTemplate == null && flightLogRepository == null) {
+            return ReplayResult.skipped("no-db");
+        }
+        List<Path> files;
+        try (var stream = Files.list(dir)) {
+            files = stream.filter(Files::isRegularFile)
+                    .filter(p -> JSONL_NAME.matcher(p.getFileName().toString()).matches())
+                    .sorted()
+                    .toList();
+        } catch (IOException e) {
+            log.warn("flight log replay: 列出 {} 失败: {}", dir, e.getMessage());
+            return new ReplayResult(false, "list-failed", 0, 0, 0, 0, false);
+        }
+        if (files.isEmpty()) {
+            return new ReplayResult(true, "no-files", 0, 0, 0, 0, true);
+        }
+
+        Map<String, Long> state = loadReplayState();
+        int scanned = 0;
+        int inserted = 0;
+        int duplicates = 0;
+        int failed = 0;
+        boolean complete = true;
+
+        for (Path file : files) {
+            String name = file.getFileName().toString();
+            long processed = state.getOrDefault(name, 0L);
+            long index = 0;
+            boolean dirty = false;
+            try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    index++;
+                    if (index <= processed) {
+                        continue;
+                    }
+                    if (replayMaxRowsPerRun > 0 && scanned >= replayMaxRowsPerRun) {
+                        complete = false;
+                        break;
+                    }
+                    if (line.isBlank()) {
+                        processed = index;
+                        dirty = true;
+                        continue;
+                    }
+                    scanned++;
+                    Map<String, Object> event;
+                    try {
+                        event = mapper.readValue(line, EVENT_TYPE);
+                    } catch (Exception parseErr) {
+                        // 末行可能正被写入线程追加到一半：不前进，下一轮从该行重试
+                        complete = false;
+                        break;
+                    }
+                    try {
+                        insertOneIntoDb(FlightLogEntity.from(event));
+                        inserted++;
+                    } catch (org.springframework.dao.DuplicateKeyException dup) {
+                        duplicates++;
+                    } catch (Exception err) {
+                        failed++;
+                        state.put(name, processed);
+                        saveReplayState(state);
+                        log.warn("flight log replay 在 {}:{} 停下（{}），下一轮重试",
+                                name, index, String.valueOf(err));
+                        return new ReplayResult(true, "db-error", scanned, inserted, duplicates, failed, false);
+                    }
+                    processed = index;
+                    dirty = true;
+                    if (replayCheckpointRows > 0 && scanned % replayCheckpointRows == 0) {
+                        state.put(name, processed);
+                        saveReplayState(state);
+                    }
+                }
+            } catch (IOException e) {
+                complete = false;
+                log.warn("flight log replay 读取 {} 失败: {}", name, e.getMessage());
+            }
+            if (dirty) {
+                state.put(name, processed);
+                saveReplayState(state);
+            }
+            if (!complete) {
+                break;
+            }
+        }
+
+        pruneReplayState(state);
+        if (scanned > 0) {
+            log.info("flight log replay: scanned={} inserted={} duplicates={} failed={} complete={}",
+                    scanned, inserted, duplicates, failed, complete);
+        }
+        return new ReplayResult(true, "ok", scanned, inserted, duplicates, failed, complete);
+    }
+
+    /** 单行插入；有 JdbcTemplate 走显式类型（timestamptz 时区正确），否则退回 JPA。 */
+    private void insertOneIntoDb(FlightLogEntity entity) {
+        if (jdbcTemplate != null) {
+            jdbcTemplate.update(insertSql(), FlightLogEntity.insertValues(entity),
+                    FlightLogEntity.insertSqlTypes());
+        } else {
+            flightLogRepository.save(entity);
+        }
+    }
+
+    private static final com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>> EVENT_TYPE =
+            new com.fasterxml.jackson.core.type.TypeReference<>() { };
+
+    private Map<String, Long> loadReplayState() {
+        Path p = dir.resolve(REPLAY_STATE_FILE);
+        if (!Files.isRegularFile(p)) {
+            return new HashMap<>();
+        }
+        try {
+            Map<String, Long> raw = mapper.readValue(Files.readString(p, StandardCharsets.UTF_8),
+                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Long>>() { });
+            return raw != null ? new HashMap<>(raw) : new HashMap<>();
+        } catch (Exception e) {
+            log.warn("flight log replay 检查点不可读（{}），从零重扫: {}", p, e.getMessage());
+            return new HashMap<>();
+        }
+    }
+
+    private void saveReplayState(Map<String, Long> state) {
+        Path p = dir.resolve(REPLAY_STATE_FILE);
+        Path tmp = dir.resolve(REPLAY_STATE_FILE + ".tmp");
+        try {
+            Files.writeString(tmp, mapper.writeValueAsString(state), StandardCharsets.UTF_8);
+            try {
+                Files.move(tmp, p, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException atomicFail) {
+                Files.move(tmp, p, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException e) {
+            log.warn("flight log replay 检查点写入失败: {}", e.getMessage());
+        }
+    }
+
+    /** 删除已不存在的日志文件对应的检查点项，避免状态文件无限增长。 */
+    private void pruneReplayState(Map<String, Long> state) {
+        try (var stream = Files.list(dir)) {
+            java.util.Set<String> present = stream.map(p -> p.getFileName().toString())
+                    .filter(n -> JSONL_NAME.matcher(n).matches())
+                    .collect(java.util.stream.Collectors.toSet());
+            if (state.keySet().retainAll(present)) {
+                saveReplayState(state);
+            }
+        } catch (IOException ignore) {
+            // 清理失败不影响回补（下个文件继续），留痕便于排查
+            log.debug("flight log replay 清理检查点状态失败: {}", ignore.getMessage());
+        }
     }
 
     private static String now() {

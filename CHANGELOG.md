@@ -23,9 +23,18 @@
   `AEROFLEET_LICENSE_KEY`——真 jar + prod profile 下缺 license key 必须启动失败且日志点名它。
 - **测试**：新增 `LicenseInterceptorStartupGuardTest` 5 例（prod+空/空白/null key 拒启、devMode 宽松、
   enabled=false 逃生阀、合法签名 license 可启动）；`DeploymentSecretsGuardTest` +1（占位 license
-  凭据拒启）；cloud-backend **4431/4431**、Java 全仓 **6710/6710**（836 个测试类）；前端未改仍 718。
+  凭据拒启）；cloud-backend **4438/4438**、Java 全仓 **6717/6717**（837 个测试类）；前端未改仍 718。
 - **破坏性**：prod/staging 部署（含 tencent-trial 与 `deploy/docker` compose）必须配置
   `AEROFLEET_LICENSE_KEY` + `AEROFLEET_LICENSE_PUBLIC_KEY`，否则下次部署/升级拒绝启动。
+
+## [Unreleased] — feat: JSONL 故障日志自动回补；审计日志补租户列并支持租户作用域读取
+
+2026-12-23 批次二（按用户拍板：存储回补“真做”、审计 tenant_id 不纳入哈希链）。
+
+- **JSONL 自动回补（把文档承诺变事实）**：新增 `FlightLogService.replayPendingJsonl()` 与 `FlightLogReplayJob`（默认每 60s）。DB 故障或写队列满时降级落盘的 `flight-YYYY-MM-DD.jsonl` 会被逐行还原并补写回 `flight_log`。幂等两层：V42 `(tenant_id,sysid,seq)` 唯一索引按 `DuplicateKeyException` 跳过重复；逐文件检查点（`.replay-state.json`）保证 `seq` 为空的旧行也不重复。DB 仍不可用时停在当前行前、下轮续写。新增 5 例（全量补写+二次不重复、唯一冲突跳过、DB 错误停驻续写、半截行重试、persist 关闭跳过）。同步 `docs/capacity-planning.md` §5：删除“曾声称”的口径，写明实现与配置（`replay-enabled` / `interval-ms` / `checkpoint-rows` / `max-rows-per-run`）及 30 天保留窗口约束。
+- **审计日志补租户列**：V52 给 `audit_log` 加 `tenant_id`（+ 索引），`AuditService.record` 取 `TenantContext.getWritableTenantId()` 写入；`GET /api/v1/audit/logs` 改为租户作用域——全局管理员看全平台，租户 ADMIN 仅看本租户（`findRecentForTenant`），NO_ACCESS 仍 403；`/verify` 仍仅全局（链跨租户）。**哈希链口径**：`tenant_id` 不进入 `entry_hash` 规范串，历史链照旧可校验（代价：新列不防篡改，已在 V52 注明）。新增 3 例（控制器租户读取/NO_ACCESS 403；持久化落租户 + 过滤 + 链仍 ok）。
+- **测试**：cloud-backend **4432/4432**（+8）、Java 全仓 **6711/6711**（+8）；其余模块与前端未改（前端 718）。
+- **仍未闭合**：Mesh 载荷转发、LoRa sender id、通信质量真实遥测源、M9 四端口、CV greedy 重复 TP、备份恢复演练与真机 T1、发布运维项（多副本 leader lock 等）。
 
 ## [Unreleased] — fix: 调度只派在线机并按任务类型/负载计能力分；M11 短边圆弧闭合；CV 外源失败回退 truth(fallback)；master 必过检查补 2 项
 
@@ -4554,7 +4563,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-23 共有 369 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-23 共有 370 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5046,7 +5055,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 369 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 370 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

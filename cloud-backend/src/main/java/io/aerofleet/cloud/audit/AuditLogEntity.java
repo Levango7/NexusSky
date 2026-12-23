@@ -46,6 +46,10 @@ public class AuditLogEntity {
     @Column(name = "ip")
     private String ip;
 
+    /** 租户归属（V52）；历史行与全局管理员操作为 null。不参与哈希链。 */
+    @Column(name = "tenant_id")
+    private Integer tenantId;
+
     @Column(name = "prev_hash")
     private String prevHash;
 
@@ -58,12 +62,18 @@ public class AuditLogEntity {
 
     public AuditLogEntity(Instant timestamp, String userId, String action, String target,
                           String detail, String ip, String prevHash, String entryHash) {
+        this(timestamp, userId, action, target, detail, ip, null, prevHash, entryHash);
+    }
+
+    public AuditLogEntity(Instant timestamp, String userId, String action, String target,
+                          String detail, String ip, Integer tenantId, String prevHash, String entryHash) {
         this.timestamp = timestamp;
         this.userId = userId;
         this.action = action;
         this.target = target;
         this.detail = detail;
         this.ip = ip;
+        this.tenantId = tenantId;
         this.prevHash = prevHash;
         this.entryHash = entryHash;
     }
@@ -71,12 +81,12 @@ public class AuditLogEntity {
     /** 从内存记录构造实体（哈希由 AuditService 计算后填入）。 */
     public static AuditLogEntity from(AuditLog log, String prevHash, String entryHash) {
         return new AuditLogEntity(log.getTimestamp(), log.getUserId(), log.getAction(),
-                log.getTarget(), log.getDetail(), log.getIp(), prevHash, entryHash);
+                log.getTarget(), log.getDetail(), log.getIp(), log.getTenantId(), prevHash, entryHash);
     }
 
     /** 转换回查询层使用的内存记录（含哈希，供链校验与响应序列化）。 */
     public AuditLog toAuditLog() {
-        return new AuditLog(timestamp, userId, action, target, detail, ip, prevHash, entryHash);
+        return new AuditLog(timestamp, userId, action, target, detail, ip, tenantId, prevHash, entryHash);
     }
 
     // --- getters / setters ---
@@ -135,6 +145,14 @@ public class AuditLogEntity {
 
     public void setIp(String ip) {
         this.ip = ip;
+    }
+
+    public Integer getTenantId() {
+        return tenantId;
+    }
+
+    public void setTenantId(Integer tenantId) {
+        this.tenantId = tenantId;
     }
 
     public String getPrevHash() {

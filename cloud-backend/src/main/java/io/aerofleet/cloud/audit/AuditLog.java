@@ -15,6 +15,8 @@ import java.time.Instant;
  *   <li>{@code target} — 请求路径</li>
  *   <li>{@code detail} — 操作详情（可选，如请求体摘要）</li>
  *   <li>{@code ip} — 客户端 IP 地址</li>
+ *   <li>{@code tenantId} — 租户归属（V52 新增；历史行与全局管理员操作为 null，
+ *       <b>不参与</b> {@code entryHash} 计算，故加列不破坏历史哈希链）</li>
  *   <li>{@code prevHash} — 上一条记录的哈希（哈希链指针，首条为 64 个 0）</li>
  *   <li>{@code entryHash} — 本条记录的 SHA-256（prevHash + 字段规范串）</li>
  * </ul>
@@ -30,17 +32,30 @@ public class AuditLog {
     private final String target;
     private final String detail;
     private final String ip;
+    private final Integer tenantId;
     private final String prevHash;
     private final String entryHash;
 
+    /**
+     * 兼容旧调用点的构造器（tenantId 为 null）。新代码请用带 tenantId 的重载。
+     */
     public AuditLog(Instant timestamp, String userId, String action, String target,
                     String detail, String ip, String prevHash, String entryHash) {
+        this(timestamp, userId, action, target, detail, ip, null, prevHash, entryHash);
+    }
+
+    /**
+     * @param tenantId 租户归属；null 表示历史行或全局管理员操作（不参与哈希链）
+     */
+    public AuditLog(Instant timestamp, String userId, String action, String target,
+                    String detail, String ip, Integer tenantId, String prevHash, String entryHash) {
         this.timestamp = timestamp;
         this.userId = userId;
         this.action = action;
         this.target = target;
         this.detail = detail;
         this.ip = ip;
+        this.tenantId = tenantId;
         this.prevHash = prevHash;
         this.entryHash = entryHash;
     }
@@ -67,6 +82,10 @@ public class AuditLog {
 
     public String getIp() {
         return ip;
+    }
+
+    public Integer getTenantId() {
+        return tenantId;
     }
 
     public String getPrevHash() {
