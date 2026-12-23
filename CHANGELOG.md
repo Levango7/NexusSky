@@ -1,5 +1,17 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(authz): 全局基础设施视图收紧为仅 ADMIN（D4 裁决）
+
+产品裁决清单 2026-12-23 D4：`/rid/status`、`/mesh/topology`、`/mesh/links`、`/celltowers`（+`/handovers`）、`/emergency-command` 列表均为**无租户过滤的全局聚合视图**（内存态单实例视角）。按 D4 裁决「账户/设备/任务/调度核心域=已落地租户隔离；全局基础设施视图=单实例运营视角，仅 ADMIN」收紧为 ADMIN。
+
+- `MeshController#getTopology`（`GET /api/v1/mesh/topology`）、`#getLinks`（`/mesh/links`）→ `@RequireRole(Role.ADMIN)`（方法级覆盖类级 OBSERVER）。
+- `CellTowerController#getAllTowers`（`GET /api/v1/celltowers`）、`#getHandoverHistory`（`/celltowers/handovers`）→ ADMIN。
+- `RidController#getAllStatus`（`GET /api/v1/rid/status`）→ ADMIN。
+- `EmergencyCommandController#list`（`GET /api/v1/emergency-command`）→ ADMIN。
+- 单点 `/.../{sysid}` 端点不变（如 `/mesh/topology/{sysid}` 仍走 `SysidVisibilityInterceptor` 设备可见性守卫）；写端点注解不动。
+- 文档：`docs/security-design.md` §2.4 角色决策树新增「全局基础设施视图（无租户过滤，D4）| ADMIN」行。
+- 测试：`HttpAuthChainTest` +1（`globalInfrastructureViewsAreAdminOnly`：6 条路径 OPERATOR/OBSERVER→403、ADMIN→200）；cloud-backend **4433/4433**、Java 全仓 **6712/6712**（836 个测试类）；前端未改仍 718。
+
 ## [Unreleased] — feat: JSONL 故障日志自动回补；审计日志补租户列并支持租户作用域读取
 
 2026-12-23 批次二（按用户拍板：存储回补“真做”、审计 tenant_id 不纳入哈希链）。
@@ -4536,7 +4548,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-23 共有 369 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-23 共有 370 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5028,7 +5040,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 369 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 370 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

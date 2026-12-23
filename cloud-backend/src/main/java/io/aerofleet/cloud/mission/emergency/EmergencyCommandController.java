@@ -87,9 +87,10 @@ public class EmergencyCommandController {
         return ResponseEntity.ok(toMap(created));
     }
 
-    @Operation(summary = "列出指挥命令（支持阶段筛选）", description = "phase 参数可选，用于按阶段过滤")
+    @Operation(summary = "列出指挥命令（支持阶段筛选）", description = "phase 参数可选，用于按阶段过滤；2026-12-23 D4：全量列表仅 ADMIN")
     @ApiResponse(responseCode = "200", description = "命令列表")
     @GetMapping
+    @RequireRole(Role.ADMIN)
     public ResponseEntity<Map<String, Object>> list(
             @RequestParam(value = "phase", required = false) String phase) {
         EmergencyCommandPhase phaseFilter = parsePhase(phase);
