@@ -23,9 +23,39 @@
   `AEROFLEET_LICENSE_KEY`——真 jar + prod profile 下缺 license key 必须启动失败且日志点名它。
 - **测试**：新增 `LicenseInterceptorStartupGuardTest` 5 例（prod+空/空白/null key 拒启、devMode 宽松、
   enabled=false 逃生阀、合法签名 license 可启动）；`DeploymentSecretsGuardTest` +1（占位 license
-  凭据拒启）；cloud-backend **4410/4410**、Java 全仓 **6687/6687**（835 个测试类）；前端未改仍 718。
+  凭据拒启）；cloud-backend **4431/4431**、Java 全仓 **6710/6710**（836 个测试类）；前端未改仍 718。
 - **破坏性**：prod/staging 部署（含 tencent-trial 与 `deploy/docker` compose）必须配置
   `AEROFLEET_LICENSE_KEY` + `AEROFLEET_LICENSE_PUBLIC_KEY`，否则下次部署/升级拒绝启动。
+
+## [Unreleased] — fix: 调度只派在线机并按任务类型/负载计能力分；M11 短边圆弧闭合；CV 外源失败回退 truth(fallback)；master 必过检查补 2 项
+
+2026-12-23 复核报告 §5.4/§5.6 可独立验收的三处修正 + 分支保护补齐。
+
+- **调度只派在线无人机 + 能力分不再恒定**：`TaskAssignmentService` 的单派 `assignTask`、批量 `assignTasks`（GA/贪心）全部跳过 `online=false` 的机；无在线机时返回失败（“无在线无人机”）且不建分配记录；`scoreDrone` 能力分由常量 50 改为 `capabilityMatch(d, req)`（按任务类型电量门槛 + 当前负载计算，离线为 0）。新增 4 例（跳过离线高电量机、单派/批量全离线失败、RESCUE vs SURVEY 能力分差异）；同步 2 个旧测试类的夹具为在线机。
+- **M11 自适应圆弧短边闭合**：`AdaptivePathStrategy.dubinsArc` 在切线长度被相邻段 clamp 后，按 `R_eff = t / tan(θ/2)` 反推有效半径定心与采样，圆弧起止切点都落在两段直线上（旧实现仍用原 R，短边处终点偏离出射段）。新增 1 例（5m 短边 + R=10m：圆弧首/末点落在切点、采样连续）。
+- **CV 外源失败真正回退**：`ExternalVisionSource` 新增 `detectChecked()` 区分“调用失败”与“成功但零检出”；`CaptureService.detectFromExternal` 在 JPEG 拉取失败 / HTTP 非 200 / 响应整体非法时真正回退 `ProjectionVisionSource` 并标 `truth(fallback)`（旧实现内部吞异常返空，catch 永不触发，失败被标成 `external`）；推理成功零检出仍记 `external`。新增 5 例（500 / 非法响应 / JPEG 404 回退，空数组 / 有检出保持 external）+ `ExternalVisionSourceTest` 5 例。**仍未修**：`CvEvalService.greedy` 无真值 id 一对一、重复检出多计 TP。
+- **master 必过检查补齐**：分支保护 required status checks 38 → **40**，补上 `Java orchestration-core` 与 `E2E dock MQTT (真 broker + 真后端 transport=mqtt + 设备侧对端)`（历史 6 次 CI 运行 6/6 通过）。此变更走 GitHub API，无代码 diff。
+- **测试**：cloud-backend **4425/4425**（+14）、drone-sim **1376/1376**（+1）、Java 全仓 **6704/6704**（+15）；前端未改仍 718。当前口径文档计数已同步。
+- **仍未闭合**：Mesh 载荷转发、LoRa sender id、通信质量真实遥测源、M9 四端口、CV greedy 重复 TP、存储回补、审计租户列、备份恢复演练与真机 T1、发布运维项。
+
+## [Unreleased] — fix(deps): Tomcat 10.1.59 → 10.1.62（CVE-2026-118028，Security Scan 阻断）
+
+CI 必需检查 `Security Scan` 的 Trivy 扫描在 2026-12-23 报 `tomcat-embed-core` 命中 CVE-2026-118028（GHSA-hjgg-fgrg-v37h，CRITICAL：RewriteValve `[F]/[G]/[R]` 规则匹配不中断），影响 10.1.20–10.1.61、修复版 10.1.62；与本 PR 改动无关，但会阻断所有新 PR（同日更早的 master CI 还是绿的，是 Trivy DB 刷新后才出现）。
+
+- 根 pom 的 `tomcat-embed-core` / `tomcat-embed-el` / `tomcat-embed-websocket` 三件套及 `tomcat.version` 属性由 10.1.59 抬到 **10.1.62**（10.1.62 / 10.1.63 在 OSV 均无命中，取首个修复版）。
+- 验证：`dependency:tree` 确认解析为 10.1.62；cloud-backend 全量 **4411/4411** 通过；测试计数不变（Java 6689 / cloud 4411 / 前端 718）。
+
+## [Unreleased] — fix(comm): 通信与审批真实性收口（签名时间戳原子 / PendingAcks 清理 / NTRIP 关旧连接 / 审批写穿 fail-closed / 链路质量标注模拟）
+
+2026-12-23 复核报告 P1 正确性下一批（§5.1/§5.2/§5.6 中可独立验收的五处）。
+
+- **签名时间戳原子化**：`MavlinkSigner.nextTimestamp` 由 `get→算→put` 改为 `ConcurrentHashMap.compute`，同一流并发取号不再拿到相同/回退时间戳（对端按严格递增判重放，会丢合法帧）。新增 `SigningTimestampMonotonicTest` 第 9 例：8 线程 × 400 次并发取号，断言无重复且 `lastTimestamp` 等于最大值。
+- **PendingAcks 影子等待者泄漏**：`expectMissionRequest` 把同一 `Pending` 挂在 MISSION_REQUEST / MISSION_REQUEST_INT 两个 key 下，旧 `offer` 只从命中的 key 移除，另一个 key 下永久残留已完成等待者。现在满足后 `removeEverywhere(p)` 一并摘除；`discard` 顺带清理空 key。新增 2 例（满足后 `size()==0` 且迟到变体响应返回 false；反复 discard 后表项不累积）。
+- **NTRIP 重连/关停关闭旧连接**：旧实现重连直接 `new NtripClient` 丢弃引用，旧 socket 只能等 GC（长跑泄漏 fd、把 caster 并发连接打满）；`close()` 只 interrupt 不关 socket，阻塞读要等 30s 超时才退出。现在每轮连接在 `finally` 关闭、`close()` 先关连接再 interrupt；`NtripClient` 去 `final` 并加 `newClient()` 工厂便于测试。新增 1 例（假 client 断言重连/关停时 close 次数）。
+- **审批写穿失败 fail-closed**：`persistTicket` 由吞 WARN 改为记 ERROR + 计数并返回布尔；`create` 落库失败撤掉内存单返回 null（不留"重启即消失的幽灵审批"）；`approve`/`reject` 落库失败回滚内存状态并返回新增 `Code.PERSIST_FAILED` → 控制器 **503**，不再假装 200。后台路径（claim/recordAttempt/expire/cleanup）记 ERROR 并计数、不阻断调度。新增 4 例（submit/approve/reject 失败回滚 + 控制器 503）。
+- **链路质量标注模拟来源**：`LinkQuality` 增加 `simulated` 字段；`LinkQualityMonitor` 产出一律 `simulated=true`；`/api/v1/comm-adapt/quality/{sysid}` 与 `/quality/fleet` 返回 `simulated` 与 `dataSource: SIMULATED|MEASURED`，`details[]` 每项带 `simulated`。随机占位值不再冒充实测（真实遥测采集仍未接入）。新增 1 例。
+- **测试**：cloud-backend **4411/4411**（+7）、mavlink-core **537**（+1）、Java 全仓 **6689/6689**；前端未改仍 718。当前口径文档计数已同步。
+- **仍未闭合（本批明确不做）**：Mesh 载荷转发（需新增数据消息类型 + 逐目的地发送能力，协议级改造）；LoRa sender id（分片头 3→4 字节，需同步两个适配器与线格式测试）；通信质量真实遥测源；以及 M9 端口、调度在线过滤/能力分、M11、CV、存储回补、审计租户列、备份恢复演练与真机 T1、master required checks。见 `docs/project-review-2026-12-20.md` §5、§12。
 
 ## [Unreleased] — fix: 一键应急只分配真实在线设备；DroneLock 真实下发；语音对讲 fail-closed
 
@@ -4524,7 +4554,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-23 共有 366 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-23 共有 369 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5016,7 +5046,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 366 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 369 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

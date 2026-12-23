@@ -286,6 +286,11 @@ public class CommSituationController {
             }
         }
         m.put("details", linkDetails);
+        // 数据来源：全部链路都标记为模拟值时，显式告诉调用方这不是实测遥测
+        boolean allSimulated = details != null && !details.isEmpty()
+                && details.values().stream().allMatch(LinkQuality::isSimulated);
+        m.put("simulated", allSimulated);
+        m.put("dataSource", allSimulated ? "SIMULATED" : "MEASURED");
         return m;
     }
 
@@ -300,6 +305,7 @@ public class CommSituationController {
         m.put("timestamp", lq.getTimestamp());
         m.put("sysid", lq.getSysid());
         m.put("score", LinkQualityMonitor.calculateLinkScore(lq));
+        m.put("simulated", lq.isSimulated());
         return m;
     }
 

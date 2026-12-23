@@ -34,6 +34,21 @@ public class LinkQuality {
     private long timestamp;
     /** 无人机 systemId */
     private int sysid;
+    /**
+     * 是否为模拟值（非真实链路测量）。
+     * <p>
+     * 当前唯一生产者 {@link LinkQualityMonitor} 没有真实遥测输入，产出的是随机生成的
+     * 占位值；该标记让 API/UI 能明确区分"模拟"与"实测"，避免把编造数值当真实链路质量。
+     */
+    private boolean simulated;
+
+    public boolean isSimulated() {
+        return simulated;
+    }
+
+    public void setSimulated(boolean simulated) {
+        this.simulated = simulated;
+    }
 
     public LinkQuality() {
     }

@@ -111,6 +111,45 @@ class SigningTimestampMonotonicTest {
         assertThat(signer.nextTimestamp(7, 1, 1)).isGreaterThan(0);
     }
 
+    @Test
+    @DisplayName("9. 并发取号同一流无重复、无回退（compute 原子化；旧 get→put 会撞号）")
+    void concurrentNextTimestamp_neverDuplicates() throws Exception {
+        MavlinkSigner signer = new MavlinkSigner(true, KEY, 7, false);
+        int threads = 8;
+        int perThread = 400;
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(threads);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<java.util.concurrent.Future<java.util.List<Long>>> futures =
+                new java.util.ArrayList<>();
+        try {
+            for (int t = 0; t < threads; t++) {
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    java.util.List<Long> got = new java.util.ArrayList<>(perThread);
+                    for (int i = 0; i < perThread; i++) {
+                        got.add(signer.nextTimestamp(7, 1, 1));
+                    }
+                    return got;
+                }));
+            }
+            start.countDown();
+            java.util.Set<Long> all = new java.util.HashSet<>();
+            for (java.util.concurrent.Future<java.util.List<Long>> f : futures) {
+                for (Long ts : f.get()) {
+                    assertThat(all.add(ts))
+                            .as("并发取到重复时间戳 %d：同一流会被对端判重放", ts)
+                            .isTrue();
+                }
+            }
+            assertThat(all).hasSize(threads * perThread);
+            assertThat(signer.lastTimestamp(7, 1, 1))
+                    .isEqualTo(java.util.Collections.max(all));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     // ==================== 接收端口径 ====================
 
     @Test

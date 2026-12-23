@@ -79,7 +79,9 @@ public class ApprovalService {
         /** 申请不存在/对当前租户不可见。 */
         NOT_FOUND,
         /** 申请不在 PENDING（重复批准/已过期）。 */
-        CONFLICT
+        CONFLICT,
+        /** 状态落库失败：已回滚内存变更，调用方应重试（HTTP 503）。 */
+        PERSIST_FAILED
     }
 
     /** 审批操作结果。 */
@@ -108,6 +110,7 @@ public class ApprovalService {
     @Value("${aerofleet.approval.persist:true}")
     private boolean persist = true;
     private final AtomicLong idGenerator = new AtomicLong(1);
+    private final AtomicLong persistFailures = new AtomicLong();
     private final ConcurrentHashMap<Long, ApprovalRequest> requests = new ConcurrentHashMap<>();
     private static final ObjectMapper TICKET_MAPPER = new ObjectMapper();
 
@@ -219,7 +222,12 @@ public class ApprovalService {
         ApprovalRequest request = new ApprovalRequest(id, sysid, action, source, params,
                 tenantId, now, now + ttlSeconds * 1000L);
         requests.put(id, request);
-        persistTicket(request);
+        if (!persistTicket(request)) {
+            // fail-closed：库里没有这张单，内存里有 = 重启后凭空消失的"幽灵审批"。
+            // 撤掉内存单并按"未创建"返回（调用方保持拒绝语义），不让它进入审批流。
+            requests.remove(id, request);
+            return null;
+        }
         audit("system", "APPROVAL_REQUESTED", id,
                 "sysid=" + sysid + " action=" + action + " source=" + source
                         + " tenant=" + tenantId + " params=" + params + " ttl=" + ttlSeconds + "s",
@@ -469,6 +477,7 @@ public class ApprovalService {
         if (r == null) {
             return new Outcome(Code.NOT_FOUND, null);
         }
+        long prevExpiresAt;
         synchronized (r) {
             if (r.getStatus() != ApprovalRequest.Status.PENDING) {
                 return new Outcome(Code.CONFLICT, r);
@@ -483,6 +492,7 @@ public class ApprovalService {
                         "sysid=" + r.getSysid() + " expired before approve", ip);
                 return new Outcome(Code.CONFLICT, r);
             }
+            prevExpiresAt = r.getExpiresAt();
             r.setStatus(ApprovalRequest.Status.APPROVED);
             r.setDecidedBy(approver);
             r.setDecidedAt(now);
@@ -491,7 +501,23 @@ public class ApprovalService {
             // 只给短窗口（默认 120s）；调度周期动作沿用长窗口（cron 间隔可能很长）。
             r.setExpiresAt(now + approvedWindowSeconds(r.getAction()) * 1000L);
         }
-        persistTicket(r);
+        if (!persistTicket(r)) {
+            // 落库失败不能回 200：重启后以库为准水合，这条"已批准"会凭空消失
+            // （审批人以为批了、系统永远不执行）；反之若库写成功而内存没改则更糟。
+            // 这里回滚内存变更并明确告诉调用方失败（503），由人决定是否重试。
+            synchronized (r) {
+                if (r.getStatus() == ApprovalRequest.Status.APPROVED) {
+                    r.setStatus(ApprovalRequest.Status.PENDING);
+                    r.setDecidedBy(null);
+                    r.setDecidedAt(0L);
+                    r.setDecisionReason(null);
+                    r.setExpiresAt(prevExpiresAt);
+                }
+            }
+            log.error("审批批准落库失败，已回滚内存状态：approval={} sysid={} by={}",
+                    id, r.getSysid(), approver);
+            return new Outcome(Code.PERSIST_FAILED, r);
+        }
         audit(approver, "APPROVAL_APPROVED", id,
                 "sysid=" + r.getSysid() + " action=" + r.getAction()
                         + " reason=" + reason, ip);
@@ -518,7 +544,21 @@ public class ApprovalService {
             r.setDecisionReason(reason);
             r.setSettledAt(System.currentTimeMillis());
         }
-        persistTicket(r);
+        if (!persistTicket(r)) {
+            // 同 approve：拒绝落库失败则回滚为 PENDING 并返回 503，不假装已拒绝
+            synchronized (r) {
+                if (r.getStatus() == ApprovalRequest.Status.REJECTED) {
+                    r.setStatus(ApprovalRequest.Status.PENDING);
+                    r.setDecidedBy(null);
+                    r.setDecidedAt(0L);
+                    r.setDecisionReason(null);
+                    r.setSettledAt(0L);
+                }
+            }
+            log.error("审批拒绝落库失败，已回滚内存状态：approval={} sysid={} by={}",
+                    id, r.getSysid(), approver);
+            return new Outcome(Code.PERSIST_FAILED, r);
+        }
         audit(approver, "APPROVAL_REJECTED", id,
                 "sysid=" + r.getSysid() + " action=" + r.getAction()
                         + " reason=" + reason, ip);
@@ -707,15 +747,26 @@ public class ApprovalService {
         return true;
     }
 
-    /** 写穿：每次状态迁移后同步落库；失败只告警，不阻断审批主链。 */
-    private void persistTicket(ApprovalRequest request) {
+    /**
+     * 写穿：每次状态迁移后同步落库。
+     * <p>
+     * 返回是否成功。**不能静默吞异常**：落库失败意味着内存与库分叉——重启后
+     * 以库为准水合，内存里"已批准/已拒绝"的结论会消失（丢批准）或反过来把已执行
+     * 的单当成未执行（重复自动命令）。所以失败一律记 ERROR + 计数，交互路径
+     * （create/approve/reject）据此回滚并 fail-closed，后台路径至少让可观测面看见。
+     */
+    private boolean persistTicket(ApprovalRequest request) {
         if (!persist || ticketRepository == null) {
-            return;
+            return true;
         }
         try {
             ticketRepository.save(ApprovalTicketEntity.fromRequest(request));
+            return true;
         } catch (Exception e) {
-            log.warn("审批申请单写穿失败 approval={}：{}", request.getId(), e.getMessage());
+            persistFailures.incrementAndGet();
+            log.error("审批申请单写穿失败（内存与库已分叉）approval={} status={}：{}",
+                    request.getId(), request.getStatus(), e.getMessage());
+            return false;
         }
     }
 
@@ -728,8 +779,15 @@ public class ApprovalService {
             ticketRepository.deleteByIds(removed.stream()
                     .map(ApprovalRequest::getId).toList());
         } catch (Exception e) {
-            log.warn("审批申请单留存清理失败 count={}：{}", removed.size(), e.getMessage());
+            persistFailures.incrementAndGet();
+            log.error("审批申请单留存清理失败（库中残留将在下次重启被读回）count={}：{}",
+                    removed.size(), e.getMessage());
         }
+    }
+
+    /** 写穿失败累计次数（可观测面；测试用于断言失败被计数而不是被吞）。 */
+    long persistFailureCount() {
+        return persistFailures.get();
     }
 
     /** 广播批准事件（分发器异步执行；发布失败不影响状态，扫描会兜底）。 */

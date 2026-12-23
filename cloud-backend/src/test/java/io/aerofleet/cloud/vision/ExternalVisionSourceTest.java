@@ -162,4 +162,58 @@ class ExternalVisionSourceTest {
         assertThat(dets.get(1).u()).isEqualTo(640);
         assertThat(dets.get(1).v()).isEqualTo(360);
     }
+
+    @Test
+    @DisplayName("detectChecked：HTTP 500 → ok=false（与成功零检出区分）")
+    void detectCheckedHttpErrorIsNotOk() {
+        statusRef.set(new int[]{500});
+        bodyRef.set("[]");
+
+        ExternalVisionSource.DetectResult res =
+                newSource(endpoint).detectChecked(shot(), pose(), new byte[]{1});
+
+        assertThat(res.ok()).isFalse();
+        assertThat(res.detections()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("detectChecked：200 非 JSON 数组 / 非法 JSON → ok=false")
+    void detectCheckedInvalidBodyIsNotOk() {
+        bodyRef.set("{\"oops\":true}");
+        assertThat(newSource(endpoint).detectChecked(shot(), pose(), new byte[]{1}).ok()).isFalse();
+
+        bodyRef.set("not-json");
+        assertThat(newSource(endpoint).detectChecked(shot(), pose(), new byte[]{1}).ok()).isFalse();
+    }
+
+    @Test
+    @DisplayName("detectChecked：200 合法空数组 → ok=true 且零检出")
+    void detectCheckedEmptyArrayIsOk() {
+        bodyRef.set("[]");
+
+        ExternalVisionSource.DetectResult res =
+                newSource(endpoint).detectChecked(shot(), pose(), new byte[]{1});
+
+        assertThat(res.ok()).isTrue();
+        assertThat(res.detections()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("detectChecked：200 合法数组 → ok=true 并返回检出")
+    void detectCheckedValidBodyIsOk() {
+        bodyRef.set("[{\"kind\":\"insulator\",\"confidence\":0.9,\"u\":120,\"v\":80}]");
+
+        ExternalVisionSource.DetectResult res =
+                newSource(endpoint).detectChecked(shot(), pose(), new byte[]{1});
+
+        assertThat(res.ok()).isTrue();
+        assertThat(res.detections()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("detectChecked：jpeg 为 null / endpoint 为空 → ok=false")
+    void detectCheckedMissingInputIsNotOk() {
+        assertThat(newSource(endpoint).detectChecked(shot(), pose(), null).ok()).isFalse();
+        assertThat(newSource("").detectChecked(shot(), pose(), new byte[]{1}).ok()).isFalse();
+    }
 }

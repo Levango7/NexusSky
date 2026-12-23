@@ -123,4 +123,29 @@ class ApprovalControllerTest {
         assertThat(controller.list(null).getBody().get("approvals"))
                 .isEqualTo(List.of());
     }
+
+    @Test
+    @DisplayName("落库失败：批准/拒绝返回 503，不假装 200")
+    void persistFailureMapsTo503() {
+        ApprovalService failing = new ApprovalService(300, 100, 3600, 604800);
+        ApprovalTicketRepository repo = org.mockito.Mockito.mock(ApprovalTicketRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(failing, "ticketRepository", repo);
+        ApprovalController failingController = new ApprovalController(failing, token -> null);
+
+        ApprovalRequest request = failing.submit(9, "ARM_START_MISSION", "s", Map.of(), null);
+        assertThat(request).isNotNull();
+        org.mockito.Mockito.reset(repo);
+        org.mockito.Mockito.when(repo.save(org.mockito.ArgumentMatchers.any(ApprovalTicketEntity.class)))
+                .thenThrow(new RuntimeException("db down"));
+        ApiKeyContext.set("key-1", null, "[\"o\"]", "OPERATOR");
+
+        ResponseEntity<Map<String, Object>> approveResp =
+                failingController.approve(request.getId(), body("ok"), new MockHttpServletRequest());
+        ResponseEntity<Map<String, Object>> rejectResp =
+                failingController.reject(request.getId(), body("no"), new MockHttpServletRequest());
+
+        assertThat(approveResp.getStatusCode().value()).isEqualTo(503);
+        assertThat(approveResp.getBody().get("error").toString()).contains("persisted");
+        assertThat(rejectResp.getStatusCode().value()).isEqualTo(503);
+    }
 }

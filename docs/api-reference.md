@@ -1561,7 +1561,8 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/js
 
 **GET /api/v1/comm-adapt/quality/{sysid}**
 - 路径参数: `sysid` (int) - 无人机系统 ID
-- 响应: 200 - `{sysid, overallScore:int, grade:"EXCELLENT"|"GOOD"|"FAIR"|"POOR"|"CRITICAL", bestLinkType:"MESH"|"SATELLITE"|"CELLULAR", details:[{linkType,latencyMs,bandwidthKbps,rssiDbm,packetLossPct,jitterMs,timestamp,sysid,score}]}`；404 - 无人机未注册或无质量数据
+- 响应: 200 - `{sysid, overallScore:int, grade:"EXCELLENT"|"GOOD"|"FAIR"|"POOR"|"CRITICAL", bestLinkType:"MESH"|"SATELLITE"|"CELLULAR", simulated:boolean, dataSource:"SIMULATED"|"MEASURED", details:[{linkType,latencyMs,bandwidthKbps,rssiDbm,packetLossPct,jitterMs,timestamp,sysid,score,simulated:boolean}]}`；404 - 无人机未注册或无质量数据
+- 注意：当前 `LinkQualityMonitor` 无真实遥测输入，产出的链路质量是随机占位值，`simulated=true` / `dataSource=SIMULATED`；调用方不得将其当作实测数据用于对外承诺。
 
 **POST /api/v1/comm-adapt/switch/{sysid}**
 - 请求体: `{targetLink:"MESH"|"SATELLITE"|"CELLULAR"}`

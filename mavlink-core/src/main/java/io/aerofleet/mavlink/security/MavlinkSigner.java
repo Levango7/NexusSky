@@ -158,15 +158,18 @@ public class MavlinkSigner {
         TimestampTracker.StreamKey key =
                 new TimestampTracker.StreamKey(linkId, sysid, componentId);
         long now = currentSigningTimestamp();
-        Long last = lastTimestamps.get(key);
-        long next = (last == null) ? now : Math.max(now, last + 1);
-        if (next > MAX_TIMESTAMP_48) {
-            // 48 位耗尽（ pract不可能，但避免静默回绕）
-            throw new IllegalStateException(
-                    "MAVLink signing timestamp exhausted 48-bit space for stream " + key);
-        }
-        lastTimestamps.put(key, next);
-        return next;
+        // 取号必须原子：旧实现 get→算→put 在三步之间可被并发线程插入，
+        // 两条线程拿到同一个 last 于是发出相同时间戳（对端按严格递增判重放，丢帧）。
+        // compute 在 key 的 bin 锁内完成"读旧值+写新值"，同一流严格递增。
+        return lastTimestamps.compute(key, (k, last) -> {
+            long next = (last == null) ? now : Math.max(now, last + 1);
+            if (next > MAX_TIMESTAMP_48) {
+                // 48 位耗尽（实际上不可能，但避免静默回绕）
+                throw new IllegalStateException(
+                        "MAVLink signing timestamp exhausted 48-bit space for stream " + k);
+            }
+            return next;
+        });
     }
 
     /** 该流当前最后使用的时间戳（null=未发过）；供测试与观测。 */

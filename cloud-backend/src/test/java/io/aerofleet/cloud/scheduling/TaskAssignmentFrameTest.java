@@ -64,7 +64,7 @@ class TaskAssignmentFrameTest {
     @Test
     @DisplayName("assignTask 成功发布 30048+30050(ASSIGNED)，字段映射正确")
     void assignPublishesAssignmentAndStatusFrames() {
-        registry.add(new DroneSnapshot(7));
+        registry.add(onlineDrone(7));
         AssignmentResult result = service.assignTask(request("task-A", "SURVEY", 5));
 
         assertThat(result.isSuccess()).isTrue();
@@ -100,7 +100,7 @@ class TaskAssignmentFrameTest {
     @Test
     @DisplayName("startTask 发布 IN_PROGRESS，未知任务返回 false 不发布")
     void startTaskPublishesInProgress() {
-        registry.add(new DroneSnapshot(3));
+        registry.add(onlineDrone(3));
         service.assignTask(request("task-C", "RESCUE", 9));
         boolean started = service.startTask("task-C");
 
@@ -115,7 +115,7 @@ class TaskAssignmentFrameTest {
     @Test
     @DisplayName("completeTask 发布 COMPLETED 且 progress=100")
     void completeTaskPublishesCompleted() {
-        registry.add(new DroneSnapshot(4));
+        registry.add(onlineDrone(4));
         service.assignTask(request("task-D", "RELAY", 2));
         service.completeTask("task-D");
 
@@ -127,7 +127,7 @@ class TaskAssignmentFrameTest {
     @Test
     @DisplayName("cancelTask 发布 ABORTED")
     void cancelTaskPublishesAborted() {
-        registry.add(new DroneSnapshot(5));
+        registry.add(onlineDrone(5));
         service.assignTask(request("task-E", "SURVEY", 3));
         boolean cancelled = service.cancelTask("task-E");
 
@@ -139,7 +139,7 @@ class TaskAssignmentFrameTest {
     @Test
     @DisplayName("pollNextTask 发布 IN_PROGRESS")
     void pollNextTaskPublishesInProgress() {
-        registry.add(new DroneSnapshot(6));
+        registry.add(onlineDrone(6));
         service.assignTask(request("task-F", "SPRAY", 4));
         TaskRequest polled = service.pollNextTask();
 
@@ -151,7 +151,7 @@ class TaskAssignmentFrameTest {
     @Test
     @DisplayName("assignTasks 批量分配逐任务发布帧")
     void assignTasksPublishesPerTaskFrames() {
-        registry.add(new DroneSnapshot(1), new DroneSnapshot(2));
+        registry.add(onlineDrone(1), onlineDrone(2));
         List<TaskRequest> batch = List.of(
                 request("task-G1", "SURVEY", 5),
                 request("task-G2", "SPRAY", 6));
@@ -201,6 +201,14 @@ class TaskAssignmentFrameTest {
         assertThat(a).isEqualTo(b);
         assertThat(a).isBetween(0L, 0xFFFFFFFFL);
         assertThat(a).isNotEqualTo(TaskAssignmentService.taskIdToU32("mission-2026-10-05#002"));
+    }
+
+    /** 在线无人机快照（离线机不再参与分配）。 */
+    private static DroneSnapshot onlineDrone(int sysid) {
+        DroneSnapshot d = new DroneSnapshot(sysid);
+        d.online = true;
+        d.battery = 80;
+        return d;
     }
 
     private static class StubRegistry extends DeviceRegistry {
