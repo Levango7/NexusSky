@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
 
+import io.aerofleet.cloud.security.TenantContext;
+
 import java.lang.reflect.Field;
 import java.util.List;
 
@@ -46,6 +48,7 @@ class AuditPersistenceTest {
 
     @BeforeEach
     void cleanUp() throws Exception {
+        TenantContext.clear();
         auditLogRepository.deleteAll();
         auditService.clear();
         setPersistToDb(true);
@@ -71,6 +74,40 @@ class AuditPersistenceTest {
         assertThat(row.getPrevHash()).isEqualTo(AuditService.GENESIS_HASH);
         assertThat(row.getEntryHash()).hasSize(64).matches("[0-9a-f]{64}");
         assertThat(auditService.size()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("记录带租户归属；findRecentForTenant 只返回本租户，历史/全局行 tenant 为 null")
+    void recordsCarryTenantAndFilterByTenant() {
+        TenantContext.setTenantId(7);
+        try {
+            auditService.record("t7-admin", "POST", "/api/v1/tasks/a", null, "10.0.0.9");
+        } finally {
+            TenantContext.clear();
+        }
+        TenantContext.setTenantId(8);
+        try {
+            auditService.record("t8-admin", "POST", "/api/v1/tasks/b", null, "10.0.0.9");
+        } finally {
+            TenantContext.clear();
+        }
+        // 全局管理员写入：无租户归属
+        auditService.record("root", "DELETE", "/api/v1/tenants/9", null, "10.0.0.1");
+
+        List<AuditLogEntity> all = auditLogRepository.findAllByOrderByIdAsc();
+        assertThat(all).hasSize(3);
+        assertThat(all.get(0).getTenantId()).isEqualTo(7);
+        assertThat(all.get(1).getTenantId()).isEqualTo(8);
+        assertThat(all.get(2).getTenantId()).isNull();
+
+        List<AuditLog> t7 = auditService.findRecentForTenant(7, 100);
+        assertThat(t7).hasSize(1);
+        assertThat(t7.get(0).getUserId()).isEqualTo("t7-admin");
+        assertThat(t7.get(0).getTenantId()).isEqualTo(7);
+
+        // 全局视图仍可见全部；tenant_id 不参与哈希链，链仍完整
+        assertThat(auditService.findRecent(100)).hasSize(3);
+        assertThat(auditService.verifyChain().ok()).isTrue();
     }
 
     @Test

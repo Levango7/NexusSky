@@ -1277,8 +1277,8 @@ curl -X POST -H "Authorization: Bearer <old-token>" \
 
 | 方法 | 路径 | 说明 | 请求体 | 响应 |
 |------|------|------|--------|------|
-| GET | `/logs` | 查询审计日志（需 ADMIN） | - | 200 List<{timestamp,userId,action,target,detail,ip,prevHash,entryHash}> |
-| GET | `/verify` | 校验哈希链完整性（需 ADMIN） | - | 200 {ok,checked,brokenAtId,reason,truncated} |
+| GET | `/logs` | 查询审计日志（需 ADMIN，按作用域） | - | 200 List<{timestamp,userId,action,target,detail,ip,tenantId,prevHash,entryHash}> |
+| GET | `/verify` | 校验哈希链完整性（需全局 ADMIN） | - | 200 {ok,checked,brokenAtId,reason,truncated} |
 
 #### 端点详情
 
@@ -1286,8 +1286,15 @@ curl -X POST -H "Authorization: Bearer <old-token>" \
 - 查询参数: `limit` (Integer, 可选) - 最大返回条数，缺省 **200**、上限 **5000**（非正数按 1 处理）。
   **不提供"取全部"入口**：`audit_log` 是只增表（每个写请求一行），且 `aerofleet.audit.retention-days`
   默认 0（永不删除），全表返回会把整张表读进堆再序列化
-- 响应: 200 - 审计日志列表，每条含 `{timestamp, userId, action, target, detail, ip, prevHash, entryHash}`；
+- **租户作用域（V52 `tenant_id` 列）**：读取按认证上下文限定——
+  - **全局管理员**（全局作用域）可见全平台记录；
+  - **租户 ADMIN** 只能读到 `tenant_id` 等于本租户的记录（`AuditService.findRecentForTenant`）；
+  - **无租户作用域**（NO_ACCESS 哨兵）直接 `403 Forbidden`。
+  - 历史行 `tenant_id` 为 `null`（V52 之前采集），只出现在全局管理员视图中，不进任何租户视图。
+- 响应: 200 - 审计日志列表，每条含 `{timestamp, userId, action, target, detail, ip, tenantId, prevHash, entryHash}`；
   `entryHash` = SHA-256(prevHash + 时间戳毫秒 + 各字段)，`prevHash` 指向上一条的 `entryHash`（首条为 64 个 0）
+- **哈希链口径**：`tenant_id` **不纳入** `entryHash` 规范串（见 V52 迁移注释）。因此新列不破坏历史链
+  可校验性，但新列本身不受哈希防篡改保护——这是刻意取舍（历史链完整性优先于新字段防篡改）。
 
 **GET /api/v1/audit/verify** （需 ADMIN 角色）
 - 响应: 200 - `{ok, checked, brokenAtId, reason, truncated}`；`ok=false` 时 `brokenAtId` 为首个断链记录 id，
