@@ -103,8 +103,11 @@ require() {
 
 launch_backend() {   # $1=额外参数  $2=端口；**只起进程不等就绪**
   local port="$2"
+  # --aerofleet.license.enabled=false：本演练验证 DB 升级/回滚，不验证商业授权
+  # （2026-12-23 D1 起 prod 非 dev 模式下空 license key 会被启动守卫拒启）。
   java -Duser.timezone=UTC -jar "$JAR" \
     --spring.profiles.active=prod \
+    --aerofleet.license.enabled=false \
     --aerofleet.regulator.sink-type=sim \
     --server.port="$port" \
     --spring.datasource.url="$PG_URL/$PG_DB?options=-c%20TimeZone%3DUTC" \

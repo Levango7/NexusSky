@@ -198,6 +198,12 @@ security:
   # 生成示例见 docs/deployment-guide.md §2.2。
   jwtPrivateKey: "REPLACE_WITH_AEROFLEET_JWT_PRIVATE_KEY"
   jwtPublicKey: "REPLACE_WITH_AEROFLEET_JWT_PUBLIC_KEY"
+  # License 商业授权（2026-12-23 D1 裁决）：prod 非 dev 模式下空 license key 会被
+  # LicenseInterceptor 启动守卫拒启——空 key 会落到全模块/永不过期的开发版授权。
+  # licenseKey = LicenseIssuer 签发的 payload.signature 串；licensePublicKey = 与签发
+  # 私钥配对的 X.509 Base64 公钥。两个占位串同属占位凭据门禁（templates/secret.yaml $watched）。
+  licenseKey: "REPLACE_WITH_AEROFLEET_LICENSE_KEY"
+  licensePublicKey: "REPLACE_WITH_AEROFLEET_LICENSE_PUBLIC_KEY"
   # 凭据加密密钥（AES-GCM）：prod 无缺省 fail-fast，缺失则后端拒绝启动——必填
   encryptionKey: "REPLACE_WITH_AEROFLEET_ENCRYPTION_KEY"
   jwtExpiry: "3600"

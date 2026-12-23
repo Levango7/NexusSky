@@ -41,6 +41,9 @@ REAL_SIGN="check-script-real-signing-key-0123456789"
 # 不是密钥学强度（真值由运维用 openssl 生成，见 docs/deployment-guide.md §2.2）。
 REAL_JWT_PRIV="check-script-real-jwt-private-key-pkcs8"
 REAL_JWT_PUB="check-script-real-jwt-public-key-x509"
+# License 商业授权（2026-12-23 D1）：同样是 REPLACE_WITH_* 占位串门禁（helm $watched）。
+REAL_LICENSE="check-script-real-license-key-payload.signature"
+REAL_LICENSE_PUB="check-script-real-license-public-key-x509"
 
 # 三个方向共用的基础凭据（否则 MAVLINK_SIGNING_ENABLED 那条断言会被
 # jwt/enc/db 的占位串门禁先拒掉，测不到想测的东西）
@@ -48,6 +51,8 @@ BASE_SETS=(
     --set "security.jwtSecret=$REAL_JWT"
     --set "security.jwtPrivateKey=$REAL_JWT_PRIV"
     --set "security.jwtPublicKey=$REAL_JWT_PUB"
+    --set "security.licenseKey=$REAL_LICENSE"
+    --set "security.licensePublicKey=$REAL_LICENSE_PUB"
     --set "security.encryptionKey=$REAL_ENC"
     --set "database.password=$REAL_DB"
 )
@@ -87,6 +92,8 @@ if ! helm template real-secrets "$CHART" \
         --set "security.jwtSecret=$REAL_JWT" \
         --set "security.jwtPrivateKey=$REAL_JWT_PRIV" \
         --set "security.jwtPublicKey=$REAL_JWT_PUB" \
+        --set "security.licenseKey=$REAL_LICENSE" \
+        --set "security.licensePublicKey=$REAL_LICENSE_PUB" \
         --set "security.encryptionKey=$REAL_ENC" \
         --set "database.password=$REAL_DB" \
         --set "mavlinkSigning.secretKey=$REAL_SIGN" > "$RENDERED" 2>/tmp/nx-real.err; then

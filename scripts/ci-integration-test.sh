@@ -51,10 +51,11 @@
 #   为什么必须 --logging.level.org.flywaydb=INFO：prod 的 root=WARN
 #   （application-prod.properties:52），Flyway 的 INFO 迁移日志默认被压掉，
 #   没有这行断言 2) 会永远看不到证据。
-#   为什么 prod 的 LicenseInterceptor 不挡登录：未配置 aerofleet.license.key 时
-#   LicenseService 加载"永久有效开发版 License"（LicenseService.loadLicense →
-#   buildDevLicense，active=true/永不过期/全模块），拦截器放行；
-#   本 Pass 验证的是迁移与鉴权通路，不是 License 商业开关。
+#   本 Pass 验证的是迁移与鉴权通路，不是 License 商业开关：2026-12-23 D1 起
+#   prod 非 dev 模式下空 license key 会被 LicenseInterceptor 启动守卫拒启
+#   （空 key 会落到全模块/永不过期的开发版授权），故 Pass C 显式
+#   --aerofleet.license.enabled=false；「缺 license key ⇒ 拒启」另由 Pass C-0 的
+#   AEROFLEET_LICENSE_KEY 一腿用真 jar 验证。
 #
 # 用法：在仓库根目录执行 bash scripts/ci-integration-test.sh
 #       本地无 5432 端口 PG 时：PG_PORT=<端口> SPRING_DATASOURCE_PASSWORD=<口令> \
@@ -203,6 +204,7 @@ start_pass_c() { # <日志文件> —— 同一 prod/PG 配置用于首次启动
     SPRING_DATASOURCE_PASSWORD="$C_PG_PASSWORD" \
     start_backend "$log" "$C_PORT" $REDIS_OVERRIDE \
         --spring.profiles.active=prod \
+        --aerofleet.license.enabled=false \
         --aerofleet.regulator.sink-type=sim \
         --logging.level.org.flywaydb=INFO \
         --aerofleet.flightlog.persist-to-db=true \
@@ -235,10 +237,18 @@ start_prod_missing_one() { # <日志文件> <要故意不给的变量名>
             SPRING_DATASOURCE_PASSWORD)    envs+=("SPRING_DATASOURCE_PASSWORD=$C_PG_PASSWORD") ;;
         esac
     done
+    # 省略 AEROFLEET_LICENSE_KEY 时保持 prod 默认的 license.enabled=true
+    # （启动守卫必须拒启并点名该变量）；省略其他变量时关掉授权拦截，
+    # 免得 license 守卫先于被测变量报错、把「点名缺失变量」的断言带偏。
+    local lic_flag=()
+    if [ "$omit" != "AEROFLEET_LICENSE_KEY" ]; then
+        lic_flag=(--aerofleet.license.enabled=false)
+    fi
     env "${envs[@]}" SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:${C_PG_PORT}/aerofleet_prod" \
         SPRING_DATASOURCE_USERNAME=aerofleet \
         java -jar "$JAR" --server.port="$C_PORT" $REDIS_OVERRIDE \
             --spring.profiles.active=prod \
+            "${lic_flag[@]}" \
             --aerofleet.regulator.sink-type=sim \
             --aerofleet.security.bootstrap-admin-username="$CI_USER" \
             --aerofleet.security.bootstrap-admin-password="$CI_PASSWORD" \
@@ -563,7 +573,7 @@ stop_backend "$PID_B" "Pass B cloud-backend"
 # 这一腿跑的是**真产物**：故意少给一个变量、其余照常给，断言进程必须自己死掉，
 # 且日志里点名缺的那个变量（否则运维无从定位）。
 echo "[4/7] Pass C-0 —— prod profile 缺一个必需变量 ⇒ 必须启动失败且点名它..."
-for C0_OMIT in AEROFLEET_JWT_PRIVATE_KEY AEROFLEET_JWT_PUBLIC_KEY MAVLINK_SIGNING_SECRET_KEY; do
+for C0_OMIT in AEROFLEET_JWT_PRIVATE_KEY AEROFLEET_JWT_PUBLIC_KEY MAVLINK_SIGNING_SECRET_KEY AEROFLEET_LICENSE_KEY; do
     LOG_C0=$(mktemp)
     START_PROD_PID=""
     start_prod_missing_one "$LOG_C0" "$C0_OMIT"

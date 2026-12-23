@@ -79,6 +79,11 @@ services:
       # 库里种子 admin 已停用（V20）——不配本项则 admin 登录必 401（2026-10-28 实测）。
       - AEROFLEET_SECURITY_BOOTSTRAP_ADMIN_PASSWORD=compose-dev-password
       - AEROFLEET_ENCRYPTION_KEY=compose-dev-encryption-key-0123456789abcdef
+      # 商业授权（2026-12-23 D1 裁决）：prod profile 的 license.enabled=true 且非 dev 模式下，
+      # 空 license key 会被 LicenseInterceptor 启动守卫拒启（空 key 会落到全模块/永不过期的
+      # 开发版授权）。本编排是**本地开发/演示栈**，显式关闭授权拦截；生产部署必须注入
+      # 正式 license（AEROFLEET_LICENSE_KEY + AEROFLEET_LICENSE_PUBLIC_KEY），不得照抄这一行。
+      - AEROFLEET_LICENSE_ENABLED=false
       # 2026-12-02 起 prod 显式 RS256：密钥对无默认值，缺失即启动失败。
       # 下面是**仅用于本地编排的测试密钥对**（PEM 头尾已去掉的纯 Base64，
       # JwtTokenProvider 会 strip 头尾与空白后解码）；生产必须换成真实密钥。

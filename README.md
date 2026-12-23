@@ -751,10 +751,10 @@ NexusSky/
 | `orchestration-core` | 126 |
 | `drone-sim` | 1376 |
 | `link-sim` | 139 |
-| `cloud-backend` | 4433 |
+| `cloud-backend` | 4439 |
 | `sdk-java` | 60 |
 | `regulator-sim` | 41 |
-| **总计** | **6712** |
+| **总计** | **6718** |
 这张表由 `scripts/check-test-count-docs.py` 在 CI 里逐格核对 surefire 实测值——
 **加测试而不改文档会直接让 CI 变红**。此前本仓的这个数字过期了两年多（长期写
 3230），根因不是"忘了改"而是没有任何信号会变红：加测试不会让文档过期这件事变红。
@@ -1117,6 +1117,13 @@ NexusSky/
   **License 已改 fail-closed（2026-10-02）**：配了 `aerofleet.license.key` 就等于声明本部署执行
   授权校验，此时解析或验签失败**拒绝启动**，不再降级为「全模块 + 设备无限制 + 永不过期」的
   dev license（那等于"被篡改的 key 反而拿到最宽松授权"）。没配 key 仍是开发版，开发/CI 路径不变。
+  **prod 空 license key 拒启（2026-12-23 D1 裁决）**：「没配 key 仍是开发版」此后只对
+  dev/CI 成立——非 dev 模式且 `aerofleet.license.enabled=true` 时，空 key 会让
+  `LicenseInterceptor` 在构造期抛 `IllegalStateException`（上下文启动失败），不再静默拿到
+  全模块/永不过期的开发版授权（= 忘配 license 即免费完整版）。部署须注入
+  `AEROFLEET_LICENSE_KEY`（= `aerofleet.license.key`）与 `AEROFLEET_LICENSE_PUBLIC_KEY`
+  （= `aerofleet.license.public-key`）；dev/test profile 与显式 `aerofleet.license.enabled=false`
+  保持宽松。
   同一批还修掉两个让签名功能**从未成功过一次**的缺陷：签名曾覆盖 `licenseKey`（信封）本身，
   以及覆盖 `isExpired()` 这个**随时间变化**的派生量——后者叠加旧的 fail-open 会导致
   **License 一到期就自动提权成无限 dev license**。详见 `CHANGELOG.md` 该条目与
@@ -1220,6 +1227,13 @@ NexusSky/
 >    ⚠️ **升级需重签发**：模块名进签名载荷，拆分前签发的 license 不再对应任何档位。
 >    详见 `docs/PRODUCT-POSITIONING.md` §5.1.1（唯一对照入口）。
 
+- **生产部署必须注入授权（2026-12-23 D1 裁决）**：prod/staging 的
+  `aerofleet.license.enabled=true` 且非 dev 模式下，空 `aerofleet.license.key`
+  会被 `LicenseInterceptor` 启动守卫拒绝启动——空 key 会回落到全模块/永不过期的
+  开发版授权，不再允许以开发版冒充正式授权运行。注入 `AEROFLEET_LICENSE_KEY`
+  + `AEROFLEET_LICENSE_PUBLIC_KEY`（= `aerofleet.license.key` /
+  `aerofleet.license.public-key`）；`LicenseIssuer` 用签发私钥签发，公钥与私钥配对。
+  本地开发与 CI 用 dev profile 或显式 `aerofleet.license.enabled=false` 保持宽松。
 - **未授权行为**：复制、分发、转售、反向工程、移除授权校验逻辑、超授权范围
   使用等，均属违约，许可方保留追究法律责任的权利。
 - **第三方组件**：本软件包含或依赖的开源组件（如前端 `gcs-web/public/vendor/`
