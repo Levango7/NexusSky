@@ -616,4 +616,27 @@ class HttpAuthChainTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.sysid").value(owned));
     }
+
+    @Test
+    @DisplayName("链级 D4：全局基础设施视图（mesh 拓扑/链路、基站列表/切换历史、RID 全量、应急指挥列表）仅 ADMIN")
+    void globalInfrastructureViewsAreAdminOnly() throws Exception {
+        String[] adminOnlyPaths = {
+                "/api/v1/mesh/topology", "/api/v1/mesh/links",
+                "/api/v1/celltowers", "/api/v1/celltowers/handovers",
+                "/api/v1/rid/status", "/api/v1/emergency-command"
+        };
+        String tenantAdmin = "Bearer " + tokens.generateToken("chain-admin-d4",
+                Role.ADMIN, TENANT_A, Duration.ofMinutes(10));
+
+        for (String path : adminOnlyPaths) {
+            // OPERATOR（bearerA）与 OBSERVER 一律 403——这些列表无租户过滤，收紧到 ADMIN。
+            mvc.perform(get(path).header("Authorization", bearerA))
+                    .andExpect(status().isForbidden());
+            mvc.perform(get(path).header("Authorization", bearerObserver))
+                    .andExpect(status().isForbidden());
+            // 正向对照：ADMIN 真的能读（排除"全拒绝"式假绿——注解误配成 401/500 会暴露）。
+            mvc.perform(get(path).header("Authorization", tenantAdmin))
+                    .andExpect(status().isOk());
+        }
+    }
 }

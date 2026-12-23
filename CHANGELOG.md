@@ -1,5 +1,18 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(authz): 全局基础设施视图收紧为仅 ADMIN（D4 裁决）
+
+产品裁决清单 2026-12-23 D4：`/rid/status`、`/mesh/topology`、`/mesh/links`、`/celltowers`（+`/handovers`）、`/emergency-command` 列表均为**无租户过滤的全局聚合视图**（内存态单实例视角）。按 D4 裁决「账户/设备/任务/调度核心域=已落地租户隔离；全局基础设施视图=单实例运营视角，仅 ADMIN」收紧为 ADMIN。
+
+- `MeshController#getTopology`（`GET /api/v1/mesh/topology`）、`#getLinks`（`/mesh/links`）→ `@RequireRole(Role.ADMIN)`（方法级覆盖类级 OBSERVER）。
+- `CellTowerController#getAllTowers`（`GET /api/v1/celltowers`）、`#getHandoverHistory`（`/celltowers/handovers`）→ ADMIN。
+- `RidController#getAllStatus`（`GET /api/v1/rid/status`）→ ADMIN。
+- `EmergencyCommandController#list`（`GET /api/v1/emergency-command`）→ ADMIN。
+- 单点 `/.../{sysid}` 端点不变（如 `/mesh/topology/{sysid}` 仍走 `SysidVisibilityInterceptor` 设备可见性守卫）；写端点注解不动。
+- 文档：`docs/security-design.md` §2.4 角色决策树新增「全局基础设施视图（无租户过滤，D4）| ADMIN」行。
+- **前端 403 占位（行为变更收口）**：非 ADMIN 打开上述面板时原 `api.js` 的 `.catch(()=>null)` 把 403 吞成空列表，用户只看到「暂无数据」，无法区分「无数据」与「无权限」。新增 `AdminOnlyNotice` 组件；`MeshTopologyPanel`（双端点聚合，改用 `Promise.allSettled`，403→占位、非 403 失败→错误横幅）、`CellTowerPanel`（多端点，同上）、`RidPanel`（裸 fetch 错误挂 `.status`，403→占位）在 403 时显示「需要管理员权限」说明（单点查询与写端点仍开放）。对应 6 个前端 API 客户端函数 `getMeshTopology / getMeshLinks / getCellTowers / getCellTowerHandovers / getRidStatus / getEmergencyCommands` 在 `api.js` 改 requireRole('ADMIN')（本 PR 后端部分）。新增 9 例（`adminOnlyViews403.test.jsx`）。
+- 测试：`HttpAuthChainTest` +1（`globalInfrastructureViewsAreAdminOnly`：6 条路径 OPERATOR/OBSERVER→403、ADMIN→200）；cloud-backend **4439/4439**、Java 全仓 **6718/6718**（837 个测试类）；前端 **727/727**（+9），测试文件 63→64（`gcs-web/test/` 62 + `src/` 2），组件覆盖 66 个 .jsx / 64 有直测 / 2 零测。
+
 ## [Unreleased] — fix(license): prod 空 license key 拒绝启动（D1 裁决）
 
 产品裁决清单 2026-12-23 D1：此前 `application-prod.properties` 开了 `aerofleet.license.enabled=true`
@@ -4563,7 +4576,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-23 共有 370 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-23 共有 371 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5055,7 +5068,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 370 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 371 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

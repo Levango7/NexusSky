@@ -42,8 +42,9 @@ public class MeshController {
         this.topologyService = topologyService;
     }
 
-    /** FR-28 获取全网拓扑。 */
+    /** FR-28 获取全网拓扑（2026-12-23 D4：全网视图无租户过滤，收紧为仅 ADMIN）。 */
     @GetMapping("/topology")
+    @RequireRole(Role.ADMIN)
     public ResponseEntity<Map<String, Object>> getTopology() {
         Map<Integer, MeshNodeSnapshot> snapshots = topologyService.getAllSnapshots();
         List<Map<String, Object>> nodes = new ArrayList<>();
@@ -118,8 +119,9 @@ public class MeshController {
         return ResponseEntity.ok(result);
     }
 
-    /** FR-28 获取所有链路及质量分级（A-B 与 B-A 合并）。 */
+    /** FR-28 获取所有链路及质量分级（A-B 与 B-A 合并）。（2026-12-23 D4：全网视图仅 ADMIN） */
     @GetMapping("/links")
+    @RequireRole(Role.ADMIN)
     public ResponseEntity<Map<String, Object>> getLinks() {
         List<LinkDto> links = topologyService.getAllLinks();
         List<Map<String, Object>> linkList = new ArrayList<>();

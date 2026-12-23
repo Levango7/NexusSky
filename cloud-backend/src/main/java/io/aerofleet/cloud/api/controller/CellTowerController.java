@@ -57,8 +57,9 @@ public class CellTowerController {
         this.gateway = gateway;
     }
 
-    /** 获取全网基站拓扑。 */
+    /** 获取全网基站拓扑（2026-12-23 D4：全网视图无租户过滤，收紧为仅 ADMIN）。 */
     @GetMapping
+    @RequireRole(Role.ADMIN)
     public ResponseEntity<Map<String, Object>> getAllTowers() {
         Map<Integer, CellTowerSnapshot> snapshots = topologyService.getAllSnapshots();
         List<Map<String, Object>> towers = new ArrayList<>();
@@ -193,8 +194,9 @@ public class CellTowerController {
         return ResponseEntity.ok(result);
     }
 
-    /** 获取漫游切换历史。 */
+    /** 获取漫游切换历史。（2026-12-23 D4：全网视图无租户过滤，收紧为仅 ADMIN） */
     @GetMapping("/handovers")
+    @RequireRole(Role.ADMIN)
     public ResponseEntity<Map<String, Object>> getHandoverHistory() {
         List<CellTowerTopologyService.HandoverEvent> history = topologyService.getHandoverHistory();
         List<Map<String, Object>> eventList = new ArrayList<>();

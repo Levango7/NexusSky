@@ -79,11 +79,13 @@ public class RidController {
 
     /**
      * 查询全部无人机 RID 状态列表（GET /status）。
+     * 2026-12-23 D4：全量列表无租户过滤，收紧为仅 ADMIN（全局基础设施视图）。
      *
      * @return RID 状态列表（operatorId 脱敏）
      */
     @GetMapping("/status")
     @Operation(summary = "RID 状态列表", description = "查询全部无人机的 Remote ID 状态列表")
+    @RequireRole(Role.ADMIN)
     public List<Map<String, Object>> getAllStatus() {
         List<RidSnapshot> all = stateManager.getAll();
         List<Map<String, Object>> result = new ArrayList<>(all.size());
