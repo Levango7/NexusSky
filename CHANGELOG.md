@@ -1,5 +1,32 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(license): prod 空 license key 拒绝启动（D1 裁决）
+
+产品裁决清单 2026-12-23 D1：此前 `application-prod.properties` 开了 `aerofleet.license.enabled=true`
+但未强制 license key——忘配 key 时 `LicenseService` 回落到「全模块、永不过期、设备/调用不限」的
+开发版授权，等于生产免费拿完整版且无任何告警（正规部署链路 Helm/k8s/compose 甚至没有注入 license 的通道）。
+
+- **守卫**：`LicenseInterceptor` 构造器新增启动守卫——`license.enabled=true` 且 `dev-mode=false` 且
+  `aerofleet.license.key` 为空（`LicenseService.isUnlicensed()` 按 blank 判定）时抛
+  `IllegalStateException`（Spring 上下文启动失败），报错点名 `AEROFLEET_LICENSE_KEY` 与
+  `AEROFLEET_LICENSE_PUBLIC_KEY`。dev/test profile 与显式 `aerofleet.license.enabled=false`
+  保持宽松（文档化的逃生阀）。
+- **注入通道**：`application-prod.properties` / `application-staging.properties` 新增
+  `aerofleet.license.key=${AEROFLEET_LICENSE_KEY:}` / `aerofleet.license.public-key=${AEROFLEET_LICENSE_PUBLIC_KEY:}`；
+  Helm values 新增 `security.licenseKey` / `security.licensePublicKey`（`REPLACE_WITH_*` 占位串
+  纳入 `$watched` / `$deploymentNames` / `DeploymentSecretsGuard` / `DeployPlaceholderNamingTest` /
+  `check-deploy-secrets.sh`）；`deploy/k8s/secret.yaml`、`deploy/docker/docker-compose.yml`、
+  `deploy/tencent-trial/*`（compose + `.env.example`）同步；根 `docker-compose.yml` 本地演示栈显式
+  `AEROFLEET_LICENSE_ENABLED=false`（不提交任何可用的完整版 license）。
+- **CI/演练脚本**：`ci-integration-test.sh` 的 Pass C 与 `e2e-db-upgrade-drill.sh` 显式
+  `--aerofleet.license.enabled=false`（它们验证迁移/回滚，不验证商业授权）；Pass C-0 缺变量一腿新增
+  `AEROFLEET_LICENSE_KEY`——真 jar + prod profile 下缺 license key 必须启动失败且日志点名它。
+- **测试**：新增 `LicenseInterceptorStartupGuardTest` 5 例（prod+空/空白/null key 拒启、devMode 宽松、
+  enabled=false 逃生阀、合法签名 license 可启动）；`DeploymentSecretsGuardTest` +1（占位 license
+  凭据拒启）；cloud-backend **4410/4410**、Java 全仓 **6687/6687**（835 个测试类）；前端未改仍 718。
+- **破坏性**：prod/staging 部署（含 tencent-trial 与 `deploy/docker` compose）必须配置
+  `AEROFLEET_LICENSE_KEY` + `AEROFLEET_LICENSE_PUBLIC_KEY`，否则下次部署/升级拒绝启动。
+
 ## [Unreleased] — fix: 一键应急只分配真实在线设备；DroneLock 真实下发；语音对讲 fail-closed
 
 2026-12-22 复核报告 P1 下一批（“界面有回执 ≠ 动作发生”）。
@@ -4497,7 +4524,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-22 共有 365 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-23 共有 366 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -4989,7 +5016,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 365 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 366 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

@@ -97,6 +97,11 @@ services:
       # 保证哪条路径生效都能登录。
       - AEROFLEET_SECURITY_BOOTSTRAP_ADMIN_PASSWORD=${AEROFLEET_SECURITY_BOOTSTRAP_ADMIN_PASSWORD:?AEROFLEET_SECURITY_BOOTSTRAP_ADMIN_PASSWORD is required (>=8 chars, DB-mode admin)}
       - AEROFLEET_ENCRYPTION_KEY=${AEROFLEET_ENCRYPTION_KEY:?AEROFLEET_ENCRYPTION_KEY is required}
+      # 商业授权（2026-12-23 D1 裁决）：prod 非 dev 模式下空 license key 会被
+      # LicenseInterceptor 启动守卫拒启。由 LicenseIssuer 签发（README「许可与商业授权」），
+      # 公钥与签发私钥配对（X.509 Base64）。
+      - AEROFLEET_LICENSE_KEY=${AEROFLEET_LICENSE_KEY:?AEROFLEET_LICENSE_KEY is required (signed license key)}
+      - AEROFLEET_LICENSE_PUBLIC_KEY=${AEROFLEET_LICENSE_PUBLIC_KEY:?AEROFLEET_LICENSE_PUBLIC_KEY is required (X.509 Base64)}
       - AEROFLEET_SECURITY_DEVICE_INGEST_API_KEY=${AEROFLEET_SECURITY_DEVICE_INGEST_API_KEY:-}
       # ===== 数据源 / Redis =====
       - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/aerofleet_prod

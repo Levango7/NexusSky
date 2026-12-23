@@ -62,6 +62,8 @@ class DeployPlaceholderNamingTest {
             "security.jwtSecret", "AEROFLEET_JWT_SECRET",
             "security.jwtPrivateKey", "AEROFLEET_JWT_PRIVATE_KEY",
             "security.jwtPublicKey", "AEROFLEET_JWT_PUBLIC_KEY",
+            "security.licenseKey", "AEROFLEET_LICENSE_KEY",
+            "security.licensePublicKey", "AEROFLEET_LICENSE_PUBLIC_KEY",
             "security.encryptionKey", "AEROFLEET_ENCRYPTION_KEY",
             "database.password", "SPRING_DATASOURCE_PASSWORD",
             "mavlinkSigning.secretKey", "MAVLINK_SIGNING_SECRET_KEY");

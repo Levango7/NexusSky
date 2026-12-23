@@ -58,6 +58,23 @@ public class LicenseInterceptor implements HandlerInterceptor {
         this.enabled = enabled;
         this.devMode = devMode;
         this.objectMapper = objectMapper;
+        // 启动守卫（2026-12-23 D1 裁决）：prod + license.enabled=true + 空 license key
+        // ⇒ 拒绝启动（fail-fast，与 LicenseService 构造器的 jwt-secret 守卫同口径）。
+        // 为什么：未配置 key 时 LicenseService 回落到「全模块、永不过期、设备/调用不限」的
+        // 开发版授权——在非 dev 模式下这等于「忘配 license = 免费拿到完整版」，
+        // 且没有任何日志或错误提示；与把占位串当真凭据是同一类失效。
+        // dev 模式（local/CI）保持宽松：dev-mode=true 或显式 license.enabled=false
+        // （例如本地编排/集成测试脚本）不触发本守卫。
+        if (enabled && !devMode && licenseService.isUnlicensed()) {
+            throw new IllegalStateException(
+                    "License 未配置：aerofleet.license.enabled=true 且非 dev 模式（aerofleet.security.dev-mode=false），"
+                            + "但 aerofleet.license.key 为空——空 key 会回落到全模块、永不过期的开发版授权"
+                            + "（等价于免费完整版），生产环境拒绝以开发版启动。"
+                            + "请注入正式 license：环境变量 AEROFLEET_LICENSE_KEY"
+                            + "（= aerofleet.license.key）与验签公钥 AEROFLEET_LICENSE_PUBLIC_KEY"
+                            + "（= aerofleet.license.public-key，由 LicenseIssuer 签发，见 README「许可与商业授权」）。"
+                            + "仅本地/CI 无需授权时请用 dev profile 或显式设置 aerofleet.license.enabled=false。");
+        }
     }
 
     @Override
