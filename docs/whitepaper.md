@@ -166,7 +166,7 @@ NexusSky（天枢）是一套面向无人机集群的**协同指挥调度云平�
 ### 3.3 部署架构
 
 - **单机部署**：docker-compose 一键启动（cloud + sim + web）
-- **K8s 部署**：Helm chart，支持多副本 + 滚动升级 + 健康检查
+- **K8s 部署**：Helm chart，单副本 + 滚动升级 + 健康检查 + 每日备份（多副本 HA 属延伸闸门后工程项，见 PRODUCT-POSITIONING §7.3）
 - **混合部署**：边缘节点运行 drone-sim，云端运行 cloud-backend + gcs-web
 
 ---

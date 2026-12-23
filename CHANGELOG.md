@@ -1,5 +1,18 @@
 # NexusSky 变更日志
 
+## [Unreleased] — docs: 产品裁决 D2/D3/D6/D7/D8 文档口径落地
+
+2026-12-23 产品裁决清单（「全部按推荐」）文档批（D1 代码见 #458，D4 代码见 #459）。
+
+- **D2 完整版重定义**：`PRODUCT-POSITIONING.md` §5.1/§5.1.1 完整版卖点改为「基站 / 卫星中继（network）+ 专属运维 + 定制额度 + 解冻优先权」；`advanced` 与 network 边缘计算标注为已实现但冻结（研发预览，正式交付需解冻条件达成）；价格改按定制议价（参考原 100–200 万/年）。`customer-onboarding-guide.md` §4.3.1、`pricing-strategy.md` §2.3 同步。
+- **D3 SLA / HA 口径**：删除 99%–99.9% 可用性百分比与「K8s 多节点高可用 / 多副本 / 负载均衡」承诺，改为可兑现的响应时间 SLA（4 小时响应 / 升级窗口 / 备份 RTO）；多副本 HA 挂「延伸闸门」后立项（需先引入 ShedLock/leader election + 13 个内存态服务状态外移）。`PRODUCT-POSITIONING.md` §5.3/§7.3、`customer-onboarding-guide.md` §4.3.3/4.3.4/4.4/5.3/6.4、`pricing-strategy.md` §2.3/§8.1/§8.2/§8.4/附录 A、`whitepaper.md` §3.3 同步。
+- **D4 多租户边界文档**：`PRODUCT-POSITIONING.md` §1.4/§7.2 拆两句话——账户 / 设备 / 任务 / 调度核心域 = 已落地租户隔离；全局基础设施视图（mesh 拓扑 / 链路、基站列表 / 切换历史、RID 全量、应急指挥列表）= 单实例运营视角，仅 ADMIN（代码收紧见 #459）。
+- **D6**：`docs/commercialization-plan.md` 加「历史快照（停止维护）」横幅（现行口径以 `PRODUCT-POSITIONING.md` + `stage-facts.json` 为准）。
+- **D7**：`PRODUCT-POSITIONING.md` §8 第 6 条：GCS 维持单页工作台，可分享 URL / 深链列为 T1 客户反馈驱动项，暂不立项。
+- **D8**：`ROADMAP.md` M11/M12/M13 节首各加「产品层已冻结（2026-11-29），见 PRODUCT-POSITIONING §1.5」指针。
+- **决策记录**：新增 `docs/decisions-2026-12-23-product-adjudication.md`（D1–D8 现状 / 裁决 / 落地 / 状态）；README 目录树 docs 篇数 62→63。
+- 本批只改文档，无 Java / 前端测试变更。
+
 ## [Unreleased] — feat: JSONL 故障日志自动回补；审计日志补租户列并支持租户作用域读取
 
 2026-12-23 批次二（按用户拍板：存储回补“真做”、审计 tenant_id 不纳入哈希链）。
@@ -4536,7 +4549,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-23 共有 369 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-23 共有 370 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5028,7 +5041,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 369 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 370 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
