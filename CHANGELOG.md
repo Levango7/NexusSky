@@ -10,7 +10,8 @@
 - `EmergencyCommandController#list`（`GET /api/v1/emergency-command`）→ ADMIN。
 - 单点 `/.../{sysid}` 端点不变（如 `/mesh/topology/{sysid}` 仍走 `SysidVisibilityInterceptor` 设备可见性守卫）；写端点注解不动。
 - 文档：`docs/security-design.md` §2.4 角色决策树新增「全局基础设施视图（无租户过滤，D4）| ADMIN」行。
-- 测试：`HttpAuthChainTest` +1（`globalInfrastructureViewsAreAdminOnly`：6 条路径 OPERATOR/OBSERVER→403、ADMIN→200）；cloud-backend **4439/4439**、Java 全仓 **6718/6718**（837 个测试类）；前端未改仍 718。
+- **前端 403 占位（行为变更收口）**：非 ADMIN 打开上述面板时原 `api.js` 的 `.catch(()=>null)` 把 403 吞成空列表，用户只看到「暂无数据」，无法区分「无数据」与「无权限」。新增 `AdminOnlyNotice` 组件；`MeshTopologyPanel`（双端点聚合，改用 `Promise.allSettled`，403→占位、非 403 失败→错误横幅）、`CellTowerPanel`（多端点，同上）、`RidPanel`（裸 fetch 错误挂 `.status`，403→占位）在 403 时显示「需要管理员权限」说明（单点查询与写端点仍开放）。对应 6 个前端 API 客户端函数 `getMeshTopology / getMeshLinks / getCellTowers / getCellTowerHandovers / getRidStatus / getEmergencyCommands` 在 `api.js` 改 requireRole('ADMIN')（本 PR 后端部分）。新增 9 例（`adminOnlyViews403.test.jsx`）。
+- 测试：`HttpAuthChainTest` +1（`globalInfrastructureViewsAreAdminOnly`：6 条路径 OPERATOR/OBSERVER→403、ADMIN→200）；cloud-backend **4439/4439**、Java 全仓 **6718/6718**（837 个测试类）；前端 **727/727**（+9），测试文件 63→64（`gcs-web/test/` 62 + `src/` 2），组件覆盖 66 个 .jsx / 64 有直测 / 2 零测。
 
 ## [Unreleased] — fix(license): prod 空 license key 拒绝启动（D1 裁决）
 

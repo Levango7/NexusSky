@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { api } from '../api.js'
+import AdminOnlyNotice from './AdminOnlyNotice.jsx'
 
 // 移动基站载荷面板（M6 移动基站载荷抽象）
 // 展示基站列表、覆盖可视化、终端接入表、配置下发、漫游触发
@@ -45,6 +46,8 @@ export default function CellTowerPanel({ cellTowerData }) {
   const [selectedTower, setSelectedTower] = useState(null)
   const [towerTerminals, setTowerTerminals] = useState(null)
   const [pollErr, setPollErr] = useState(null)
+  // 基站全局列表/切换历史是 ADMIN-only（D4，#459）：403 要显示权限提示。
+  const [forbidden, setForbidden] = useState(false)
   const [configForm, setConfigForm] = useState({ cellType: 0, txPowerDbm: 20, maxTerminals: 50, frequencyChannel: 1 })
   const [handoverForm, setHandoverForm] = useState({ terminalId: 0, toSysid: 0, reason: 0 })
   const [actionMsg, setActionMsg] = useState(null)
@@ -52,17 +55,24 @@ export default function CellTowerPanel({ cellTowerData }) {
 
   // 初始加载 + 周期刷新拓扑
   const refreshTopology = useCallback(async () => {
-    try {
-      const [topo, hov] = await Promise.all([
-        api.getCellTowers().catch(() => null),
-        api.getCellTowerHandovers().catch(() => null),
-      ])
-      setTopology(topo)
-      setHandovers(hov)
+    const [towersRes, hovRes] = await Promise.allSettled([
+      api.getCellTowers(),
+      api.getCellTowerHandovers(),
+    ])
+    const denied = [towersRes, hovRes].some(
+      (r) => r.status === 'rejected' && r.reason && r.reason.status === 403,
+    )
+    setForbidden(denied)
+    if (denied) {
+      setTopology(null)
+      setHandovers(null)
       setPollErr(null)
-    } catch (e) {
-      setPollErr(e.message)
+      return
     }
+    setTopology(towersRes.status === 'fulfilled' ? towersRes.value : null)
+    setHandovers(hovRes.status === 'fulfilled' ? hovRes.value : null)
+    const failed = [towersRes, hovRes].find((r) => r.status === 'rejected')
+    setPollErr(failed ? (failed.reason && failed.reason.message) || '基站获取失败' : null)
   }, [])
 
   useEffect(() => {
@@ -127,6 +137,15 @@ export default function CellTowerPanel({ cellTowerData }) {
     } catch (err) {
       setActionMsg({ type: 'err', text: `漫游触发失败: ${err.message}` })
     }
+  }
+
+  if (forbidden) {
+    return (
+      <AdminOnlyNotice
+        title="移动基站载荷"
+        hint="单基站查询与终端列表（按 sysid）仍对 OPERATOR/OBSERVER 开放。"
+      />
+    )
   }
 
   // 渲染拓扑图
