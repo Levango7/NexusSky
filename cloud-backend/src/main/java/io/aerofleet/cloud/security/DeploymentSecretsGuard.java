@@ -36,6 +36,8 @@ public class DeploymentSecretsGuard {
             "aerofleet.security.jwt-secret", "AEROFLEET_JWT_SECRET",
             "jwt.private-key", "AEROFLEET_JWT_PRIVATE_KEY",
             "jwt.public-key", "AEROFLEET_JWT_PUBLIC_KEY",
+            "aerofleet.license.key", "AEROFLEET_LICENSE_KEY",
+            "aerofleet.license.public-key", "AEROFLEET_LICENSE_PUBLIC_KEY",
             "aerofleet.encryption.key", "AEROFLEET_ENCRYPTION_KEY",
             "mavlink.signing.secret-key", "MAVLINK_SIGNING_SECRET_KEY",
             "spring.datasource.password", "SPRING_DATASOURCE_PASSWORD");
@@ -45,6 +47,8 @@ public class DeploymentSecretsGuard {
             @Value("${aerofleet.security.jwt-secret:}") String legacyJwtSecret,
             @Value("${jwt.private-key:}") String jwtPrivateKey,
             @Value("${jwt.public-key:}") String jwtPublicKey,
+            @Value("${aerofleet.license.key:}") String licenseKey,
+            @Value("${aerofleet.license.public-key:}") String licensePublicKey,
             @Value("${aerofleet.encryption.key:}") String encryptionKey,
             @Value("${mavlink.signing.secret-key:}") String mavlinkSigningSecretKey,
             @Value("${spring.datasource.password:}") String datasourcePassword) {
@@ -59,6 +63,11 @@ public class DeploymentSecretsGuard {
         // MAVLink 帧）。两者都长度达标、骗得过既有的强度校验。
         this.watched.put("jwt.private-key", jwtPrivateKey);
         this.watched.put("jwt.public-key", jwtPublicKey);
+        // 2026-12-23 D1：License 授权同样以 REPLACE_WITH_* 占位串交付（helm/k8s）。
+        // 不拦的话占位串会被当成 license key 交给 LicenseService → 验签失败拒启（也是
+        // fail-closed，但报错不如本守卫点名部署变量直观）。
+        this.watched.put("aerofleet.license.key", licenseKey);
+        this.watched.put("aerofleet.license.public-key", licensePublicKey);
         this.watched.put("aerofleet.encryption.key", encryptionKey);
         this.watched.put("mavlink.signing.secret-key", mavlinkSigningSecretKey);
         this.watched.put("spring.datasource.password", datasourcePassword);

@@ -47,13 +47,15 @@ docker-compose down
 ### 2.2 部署
 
 > **凭据必须先替换，否则装不上。** `values.yaml` 里的 `security.jwtSecret`、
-> `security.jwtPrivateKey`、`security.jwtPublicKey`、`security.encryptionKey`、
+> `security.jwtPrivateKey`、`security.jwtPublicKey`、`security.licenseKey`、
+> `security.licensePublicKey`、`security.encryptionKey`、
 > `database.password`、`mavlinkSigning.secretKey` 是 `REPLACE_WITH_*` 占位串，仓库里公开可见。
 >
 > **占位串命名规范（2026-12-02）**：一律取 `REPLACE_WITH_<部署环境变量名>`，
 > helm 与 k8s 两侧**逐字相同**——
 > `REPLACE_WITH_AEROFLEET_JWT_SECRET` / `REPLACE_WITH_AEROFLEET_JWT_PRIVATE_KEY` /
-> `REPLACE_WITH_AEROFLEET_JWT_PUBLIC_KEY` / `REPLACE_WITH_AEROFLEET_ENCRYPTION_KEY` /
+> `REPLACE_WITH_AEROFLEET_JWT_PUBLIC_KEY` / `REPLACE_WITH_AEROFLEET_LICENSE_KEY` /
+> `REPLACE_WITH_AEROFLEET_LICENSE_PUBLIC_KEY` / `REPLACE_WITH_AEROFLEET_ENCRYPTION_KEY` /
 > `REPLACE_WITH_MAVLINK_SIGNING_SECRET_KEY` / `REPLACE_WITH_SPRING_DATASOURCE_PASSWORD`。
 > 这样"该设哪个环境变量"不用做心算映射——占位串自己就写着；而后端
 > `DeploymentSecretsGuard` 的报错会**同时**点名属性名与部署变量名，
@@ -79,6 +81,15 @@ docker-compose down
 > openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out jwt-private.pem
 > openssl rsa -pubout -in jwt-private.pem -out jwt-public.pem
 > ```
+>
+> **2026-12-23 起 License 是 prod/staging 必填项（D1 裁决）**：非 dev 模式下
+> `aerofleet.license.enabled=true` 且 license key 为空 ⇒ `LicenseInterceptor`
+> 启动守卫**拒绝启动**（空 key 会落到全模块、永不过期的开发版授权 = 免费完整版）。
+> helm 侧给 `security.licenseKey`（= `AEROFLEET_LICENSE_KEY`，`LicenseIssuer`
+> 签发的 `payload.signature` 串）与 `security.licensePublicKey`
+> （= `AEROFLEET_LICENSE_PUBLIC_KEY`，与签发私钥配对的 X.509 Base64 公钥）；
+> 占位串门禁照常生效。本地开发/CI 用 dev profile 或显式
+> `aerofleet.license.enabled=false` 保持宽松。
 
 ```bash
 cd deploy/helm/nexussky
@@ -90,6 +101,8 @@ helm install nexussky . -f my-values.yaml
 #     jwtSecret: "<≥32 字符随机串>"
 #     jwtPrivateKey: "<PKCS#8 私钥 PEM>"
 #     jwtPublicKey: "<X.509 SPKI 公钥 PEM>"
+#     licenseKey: "<LicenseIssuer 签发的 payload.signature 串>"
+#     licensePublicKey: "<与签发私钥配对的 X.509 Base64 公钥>"
 #     encryptionKey: "<≥32 字符随机串>"
 #   database:
 #     password: "<真实库口令>"
@@ -103,6 +116,8 @@ helm install nexussky . \
   --set security.jwtSecret="$JWT_SECRET" \
   --set security.jwtPrivateKey="$(cat jwt-private.pem)" \
   --set security.jwtPublicKey="$(cat jwt-public.pem)" \
+  --set security.licenseKey="$LICENSE_KEY" \
+  --set security.licensePublicKey="$LICENSE_PUBLIC_KEY" \
   --set security.encryptionKey="$ENC_KEY" \
   --set database.password="$DB_PASSWORD" \
   --set mavlinkSigning.secretKey="$MAVLINK_SIGN_KEY"

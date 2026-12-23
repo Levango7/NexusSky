@@ -118,6 +118,13 @@ class DeploymentSecretsGuardTest {
         assertStartupRejects("mavlink.signing.secret-key", "REPLACE_WITH_MAVLINK_SIGNING_SECRET_KEY");
     }
 
+    @Test
+    @DisplayName("2026-12-23 D1：占位的 License key / 公钥上岗时 context 启动失败并点名属性")
+    void contextFailsForPlaceholderLicenseCredentials() {
+        assertStartupRejects("aerofleet.license.key", "REPLACE_WITH_AEROFLEET_LICENSE_KEY");
+        assertStartupRejects("aerofleet.license.public-key", "REPLACE_WITH_AEROFLEET_LICENSE_PUBLIC_KEY");
+    }
+
     // ==================== 报错必须同时点名部署环境变量名 ====================
     //
     // 运维手上是 deploy/k8s/secret.yaml 里的**环境变量名**，后端只认**属性名**。
@@ -149,7 +156,8 @@ class DeploymentSecretsGuardTest {
         // （它直接读 deploy/ 下的两份清单比对）；这里只钉住前缀与拼接方式。
         assertThat(PlaceholderSecrets.PLACEHOLDER_PREFIX).isEqualTo("REPLACE_WITH");
         for (String env : new String[]{"AEROFLEET_JWT_SECRET", "AEROFLEET_JWT_PRIVATE_KEY",
-                "AEROFLEET_JWT_PUBLIC_KEY", "AEROFLEET_ENCRYPTION_KEY",
+                "AEROFLEET_JWT_PUBLIC_KEY", "AEROFLEET_LICENSE_KEY",
+                "AEROFLEET_LICENSE_PUBLIC_KEY", "AEROFLEET_ENCRYPTION_KEY",
                 "MAVLINK_SIGNING_SECRET_KEY", "SPRING_DATASOURCE_PASSWORD"}) {
             assertThat(PlaceholderSecrets.PLACEHOLDER_PREFIX + "_" + env)
                     .startsWith(PlaceholderSecrets.PLACEHOLDER_PREFIX + "_")
