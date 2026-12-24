@@ -40,7 +40,7 @@ push tag vX.Y.Z
 | `MAVEN_REPOSITORY_ID` | var（可省） | 仓库 id，默认 `ossrh`；**必须与 pom 里 `distributionManagement` 的 `<id>` 一致** |
 | `MAVEN_REPOSITORY_URL` | var | 仓库地址（不给则用 pom 里的默认 staging 地址） |
 
-> fork 里的 tag 不会触发发布（job 有 `if: github.repository == 'Levango7/NexusSky'`）——
+> fork 里的 tag 不会触发发布（job 有 `if: github.repository == 'OriginNexusCore/NexusSky'`）——
 > fork 没有这些 secrets，也发不到本仓的包仓库。
 
 ### 发布前的版本准备

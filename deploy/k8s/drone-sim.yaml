@@ -35,7 +35,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: drone-sim
-          image: ghcr.io/levango7/nexussky/drone-sim:latest
+          image: ghcr.io/origincorenexus/nexussky/drone-sim:latest
           imagePullPolicy: Always   # 指向 :latest（可变 tag）：每次拉新，避免节点缓存旧镜像（全检 #24）
           securityContext:
             runAsNonRoot: true

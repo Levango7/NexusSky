@@ -16,12 +16,12 @@
 
     <name>NexusSky SDK for Java</name>
     <description>NexusSky UAV intelligent flight control middleware - Java SDK</description>
-    <url>https://github.com/Levango7/NexusSky</url>
+    <url>https://github.com/OriginNexusCore/NexusSky</url>
 
     <licenses>
         <license>
             <name>NexusSky Proprietary License</name>
-            <url>https://github.com/Levango7/NexusSky/blob/main/LICENSE</url>
+            <url>https://github.com/OriginNexusCore/NexusSky/blob/main/LICENSE</url>
             <distribution>manual</distribution>
             <comments>Proprietary. Commercial license required for any use. All rights reserved.</comments>
         </license>
@@ -32,14 +32,14 @@
             <name>NexusSky Team</name>
             <email>support@nexussky.io</email>
             <organization>NexusSky</organization>
-            <organizationUrl>https://github.com/Levango7/NexusSky</organizationUrl>
+            <organizationUrl>https://github.com/OriginNexusCore/NexusSky</organizationUrl>
         </developer>
     </developers>
 
     <scm>
-        <connection>scm:git:https://github.com/Levango7/NexusSky.git</connection>
-        <developerConnection>scm:git:https://github.com/Levango7/NexusSky.git</developerConnection>
-        <url>https://github.com/Levango7/NexusSky</url>
+        <connection>scm:git:https://github.com/OriginNexusCore/NexusSky.git</connection>
+        <developerConnection>scm:git:https://github.com/OriginNexusCore/NexusSky.git</developerConnection>
+        <url>https://github.com/OriginNexusCore/NexusSky</url>
     </scm>
 
     <properties>

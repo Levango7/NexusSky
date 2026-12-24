@@ -258,4 +258,4 @@ NexusSky（天枢）是一套面向无人机集群的**协同指挥调度云平�
 
 ---
 
-*联系方式：请通过 GitHub 仓库 https://github.com/Levango7/NexusSky 联系*
+*联系方式：请通过 GitHub 仓库 https://github.com/OriginNexusCore/NexusSky 联系*

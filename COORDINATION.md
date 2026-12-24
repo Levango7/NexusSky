@@ -95,7 +95,7 @@
 
 - 多个 e2e 脚本硬编码 8080，在本机会撞常驻容器；用环境变量覆盖（`AF_BACKEND_PORT` / `AF_GCS_PORT` 等）。
 - JDK17 需显式指定（`AF_JAVA` 或 `JAVA_HOME`），系统默认是 JDK8，跑 jar 会报 `class file 52.0`。
-- GitHub 推送走 SSH 443：`git push ssh://git@ssh.github.com:443/Levango7/NexusSky.git master`（origin 被全局 insteadOf 重写到只读 gh-proxy）。
+- GitHub 推送走 SSH 443：`git push ssh://git@ssh.github.com:443/OriginNexusCore/NexusSky.git master`（origin 被全局 insteadOf 重写到只读 gh-proxy）。
 
 ## 五、不要把 merge 冲突标记提交进仓库
 
