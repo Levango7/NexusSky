@@ -41,8 +41,19 @@ public class CvEvalService {
     /** 单个 kind 的一帧统计：{@code truth}/{@code TP}/{@code FP}。 */
     public record KindStat(int truth, int truePositives, int falsePositives) {}
 
-    /** 带 kind 的检测距离（用于逐 kind 贪心一对一匹配）。 */
-    public record KindDist(double distanceM, String kind) {}
+    /**
+     * 带 kind 的检测距离（用于逐 kind 贪心一对一匹配）。
+     *
+     * <p>{@code truthId}：命中的真值目标 id（{@code >= 0} 时按真值 id 一对一占位——
+     * 两个检出重复贴同一真值只能算一个 TP，另一个记 FP）；{@code -1}（缺省，兼容旧调用）
+     * 时退化为「只按距离 + truth cap 占位」的旧口径。
+     */
+    public record KindDist(double distanceM, String kind, int truthId) {
+        /** 旧调用：不带真值 id，按距离 + cap 退化匹配。 */
+        public KindDist(double distanceM, String kind) {
+            this(distanceM, kind, -1);
+        }
+    }
 
     /** 滑动窗口（synchronized 访问）。 */
     private final ArrayDeque<CvFrameRecord> window = new ArrayDeque<>();
@@ -68,12 +79,9 @@ public class CvEvalService {
      * @param truthCount      帧内可见真值目标数
      * @param matchDistancesM 每个检出与最近真值的距离（米，&lt;0 表示真值不可用 → FP）
      * @param latencyMs       检测+定位端到端耗时
+     * @deprecated 按 kind 不带 kind 信息，请用 {@link #record(long, String, Map, List, double)}。
      */
-    /**
-     * 兼容旧调用（按 kind 不带 kind 信息）：把全部真值记到 {@code unknown}，
-     * 检出 kind 一律记 {@code unknown}。新调用方请用 {@link #record(long, String,
-     * Map, List, double)}。
-     */
+    @Deprecated
     public void record(long frameSeq, String source, int truthCount,
                        List<Double> matchDistancesM, double latencyMs) {
         Map<String, Integer> truth = Map.of("unknown", truthCount);
@@ -86,13 +94,15 @@ public class CvEvalService {
      * 按 kind 记一帧评测。
      * <p>逐 kind 做贪心一对一匹配（与总级匹配同口径：距离升序、TP 上限=该 kind 帧内真值数、
      * 距离≤阈值且≥0）；{@code matches} 里 kind 为空的一律记 {@code unknown}。
+     * 命中真值 id（{@link KindDist#truthId()} {@code >= 0}）的检出按真值 id 占位，
+     * 同一真值重复被多个检出命中时只算一个 TP，其余记 FP。
      * 各 kind 统计相加与总量一致（不重叠一对一）。
      */
     public void record(long frameSeq, String source, Map<String, Integer> truthByKind,
                        List<KindDist> matches, double latencyMs) {
         try {
             // 逐 kind 统计：kind 缺位记 unknown
-            Map<String, List<Double>> kindDists = new LinkedHashMap<>();
+            Map<String, List<KindDist>> kindDists = new LinkedHashMap<>();
             Map<String, Integer> truth = new LinkedHashMap<>();
             if (truthByKind != null) {
                 for (var e : truthByKind.entrySet()) {
@@ -104,7 +114,7 @@ public class CvEvalService {
             for (KindDist m : safeMatches) {
                 String k = normalizeKind(m == null ? null : m.kind());
                 kindDists.computeIfAbsent(k, x -> new ArrayList<>())
-                        .add(m == null ? -1.0 : m.distanceM());
+                        .add(m == null ? new KindDist(-1.0, k, -1) : m);
             }
             Map<String, KindStat> byKind = new LinkedHashMap<>();
             int tp = 0;
@@ -112,7 +122,7 @@ public class CvEvalService {
             for (Map.Entry<String, Integer> e : truth.entrySet()) {
                 String kind = e.getKey();
                 int cap = e.getValue();
-                List<Double> ds = kindDists.remove(kind);
+                List<KindDist> ds = kindDists.remove(kind);
                 int[] acc = greedy(ds == null ? List.of() : ds, cap);
                 tp += acc[0];
                 fp += acc[1];
@@ -244,17 +254,30 @@ public class CvEvalService {
         return s.length() > 40 ? s.substring(0, 40) : s;
     }
 
-    /** 贪心一对一：距离升序、TP 上限=cap、距离∈[0, threshold]。返回 {tp, fp}。 */
-    private int[] greedy(List<Double> dists, int cap) {
+    /**
+     * 贪心一对一：距离升序、TP 上限=cap、距离∈[0, threshold]。
+     *
+     * <p>带 {@code truthId >= 0} 的检出按真值 id 占位：同一真值只允许一个 TP，
+     * 其余重复命中记 FP。{@code truthId < 0}（旧调用）退化为只按距离 + cap 匹配。
+     * 返回 {tp, fp}。
+     */
+    private int[] greedy(List<KindDist> dists, int cap) {
         if (dists == null || dists.isEmpty()) {
             return new int[]{0, 0};
         }
-        List<Double> sorted = new ArrayList<>(dists);
-        sorted.sort(Comparator.comparingDouble(d -> d == null ? Double.MAX_VALUE : d));
+        List<KindDist> sorted = new ArrayList<>(dists);
+        sorted.sort(Comparator.comparingDouble(d -> d == null ? Double.MAX_VALUE : d.distanceM()));
+        java.util.Set<Integer> claimedTruthIds = new java.util.HashSet<>();
         int tp = 0;
         int fp = 0;
-        for (Double d : sorted) {
-            if (d != null && d >= 0 && d <= matchThresholdM && tp < cap) {
+        for (KindDist d : sorted) {
+            double dist = d == null ? Double.MAX_VALUE : d.distanceM();
+            int truthId = d == null ? -1 : d.truthId();
+            boolean matchable = dist >= 0 && dist <= matchThresholdM && tp < cap;
+            if (matchable && truthId >= 0 && !claimedTruthIds.add(truthId)) {
+                matchable = false;
+            }
+            if (matchable) {
                 tp++;
             } else {
                 fp++;

@@ -444,6 +444,10 @@ public class CaptureService {
     /**
      * F1 评测记录（纯旁路，spec N3）：帧内真值数取自真值投影 targets 大小，
      * 每个检出的 truthErrorM 作为与最近真值的距离交给 CvEvalService 做贪心匹配。
+     *
+     * <p>真值 id 一对一：检出带真值 id（truth/vision-source/回退）时直接使用；
+     * 无 id 的检出（pixels/external）按位置找帧内最近的真值目标并带上其 id，
+     * 避免多个检出重复贴同一真值被多计 TP。
      */
     private void recordEval(JsonNode shot, String source,
                             List<Map<String, Object>> detections, double latencyMs) {
@@ -451,26 +455,81 @@ public class CaptureService {
             int truthCount = shot.path("targets").size();
             // 真值按 kind 分组（评测面板要按 kind 分别算识别率/误检比）
             Map<String, Integer> truthByKind = new LinkedHashMap<>();
+            List<Integer> visibleTruthIds = new ArrayList<>();
             JsonNode targets = shot.path("targets");
             if (targets != null && targets.isArray()) {
                 for (JsonNode t : targets) {
                     String kind = t.path("kind").asText("unknown");
                     truthByKind.merge(kind == null || kind.isEmpty() ? "unknown" : kind,
                             1, Integer::sum);
+                    visibleTruthIds.add(t.path("id").asInt());
                 }
             }
+            List<VisibleTruth> visibleTruths = null;
             List<io.aerofleet.cloud.vision.CvEvalService.KindDist> matches =
                     new ArrayList<>(detections.size());
             for (Map<String, Object> d : detections) {
                 Object err = d.get("truthErrorM");
                 double dist = err instanceof Number n ? n.doubleValue() : -1.0;
                 String kind = d.get("kind") instanceof String s ? s : "unknown";
-                matches.add(new io.aerofleet.cloud.vision.CvEvalService.KindDist(dist, kind));
+                int truthId = -1;
+                Object idObj = d.get("id");
+                if (idObj instanceof Number n && n.intValue() >= 0) {
+                    truthId = n.intValue();
+                } else if (d.get("lat") instanceof Number latN && d.get("lon") instanceof Number lonN) {
+                    // 无 id 的检出（pixels/external）才需要查 /targets；全部带 id 时零额外 HTTP。
+                    if (visibleTruths == null) {
+                        visibleTruths = visibleTruths(visibleTruthIds);
+                    }
+                    VisibleTruth nearest = nearestVisibleTruth(visibleTruths,
+                            latN.doubleValue(), lonN.doubleValue());
+                    if (nearest != null) {
+                        truthId = nearest.id();
+                    }
+                }
+                matches.add(new io.aerofleet.cloud.vision.CvEvalService.KindDist(dist, kind, truthId));
             }
             eval.record(shot.path("frameSeq").asLong(), source, truthByKind, matches, latencyMs);
         } catch (Exception e) {
             log.warn("cv-eval record failed (ignored): {}", e.getMessage());
         }
+    }
+
+    /** 帧内可见真值目标（取自 /targets 的经纬度，按 shot targets 的 id 过滤）。 */
+    private record VisibleTruth(int id, double lat, double lon) {}
+
+    private List<VisibleTruth> visibleTruths(List<Integer> visibleTruthIds) {
+        if (visibleTruthIds == null || visibleTruthIds.isEmpty()) {
+            return List.of();
+        }
+        List<VisibleTruth> out = new ArrayList<>();
+        try {
+            for (JsonNode t : getJson(simTruthBase + "/targets")) {
+                int id = t.path("id").asInt();
+                if (visibleTruthIds.contains(id)) {
+                    out.add(new VisibleTruth(id, t.path("lat").asDouble(), t.path("lon").asDouble()));
+                }
+            }
+        } catch (Exception e) {
+            log.debug("truth fetch failed: {}", e.getMessage());
+        }
+        return out;
+    }
+
+    /** 帧内最近的真值目标（无则 null）。 */
+    private VisibleTruth nearestVisibleTruth(List<VisibleTruth> truths, double lat, double lon) {
+        VisibleTruth best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (VisibleTruth t : truths) {
+            double dn = (lat - t.lat()) * M_PER_DEG_LAT;
+            double de = (lon - t.lon()) * M_PER_DEG_LAT * Math.cos(Math.toRadians(HOME_LAT));
+            double dist = Math.hypot(dn, de);
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = t;
+            }
+        }
+        return best;
     }
 
     private double[] latLonToNe(double lat, double lon) {
