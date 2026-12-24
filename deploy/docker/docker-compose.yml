@@ -104,6 +104,12 @@ services:
       # 凭据加密密钥（AES-GCM，保护安防设备 ONVIF 口令与 webhook secret）：
       # prod 无缺省 fail-fast（application-prod.properties:25），未注入即启动失败
       - AEROFLEET_ENCRYPTION_KEY=${AEROFLEET_ENCRYPTION_KEY:?AEROFLEET_ENCRYPTION_KEY is required}
+      # 商业授权（2026-12-23 D1 裁决）：prod 的 license.enabled=true 且非 dev 模式下，
+      # 空 license key 会被 LicenseInterceptor 启动守卫拒启（空 key 会落到全模块/永不过期的
+      # 开发版授权）。两个变量都必填：license key 由 LicenseIssuer 用签发私钥签发
+      # （见 README「许可与商业授权」），公钥与签发私钥配对（X.509 Base64）。
+      - AEROFLEET_LICENSE_KEY=${AEROFLEET_LICENSE_KEY:?AEROFLEET_LICENSE_KEY is required (signed license key)}
+      - AEROFLEET_LICENSE_PUBLIC_KEY=${AEROFLEET_LICENSE_PUBLIC_KEY:?AEROFLEET_LICENSE_PUBLIC_KEY is required (X.509 Base64)}
       # 设备/边缘摄取通道的共享 API Key（四条 OPERATOR 档写端点：edge/results、loRa/alarm、
       # offline-alarm/batch-upload|flush、alarms/events）。与上面的必填项不同，这里刻意允许留空：
       # 留空=不引导任何 key，摄取端点在 prod 下不可用（本来就要凭据，宁缺不滥发一把后门 key）。

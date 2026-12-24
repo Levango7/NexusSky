@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { api } from '../api.js'
 import { circularLayout } from '../utils/geo'
+import AdminOnlyNotice from './AdminOnlyNotice.jsx'
 
 // Mesh 拓扑可视化面板（M5 应急 mesh 自愈组网）
 // 展示节点、链路、链路质量分级、路由路径
@@ -33,6 +34,8 @@ export default function MeshTopologyPanel({ meshTopology, onSelectNode }) {
   const [nodeNeighbors, setNodeNeighbors] = useState(null)
   const [nodeRoutes, setNodeRoutes] = useState(null)
   const [pollErr, setPollErr] = useState(null)
+  // 全局拓扑/链路是 ADMIN-only（D4，#459）：403 要显示权限提示，不能吞成空列表。
+  const [forbidden, setForbidden] = useState(false)
   const [now, setNow] = useState(Date.now())
   const timerRef = useRef(null)
 
@@ -44,17 +47,25 @@ export default function MeshTopologyPanel({ meshTopology, onSelectNode }) {
 
   // 初始加载 + 周期刷新拓扑
   const refreshTopology = useCallback(async () => {
-    try {
-      const [topo, lnks] = await Promise.all([
-        api.getMeshTopology().catch(() => null),
-        api.getMeshLinks().catch(() => null),
-      ])
-      setTopology(topo)
-      setLinks(lnks)
+    const [topoRes, linksRes] = await Promise.allSettled([
+      api.getMeshTopology(),
+      api.getMeshLinks(),
+    ])
+    const denied = [topoRes, linksRes].some(
+      (r) => r.status === 'rejected' && r.reason && r.reason.status === 403,
+    )
+    setForbidden(denied)
+    if (denied) {
+      // 403 不是"没有数据"：清空列表并交给 AdminOnlyNotice 说明原因。
+      setTopology(null)
+      setLinks(null)
       setPollErr(null)
-    } catch (e) {
-      setPollErr(e.message)
+      return
     }
+    setTopology(topoRes.status === 'fulfilled' ? topoRes.value : null)
+    setLinks(linksRes.status === 'fulfilled' ? linksRes.value : null)
+    const failed = [topoRes, linksRes].find((r) => r.status === 'rejected')
+    setPollErr(failed ? (failed.reason && failed.reason.message) || '拓扑获取失败' : null)
   }, [])
 
   useEffect(() => {
@@ -102,6 +113,15 @@ export default function MeshTopologyPanel({ meshTopology, onSelectNode }) {
   const handleNodeClick = (sysid) => {
     setSelectedNode(sysid)
     if (onSelectNode) onSelectNode(sysid)
+  }
+
+  if (forbidden) {
+    return (
+      <AdminOnlyNotice
+        title="应急 Mesh 自愈组网"
+        hint="单点查询（按设备 sysid 看邻居/路由）仍对 OPERATOR/OBSERVER 开放。"
+      />
+    )
   }
 
   // 渲染拓扑图

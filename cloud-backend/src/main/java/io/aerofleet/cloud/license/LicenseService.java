@@ -423,6 +423,20 @@ public class LicenseService {
     }
 
     /**
+     * 是否未配置 license key（空 / 仅空白）——此时 {@link #loadLicense()} 走开发版兜底。
+     * <p>
+     * 2026-12-23 D1 裁决：生产环境「忘配 key」曾静默拿到全模块/永不过期的开发版授权
+     * （等于免费完整版）。{@link LicenseInterceptor} 的启动守卫据此在
+     * 「license.enabled=true 且非 dev 模式」时拒绝启动。用配置项本身判断而不是
+     * 「当前 license 是开发版」——后者会被一份产品名恰为开发版名的真实签发授权误伤。
+     *
+     * @return 未配置 license key 返回 true
+     */
+    public boolean isUnlicensed() {
+        return licenseKeyConfig == null || licenseKeyConfig.isBlank();
+    }
+
+    /**
      * 判断当前是否为开发模式（配置项 aerofleet.security.dev-mode=true）。
      *
      * @return 开发模式返回 true

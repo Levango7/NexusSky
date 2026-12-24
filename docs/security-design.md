@@ -165,6 +165,7 @@ public Result createTask(@RequestBody TaskRequest req) { ... }
 | 系统配置 | ADMIN | `PUT /api/v1/sat-link/strategy`、`POST /api/v1/celltowers/{sysid}/config` |
 | 用户/租户管理 | ADMIN | `POST /api/v1/users`、`POST /api/v1/tenants` |
 | 审计日志 | ADMIN | `GET /api/v1/audit/...` |
+| 全局基础设施视图（无租户过滤，D4） | ADMIN | `GET /api/v1/mesh/topology`、`/mesh/links`、`/celltowers`、`/celltowers/handovers`、`/rid/status`、`/emergency-command`（2026-12-23 收紧；单点 `/.../{sysid}` 仍走设备可见性守卫） |
 | 纯查询 GET | 不加注解 | `GET /api/v1/drones`、`GET /api/v1/drones/{sysid}/telemetry` |
 
 ### 2.5 前端角色显示

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { clickableProps } from './common/a11y'
 import { getAuthToken } from '../api.js'
+import AdminOnlyNotice from './AdminOnlyNotice.jsx'
 
 const POLL_MS = 2000
 
@@ -74,6 +75,8 @@ export default function RidPanel() {
   const [ridList, setRidList] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  // /rid/status 是无租户过滤的全局列表，仅 ADMIN（D4，#459）。
+  const [forbidden, setForbidden] = useState(false)
   const [expandedSysid, setExpandedSysid] = useState(null)
   const pollRef = useRef(null)
 
@@ -84,13 +87,23 @@ export default function RidPanel() {
         headers: token ? { 'Authorization': `Bearer ${token}` } : {},
       })
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`)
+        // 带上 status：403 是"仅 ADMIN"（权限），不是普通取数失败。
+        const err = new Error(`HTTP ${res.status}`)
+        err.status = res.status
+        throw err
       }
       const data = await res.json()
       setRidList(data.snapshots || data || [])
+      setForbidden(false)
       setError(null)
     } catch (e) {
-      setError(e.message || '获取 RID 状态失败')
+      if (e && e.status === 403) {
+        setForbidden(true)
+        setRidList([])
+        setError(null)
+      } else {
+        setError(e.message || '获取 RID 状态失败')
+      }
     } finally {
       setLoading(false)
     }
@@ -106,6 +119,10 @@ export default function RidPanel() {
     broadcasting: ridList.filter((r) => r.ridStatus === 'BROADCASTING').length,
     notBroadcasting: ridList.filter((r) => r.ridStatus === 'NOT_BROADCASTING').length,
     error: ridList.filter((r) => r.ridStatus === 'BROADCASTING_ERROR').length,
+  }
+
+  if (forbidden) {
+    return <AdminOnlyNotice title="RID 运行识别状态" />
   }
 
   return (

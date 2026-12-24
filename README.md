@@ -727,7 +727,7 @@ NexusSky/
 │       inspection, license, mapping, metrics, mission, orch, regulator, rid,
 │       scenario, scheduling, security, show, spi, surveillance, telemetry,
 │       tenant, tracking, twin, vision, voicecmd, webhook, write
-├── gcs-web/             React GCS（61 个 .jsx 组件文件，其中 61 个已有直测）
+├── gcs-web/             React GCS（66 个 .jsx 组件文件，其中 64 个已有直测）
 ├── sdk-java/            Java 客户端 SDK
 ├── sdk-python/          Python 客户端 SDK
 ├── scripts/             start-all.cmd / e2e-smoke.sh / 130 个脚本（其中 50 个 e2e-*）
@@ -751,10 +751,10 @@ NexusSky/
 | `orchestration-core` | 126 |
 | `drone-sim` | 1376 |
 | `link-sim` | 139 |
-| `cloud-backend` | 4432 |
+| `cloud-backend` | 4439 |
 | `sdk-java` | 60 |
 | `regulator-sim` | 41 |
-| **总计** | **6711** |
+| **总计** | **6718** |
 这张表由 `scripts/check-test-count-docs.py` 在 CI 里逐格核对 surefire 实测值——
 **加测试而不改文档会直接让 CI 变红**。此前本仓的这个数字过期了两年多（长期写
 3230），根因不是"忘了改"而是没有任何信号会变红：加测试不会让文档过期这件事变红。
@@ -947,7 +947,7 @@ NexusSky/
   `CaptureService` 第 2 步——把 truth HTTP 的目标清单换成模型输出
   （u,v,kind 三元组），解算/比对/跟踪链路零改动。骨架阶段这一简化让
   端到端闭环可全量回归，代价是没有误检/漏检的真实分布。
-- **前端测试覆盖 718 例**（vitest 5.0.3，2026-10-01 首批 + 2026-10-02 诚实化轮 +
+- **前端测试覆盖 727 例**（vitest 5.0.3，2026-10-01 首批 + 2026-10-02 诚实化轮 +
   2026-10-04 并入第二批组件逻辑测试 + M13 孪生同步消费 9 例 + 2026-10-05 M11
   决策三帧消费 13 例 + 2026-10-06 M10/4a 六帧消费 41 例（归一化 33 + 完备性守卫 8）+
   2026-10-24 补 `RocPanel` 席位选择与 `FormationPanel` 半坐标渲染 5 例 +
@@ -960,14 +960,15 @@ NexusSky/
   2026-12-16 a11y `clickableProps` 键盘等价 4 例 +
   2026-12-21 登录态门控 2 例（`authGating`）+ `useDrones` 竞态 4 例 + `LoginPanel`
   登录失败提示 3 例 + `HealthPanel` 维护记录契约 6 例 + 登录接口 401 1 例 +
-  2026-12-21 表单契约 10 例（`formContracts`：雷达配置 / 喷洒任务与状态卡 / 态势标绘）；
+  2026-12-21 表单契约 10 例（`formContracts`：雷达配置 / 喷洒任务与状态卡 / 态势标绘）+
+   2026-12-24 全局基础设施视图 403 占位 9 例（`adminOnlyViews403`）；
   `npm run test:ci` 实测
-  718/718，63 个测试文件，分布在 `gcs-web/test/`（61）与 `gcs-web/src/`（2）两处）：
+  727/727，64 个测试文件，分布在 `gcs-web/test/`（62）与 `gcs-web/src/`（2）两处）：
   `npm run test` 已在 CI 的 GCS Web job 门禁。
   **该数字已纳入 `scripts/check-test-count-docs.py` 的门禁**（2026-10-06 补，见下文
   「前端计数门禁」）——此前只有 Java surefire 受门禁约束，所以本行长期停留在 168
   而加测试不会让任何东西变红。
-  选的是**已确认缺陷**加相关契约，不是全量覆盖——65 个 `.jsx` 组件里 **2 个零测试**
+  选的是**已确认缺陷**加相关契约，不是全量覆盖——66 个 `.jsx` 组件里 **2 个零测试**
   （含 `common/useConfirm.jsx` / `common/usePrompt.jsx` 两个弹窗 hook 模块；useConfirm 由
   Telemetry/Joystick 面板测试间接覆盖，usePrompt 暂无直测）
   （口径由 `check-test-count-docs.py` 的 `measure_components` 机器核对：组件＝`src/**/*.jsx`
@@ -1117,6 +1118,13 @@ NexusSky/
   **License 已改 fail-closed（2026-10-02）**：配了 `aerofleet.license.key` 就等于声明本部署执行
   授权校验，此时解析或验签失败**拒绝启动**，不再降级为「全模块 + 设备无限制 + 永不过期」的
   dev license（那等于"被篡改的 key 反而拿到最宽松授权"）。没配 key 仍是开发版，开发/CI 路径不变。
+  **prod 空 license key 拒启（2026-12-23 D1 裁决）**：「没配 key 仍是开发版」此后只对
+  dev/CI 成立——非 dev 模式且 `aerofleet.license.enabled=true` 时，空 key 会让
+  `LicenseInterceptor` 在构造期抛 `IllegalStateException`（上下文启动失败），不再静默拿到
+  全模块/永不过期的开发版授权（= 忘配 license 即免费完整版）。部署须注入
+  `AEROFLEET_LICENSE_KEY`（= `aerofleet.license.key`）与 `AEROFLEET_LICENSE_PUBLIC_KEY`
+  （= `aerofleet.license.public-key`）；dev/test profile 与显式 `aerofleet.license.enabled=false`
+  保持宽松。
   同一批还修掉两个让签名功能**从未成功过一次**的缺陷：签名曾覆盖 `licenseKey`（信封）本身，
   以及覆盖 `isExpired()` 这个**随时间变化**的派生量——后者叠加旧的 fail-open 会导致
   **License 一到期就自动提权成无限 dev license**。详见 `CHANGELOG.md` 该条目与
@@ -1220,6 +1228,13 @@ NexusSky/
 >    ⚠️ **升级需重签发**：模块名进签名载荷，拆分前签发的 license 不再对应任何档位。
 >    详见 `docs/PRODUCT-POSITIONING.md` §5.1.1（唯一对照入口）。
 
+- **生产部署必须注入授权（2026-12-23 D1 裁决）**：prod/staging 的
+  `aerofleet.license.enabled=true` 且非 dev 模式下，空 `aerofleet.license.key`
+  会被 `LicenseInterceptor` 启动守卫拒绝启动——空 key 会回落到全模块/永不过期的
+  开发版授权，不再允许以开发版冒充正式授权运行。注入 `AEROFLEET_LICENSE_KEY`
+  + `AEROFLEET_LICENSE_PUBLIC_KEY`（= `aerofleet.license.key` /
+  `aerofleet.license.public-key`）；`LicenseIssuer` 用签发私钥签发，公钥与私钥配对。
+  本地开发与 CI 用 dev profile 或显式 `aerofleet.license.enabled=false` 保持宽松。
 - **未授权行为**：复制、分发、转售、反向工程、移除授权校验逻辑、超授权范围
   使用等，均属违约，许可方保留追究法律责任的权利。
 - **第三方组件**：本软件包含或依赖的开源组件（如前端 `gcs-web/public/vendor/`
