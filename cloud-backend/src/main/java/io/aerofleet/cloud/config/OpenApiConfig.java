@@ -36,7 +36,7 @@ public class OpenApiConfig {
                 .title("NexusSky Cloud Backend API")
                 .description("无人机智能飞控系统云端管理平台 REST API")
                 .version("0.1.0")
-                .contact(new Contact().name("AeroFleet").url("https://github.com/Levango7/NexusSky"))
+                .contact(new Contact().name("AeroFleet").url("https://github.com/OriginNexusCore/NexusSky"))
                 .license(new License().name("MIT")))
             .addSecurityItem(new SecurityRequirement().addList("BearerAuth"))
             .addSecurityItem(new SecurityRequirement().addList("ApiKeyAuth"))

@@ -61,16 +61,19 @@ dev/test profile 与显式 `aerofleet.license.enabled=false` 保持宽松；配�
 - 文档批：`docs/PRODUCT-POSITIONING.md` §1.4、§7.2 多租户行备注。
 **状态**：代码 PR #459 已提交；文档批已改，待合并。
 
-## D5 · 镜像仓库在个人命名空间 `ghcr.io/levango7/nexussky`
+## D5 · 镜像仓库迁至 Org 命名空间（ghcr.io/origincorenexus/nexussky）
 
 **裁决（推荐方案 A，P2）**：首个付费客户前迁 GitHub Org 命名空间（客户=0 时零成本窗口；
 客户部署后迁移 = pull secret/manifest 断裂）。品牌侧（`io.aerofleet` 包名 vs NexusSky、
 `aerofleet.io` 域名）不一起动——包名客户不可见，等首客户再统一对外品牌。
 
-**落地**：待用户建 GitHub Org 后改引用（CI `images:`、Helm `imageRegistry`、
-`deploy/k8s/*.yaml`、`deploy/argo-rollouts/*`、tencent-trial compose）；现有引用一致指向
-`ghcr.io/levango7/nexussky/<module>`。
-**状态**：**待办**（需要用户在 GitHub 建 org 后才能改引用）。
+**落地（2026-12-25）**：仓库 `Levango7/NexusSky` → **`OriginNexusCore/NexusSky`**（org admin 授权迁移）；
+全部镜像引用改为 `ghcr.io/origincorenexus/nexussky/<module>`（ci.yml `images:`、Helm `imageRegistry`、
+`deploy/k8s/*.yaml`、`deploy/argo-rollouts/*`、tencent-trial compose / deploy.sh / .env.example）；
+`release.yml` 的发布守卫同步为 `github.repository == 'OriginNexusCore/NexusSky'`；文档与元数据里的仓库 URL 同步。
+说明：Actions 的 `GITHUB_TOKEN` 只能推仓库 owner 命名空间 ⇒ 先转仓（现 owner=OriginNexusCore）CI 才能推 org 包；
+JitPack SDK 坐标随 owner 变为 `com.github.OriginNexusCore.NexusSky`，`sdk-java/README.md` 的旧坐标说明待 SDK 发布时统一核（本批未实测 JitPack 构建）。
+**状态**：已落地（PR 待合）。
 
 ## D6 · commercialization-plan.md 过期
 

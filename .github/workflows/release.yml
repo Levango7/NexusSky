@@ -79,7 +79,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # fork 里的 tag 没有 secrets（也发不到本仓的包仓库）⇒ 直接跳过而不是红
-    if: github.repository == 'Levango7/NexusSky'
+    if: github.repository == 'OriginNexusCore/NexusSky'
     env:
       TAG: ${{ github.ref_name }}
       # 发布仓库坐标：id 必须与 pom 里 distributionManagement 的 <id> 一致（默认 ossrh）

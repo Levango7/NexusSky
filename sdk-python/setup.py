@@ -14,7 +14,7 @@ setup(
     description="NexusSky UAV intelligent flight control middleware - Python SDK",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    url="https://github.com/Levango7/NexusSky",
+    url="https://github.com/OriginNexusCore/NexusSky",
     author="NexusSky Team",
     author_email="support@nexussky.io",
     license="Proprietary",

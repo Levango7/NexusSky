@@ -225,7 +225,7 @@ POC 环境采用 Docker Compose 部署，确保快速搭建与一致性。
 
 ```bash
 # 1. 克隆项目
-git clone https://github.com/Levango7/NexusSky.git
+git clone https://github.com/OriginNexusCore/NexusSky.git
 cd NexusSky
 
 # 2. 构建 JAR（POC 环境需要本地构建）

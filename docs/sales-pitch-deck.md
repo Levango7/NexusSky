@@ -363,7 +363,7 @@
 **页标题**：联系我们 — 演示预约 / 技术交流 / 合作洽谈
 
 **核心内容**：
-- **GitHub**：https://github.com/Levango7/NexusSky
+- **GitHub**：https://github.com/OriginNexusCore/NexusSky
 - **项目文档**：`docs/` 目录下 19 份技术文档（架构/定位/竞品/商业化/演示场景等）
 - **可现场演示**：e2e-smoke（单机操控）/ e2e-formation（多机编队）/ e2e-emergency（应急指挥）
 - **诚实声明**：当前为 PoC 阶段，以软件模拟器代替真飞控，协议与接口与真实 PX4 硬件完全一致，但未在真机集群上完成验证

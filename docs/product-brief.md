@@ -115,5 +115,5 @@ Java 17 + Spring Boot 3.5 + React 18 + MapLibre + MAVLink v1/v2 + PostgreSQL + R
 
 ## 联系方式
 
-GitHub: https://github.com/Levango7/NexusSky
+GitHub: https://github.com/OriginNexusCore/NexusSky
 详细能力边界与实现状态见 `docs/PRODUCT-POSITIONING.md`（§1.4 阶段诚实声明）。

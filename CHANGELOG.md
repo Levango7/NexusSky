@@ -1,5 +1,15 @@
 # NexusSky 变更日志
 
+## [Unreleased] — chore(deploy): 仓库转入 OriginNexusCore；镜像命名空间迁至 ghcr.io/origincorenexus/nexussky
+
+D5（2026-12-23 产品裁决）落地：仓库 `Levango7/NexusSky` → `OriginNexusCore/NexusSky`，镜像路径由 `ghcr.io/levango7/nexussky/<module>` 改为 `ghcr.io/origincorenexus/nexussky/<module>`（GHCR 路径全小写；`GITHUB_TOKEN` 只能推仓库 owner 命名空间，故先转仓再改引用）。
+
+- 引用同步：`.github/workflows/ci.yml`（`images:` + 注释）、`deploy/helm/nexussky/values.yaml`（`imageRegistry` 默认与注释）、`deploy/k8s/{cloud-backend,drone-sim,gcs-web}.yaml`、`deploy/argo-rollouts/cloud-backend-rollout.yaml`、`deploy/tencent-trial/{docker-compose.trial.yml,deploy.sh,.env.example,README.md}`。
+- 转仓连带修正：`.github/workflows/release.yml` 发布守卫 `github.repository == 'OriginNexusCore/NexusSky'`（否则 tag 发布不触发）、`docs/RELEASE.md` 同文、`COORDINATION.md` push URL、文档/元数据里的仓库 URL（LICENSE、pom.xml、sdk-java/pom.xml、sdk-python/setup.py、OpenApiConfig 联系链接、docs 各文档）。
+- `docs/rollback-runbook.md` 加 2026-12-25 更新注记（旧 `levango7` 为历史记录）；`docs/decisions-2026-12-23-product-adjudication.md` D5 标为已落地。
+- 备注：Argo rollout 的 `@sha256:…` digest 需在新命名空间首次推送后复核；JitPack SDK 坐标随 owner 变为 `com.github.OriginNexusCore.NexusSky`（sdk-java/README 待发布时统一核）。
+- 纯配置/文档改动，零测试增删（计数不变：Java 6718 / cloud 4439 / 前端 727）。
+
 ## [Unreleased] — fix(security): Trivy 豁免登记 6 个 OSS 6.x 无修复版 CVE（解除 Security Scan 阻断）
 
 PR #460 CI（run `51602488382`）其余检查全绿，仅 `Security Scan` 的 Trivy `fs` 失败：12-23 04:37 后漏洞库更新新增命中 6 个未豁免 CVE（code-scanning alerts #107–#122），并非 #460 文档改动引入。由于 trivy-action 在 SARIF 模式下 unset `TRIVY_SEVERITY`（`ci.yml:2214-2219`），MEDIUM 同样判红。
@@ -4602,7 +4612,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-23 共有 373 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-23 共有 374 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5094,7 +5104,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 373 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 374 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
