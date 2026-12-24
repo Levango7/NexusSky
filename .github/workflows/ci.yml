@@ -2359,11 +2359,11 @@ jobs:
         with:
           # 镜像名与 chart / raw k8s / compose 统一为 <registry>/nexussky/<module>
           # （chart 侧由 imageRegistry + cloudBackend|droneSim|gcsWeb.image 拼出，见 values.yaml）
-          images: ghcr.io/origincorenexus/nexussky/${{ matrix.module }}
+          images: ghcr.io/originnexuscore/nexussky/${{ matrix.module }}
           # latest 只允许由 master 的 push 产生。原来这里是无条件的 type=raw,value=latest，
           # 于是**任何一条 PR 的绿 run 都会覆盖 latest**，而且 image.revision 是
           # refs/pull/N/merge 那个不对应任何分支提交的 sha（实证日志：PR #61 的 run
-          # 38288389281 推了 ghcr.io/origincorenexus/nexussky/cloud-backend:latest）。
+          # 38288389281 推了 ghcr.io/originnexuscore/nexussky/cloud-backend:latest）。
           # 按 latest 部署的人（compose / raw k8s 都这么写）当时拿到的不是 master。
           tags: |
             type=raw,value=latest,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}

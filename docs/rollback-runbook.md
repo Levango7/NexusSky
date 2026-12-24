@@ -30,7 +30,7 @@ CI 的产出是 `sha-<short>`（`ci.yml` 的 `type=sha,format=short`）与 `late
 > 详见 issue #324 的「阻塞项」一节。
 
 > **2026-12-25 更新**：镜像命名空间已随仓库转入 `OriginNexusCore/NexusSky` 迁至
-> `ghcr.io/origincorenexus/nexussky/<module>`；上文及下文记录里出现的 `levango7` 命名空间是当时的历史记录，现行默认值以 `deploy/helm/nexussky/values.yaml` 为准。
+> `ghcr.io/originnexuscore/nexussky/<module>`；上文及下文记录里出现的 `levango7` 命名空间是当时的历史记录，现行默认值以 `deploy/helm/nexussky/values.yaml` 为准。
 
 ---
 
