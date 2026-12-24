@@ -113,3 +113,118 @@ vulnerabilities:
       EndpointRequest/PathRequest 工厂，故该 CVE 的触发面不成立。
       撤销条件（任一成立即删除本条）：① spring-boot-autoconfigure 出现可用修复版并升级；
       ② 仓内引入 EndpointRequest/PathRequest；③ 到期。
+
+
+  - id: CVE-2026-59313
+    paths:
+      - pom.xml
+      - cloud-backend/pom.xml
+    expired_at: "2027-01-31T00:00:00Z"
+    statement: >-
+      GHSA-cqhh-73qg-8434（CRITICAL，CVE-2026-59313，Spring MVC functional Server-Sent Events
+      stream corruption）：spring-boot-dependencies 3.5.16 管理的
+      org.springframework:spring-webmvc:6.2.19 落入 6.2.0–6.2.19。
+      上游 OSS 6.x 线**没有修复版**（gh api advisories 查得 6.x 各区间 first_patched_version
+      均为 null，唯一修复版为 7.0.9，需 Framework 6.2→7.0 / Boot 3.5→4.x 大版本迁移）。
+      触发前提（官方原文）：Spring MVC applications using the **functional web framework**
+      （RouterFunction / ServerResponse 函数式端点）using Server-Sent Events (SSE)。
+      可达性证据（2026-12-24 代码核对）：cloud-backend/src/main/java 全量 grep `RouterFunction`
+      为 0 命中；仓内 SSE 端点（如 AlarmController.java:305-306、SurveillanceController）全部是
+      注解式 `@GetMapping(produces = TEXT_EVENT_STREAM_VALUE)` 返回 `SseEmitter`，不走函数式
+      SSE 写出路径，故该流损坏路径不可达。
+      撤销条件（任一成立即删除本条）：① spring-webmvc 出现 6.2.x 修复版并升级或升到 7.0.9+；
+      ② 仓内引入 RouterFunction / ServerResponse 函数式 SSE 端点；③ 到期。
+
+  - id: CVE-2026-59282
+    paths:
+      - pom.xml
+      - cloud-backend/pom.xml
+      - mavlink-core/pom.xml
+    expired_at: "2027-01-31T00:00:00Z"
+    statement: >-
+      GHSA-96vf-qc2m-7q49（HIGH，CVE-2026-59282，Spring Framework denial of service via
+      unbounded list growth in data binding，CWE-400）：spring-beans:6.2.19（含 mavlink-core
+      经 spring-context 传递引入的 spring-beans）落入 6.2.0–6.2.19。上游 OSS 6.x 线**没有修复版**
+      （6.x 各区间 first_patched_version=null，唯一修复版 7.0.9）。
+      触发前提（官方原文）：应用使用 Spring **data binding**（WebDataBinder/DataBinder）
+      将**用户可控属性路径（property paths）**应用到目标对象上。
+      可达性证据（2026-12-24 代码核对）：cloud-backend/src/main/java 全量 grep `@ModelAttribute`、
+      `@InitBinder`、`WebDataBinder`、`setAutoGrowCollectionLimit` 均 **0 命中**（唯一
+      `PropertyPath` 字样在 ApiExceptionHandler.java:97 仅为 Bean Validation 错误消息拼接）；
+      写接口请求体统一走 `@RequestBody` Jackson 反序列化（不经 DataBinder 属性路径展开），
+      全仓 101 处 `@RequestParam` 逐一核对参数类型均为 String/int 等基本类型，无 POJO 参数路径
+      绑定，故 DataBinder 属性路径触发面不成立。
+      撤销条件（任一成立即删除本条）：① spring-beans 出现 6.2.x 修复版并升级或升到 7.0.9+；
+      ② 仓内引入 @ModelAttribute / WebDataBinder 或复杂类型 @RequestParam 属性路径绑定；③ 到期。
+
+  - id: CVE-2026-59276
+    paths:
+      - pom.xml
+      - cloud-backend/pom.xml
+    expired_at: "2027-01-31T00:00:00Z"
+    statement: >-
+      GHSA-vj7f-9q44-g5xv（MEDIUM，CVE-2026-59276，Spring Security uses non-constant-time
+      comparisons for security-sensitive values）：spring-security-core 与 spring-security-web
+      6.5.11（spring-boot-dependencies 3.5.16 管理）落入 6.5.0–6.5.11。上游 OSS 6.5 线**没有修复版**
+      （gh api advisories/GHSA-vj7f-9q44-g5xv 显示 6.5/6.4/5.x 区间 first_patched_version=null，
+      修复版仅 7.0.7 / 7.1.1）。
+      触发前提（官方原文）：Spring Security **内部多个组件**用 String.equals 比较敏感值产生的
+      时序侧信道（非本应用代码直接调用的 API），需攻击者对响应时序做统计采样。
+      可达性证据（2026-12-24 代码核对）：该比较发生在 Spring Security 过滤器链内部实现中，业务
+      代码无法通过升级 6.5.x 补丁消除；本仓 SecurityConfig.java:105-119 自定义认证链为自研
+      `ApiKeyFilter` 与 `StreamTokenFilter`（OncePerRequestFilter 自定义短令牌比较）叠加
+      `oauth2.jwt(Customizer.withDefaults())`，未启用 remember-me / 表单密码认证；属上游库内部
+      时序侧信道风险登记，需 Security 7.x 大版本升级或上游回补 6.5 补丁才能根治。
+      撤销条件（任一成立即删除本条）：① spring-security 出现 6.5.x 修复版并升级或升到 7.0.7/7.1.1+；
+      ② 到期。
+
+  - id: CVE-2026-59273
+    paths:
+      - pom.xml
+      - cloud-backend/pom.xml
+    expired_at: "2027-01-31T00:00:00Z"
+    statement: >-
+      GHSA-jvvm-h938-83p5（MEDIUM，CVE-2026-59273，Spring Security ELRequestMatcher permits
+      code execution through unrestricted SpEL evaluation）：spring-security-web:6.5.11 落入
+      6.5.0–6.5.11。上游 OSS 6.5 线**没有修复版**（6.5/6.4/5.x 各区间 patched=null，修复版仅
+      7.0.9 / 7.1.3）。
+      触发前提（官方原文）：使用 **ELRequestMatcher**（org.springframework.security.web.
+      util.matcher 或 config 中的 ELRequestMatcher 类型），且应用把**不可信输入绑定到该 matcher
+      类型的 bean 属性**（经 Spring data binding 属性编辑器按命名约定解析）并触发求值。
+      可达性证据（2026-12-24 代码核对）：全仓 cloud-backend/src/main/java grep `ELRequestMatcher`
+      **0 命中**；SecurityConfig 仅用字面量字符串 `requestMatchers(...)`（AntPathRequestMatcher /
+      PathPatternRequestMatcher），不存在 ELRequestMatcher 实例或该类型 bean 属性绑定，触发面不成立。
+      撤销条件（任一成立即删除本条）：① spring-security-web 出现 6.5.x 修复版并升级或升到 7.0.9/7.1.3+；
+      ② 仓内引入 ELRequestMatcher；③ 到期。
+
+  - id: CVE-2026-47863
+    paths:
+      - pom.xml
+      - cloud-backend/pom.xml
+    expired_at: "2027-01-31T00:00:00Z"
+    statement: >-
+      CVE-2026-47863（MEDIUM，Reactor Core Flux.bufferTimeout fair-backpressure race can
+      permanently hang pipelines）：spring-boot-dependencies 3.5.16 管理的
+      io.projectreactor:reactor-core:3.7.19 落入 3.5.7–3.7.19（<= 3.7.19）。上游 3.7 线**没有修复版**
+      （gh api advisories 显示 3.5.7–3.7.19 区间 first_patched_version=null，修复版仅 3.8.7）。
+      触发前提（官方原文）：使用 `Flux.bufferTimeout` 并触发 fair-backpressure 竞态。
+      可达性证据（2026-12-24 代码核对）：cloud-backend/src/main/java 全量 grep `bufferTimeout`
+      **0 命中**（本后端 SSE/Web 为 Servlet + SseEmitter，reactor-core 主要由传递依赖引入且未在
+      业务代码中调用该算子），该算子路径不可达。
+      撤销条件（任一成立即删除本条）：① reactor-core 出现 3.7.x 修复版并升级或升到 3.8.7+；
+      ② 仓内生产代码引入 Flux.bufferTimeout 调用；③ 到期。
+
+  - id: CVE-2026-47857
+    paths:
+      - pom.xml
+      - cloud-backend/pom.xml
+    expired_at: "2027-01-31T00:00:00Z"
+    statement: >-
+      CVE-2026-47857（MEDIUM，Reactor Core Flux.windowTimeout fair-backpressure index wraparound
+      can permanently hang streams）：io.projectreactor:reactor-core:3.7.19 落入 3.5.0–3.7.19。
+      上游 3.7 线**没有修复版**（first_patched_version=null，修复版仅 3.8.7）。
+      触发前提（官方原文）：使用 `Flux.windowTimeout` 并触发 fair-backpressure 索引回绕。
+      可达性证据（2026-12-24 代码核对）：cloud-backend/src/main/java 全量 grep `windowTimeout`
+      **0 命中**（与 CVE-2026-47863 同理，reactor-core 为传递依赖，业务代码未调用该算子），路径不可达。
+      撤销条件（任一成立即删除本条）：① reactor-core 出现 3.7.x 修复版并升级或升到 3.8.7+；
+      ② 仓内生产代码引入 Flux.windowTimeout 调用；③ 到期。
