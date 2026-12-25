@@ -134,7 +134,7 @@ bash deploy.sh purge      # 停栈 + 删数据卷（到期清理用）
 
 | 症状 | 处理 |
 |------|------|
-| ghcr 拉镜像超慢/卡死 | 3Mbps 下 ~15–30 分钟属正常。彻底拉不动 → **Plan B（开发机传镜像）**：开发机上 `docker pull` 三个 ghcr 镜像后 `docker save ghcr.io/origincorenexus/nexussky/cloud-backend:latest ... \| gzip > trial-images.tgz`，`scp` 上机 `gunzip -c trial-images.tgz \| docker load`，再 `bash deploy.sh`（跳过拉取可手动 `docker compose up -d`） |
+| ghcr 拉镜像超慢/卡死 | 3Mbps 下 ~15–30 分钟属正常。彻底拉不动 → **Plan B（开发机传镜像）**：开发机上 `docker pull` 三个 ghcr 镜像后 `docker save ghcr.io/originnexuscore/nexussky/cloud-backend:latest ... \| gzip > trial-images.tgz`，`scp` 上机 `gunzip -c trial-images.tgz \| docker load`，再 `bash deploy.sh`（跳过拉取可手动 `docker compose up -d`） |
 | `deploy.sh` 报缺 openssl | `apt-get install -y openssl` 后重跑 |
 | 脚本报 `\r` / `$'\r'` 之类怪错 | 换行符被 Windows 工具碰过：`sed -i 's/\r$//' *.sh` 后重跑（本包入库为 LF，scp 直传不会发生） |
 | 80 端口被占 | 改 `.env` 的 `WEB_PORT=8080`（安全组同步放行该端口） |

@@ -114,7 +114,7 @@ provision_sim() {
 case "$CMD" in
   up)
     gen_env
-    log "拉取镜像（ghcr.io/origincorenexus/nexussky/*:$(grep -E '^IMAGE_TAG=' .env | cut -d= -f2 | tr -d '\r')）..."
+    log "拉取镜像（ghcr.io/originnexuscore/nexussky/*:$(grep -E '^IMAGE_TAG=' .env | cut -d= -f2 | tr -d '\r')）..."
     "${DC[@]}" -f "$COMPOSE_FILE" --env-file .env pull
     log "启动全栈（两阶段：后端冷启动要跑 Flyway + 全量上下文，"
     log "  ~1-3 分钟；gcs-web 等后端 healthy 才有意义，先起核心再补前端）..."

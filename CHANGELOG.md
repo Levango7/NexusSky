@@ -9,9 +9,9 @@
 - 测试：`CvEvalServiceTest` +3（duplicateTruthIdOnlyOneTp、distinctTruthIdsBothTp、duplicateTruthIdNearestWins）；新增 `CaptureServiceEvalIdentityTest`（external 两个检出都贴真值 1 -> metrics 1 TP + 1 FP；fixture 正射 gimbalPitch=0）。
 - 计数实测：全量 Java **6722** / 0 失败 / 838 测试类（cloud-backend=4443）；前端 727 不变。文档十处计数已同步（6718->6722、4439->4443）。门禁 42/42。
 
-## [Unreleased] — chore(deploy): 仓库转入 OriginNexusCore；镜像命名空间迁至 ghcr.io/origincorenexus/nexussky
+## [Unreleased] — chore(deploy): 仓库转入 OriginNexusCore；镜像命名空间迁至 ghcr.io/originnexuscore/nexussky
 
-D5（2026-12-23 产品裁决）落地：仓库 `Levango7/NexusSky` → `OriginNexusCore/NexusSky`，镜像路径由 `ghcr.io/levango7/nexussky/<module>` 改为 `ghcr.io/origincorenexus/nexussky/<module>`（GHCR 路径全小写；`GITHUB_TOKEN` 只能推仓库 owner 命名空间，故先转仓再改引用）。
+D5（2026-12-23 产品裁决）落地：仓库 `Levango7/NexusSky` → `OriginNexusCore/NexusSky`，镜像路径由 `ghcr.io/levango7/nexussky/<module>` 改为 `ghcr.io/originnexuscore/nexussky/<module>`（GHCR 路径全小写；`GITHUB_TOKEN` 只能推仓库 owner 命名空间，故先转仓再改引用）。
 
 - 引用同步：`.github/workflows/ci.yml`（`images:` + 注释）、`deploy/helm/nexussky/values.yaml`（`imageRegistry` 默认与注释）、`deploy/k8s/{cloud-backend,drone-sim,gcs-web}.yaml`、`deploy/argo-rollouts/cloud-backend-rollout.yaml`、`deploy/tencent-trial/{docker-compose.trial.yml,deploy.sh,.env.example,README.md}`。
 - 转仓连带修正：`.github/workflows/release.yml` 发布守卫 `github.repository == 'OriginNexusCore/NexusSky'`（否则 tag 发布不触发）、`docs/RELEASE.md` 同文、`COORDINATION.md` push URL、文档/元数据里的仓库 URL（LICENSE、pom.xml、sdk-java/pom.xml、sdk-python/setup.py、OpenApiConfig 联系链接、docs 各文档）。
