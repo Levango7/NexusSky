@@ -47,6 +47,8 @@ public class NtripRtcmForwarder implements AutoCloseable {
     static final int FRAGMENT_CAPACITY = 180;
     /** 分片号只有 2 bit（0~3）⇒ 一条 RTCM 最多 4×180=720 字节，超出发不了。 */
     static final int MAX_RTCM_BYTES = FRAGMENT_CAPACITY * 4;
+    /** close() 等 worker 退出的上限：保证 close() 返回后本轮已建的连接都已关闭。 */
+    private static final long CLOSE_JOIN_TIMEOUT_MS = 2000;
 
     private final UdpGateway gateway;
     private final DeviceRegistry registry;
@@ -116,6 +118,16 @@ public class NtripRtcmForwarder implements AutoCloseable {
         }
         if (worker != null) {
             worker.interrupt();
+            if (worker != Thread.currentThread()) {
+                try {
+                    // 等 worker 退出：若 close() 恰好落在「newClient() 刚返回、activeClient
+                    // 还没发布」的调度窗口，上面 c.close() 关不到这条新连接——join 之后
+                    // worker 的 try-with-resources 必然已把它关掉（关停返回时不留活连接）。
+                    worker.join(CLOSE_JOIN_TIMEOUT_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
     }
 
@@ -133,6 +145,11 @@ public class NtripRtcmForwarder implements AutoCloseable {
             // 侧并发连接数打满，表现为"越重连越连不上"）。每轮结束必关。
             try (NtripClient client = newClient()) {
                 activeClient = client;
+                // close() 可能已在这个赋值之前返回（竞态窗口）：关停已请求就不再发起新连接，
+                // 直接退出让 try-with-resources 关掉这条刚建好的 client。
+                if (!running) {
+                    return;
+                }
                 try {
                     client.connect();
                     log.info("NTRIP caster 已连接：{}:{}/{}", host, port, mountpoint);

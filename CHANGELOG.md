@@ -1,5 +1,14 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(ntrip): NtripRtcmForwarder 关停竞态（close() 等 worker 退出，关停后不再发起连接）
+
+master push run `51711354173`（head `a5e06b36`，PR #462）的 `Java cloud-backend` job 唯一失败：`NtripRtcmForwarderTest.reconnectAndShutdownClosePreviousClient:270`（`[关停后所有连接都应关闭] expected: 1 but was: 0`，4443 例中 1 例）。与 #462 改动无关，根因是 #455 引入的关停竞态：`runLoop` 中 `newClient()` 返回后、`activeClient = client` 发布前有窗口，`close()` 落在这段窗口时读到 `activeClient == null` 直接返回，刚建好的 client 无人关闭。
+
+- `NtripRtcmForwarder.close()`：关当前连接 + interrupt 后 `worker.join(2000ms)`（worker 自身线程时跳过；对齐 `BatchedWriteQueue.close()` 的有界 join 先例），保证 close() 返回时本轮已建连接都已被 worker 的 try-with-resources 关掉。
+- `NtripRtcmForwarder.runLoop()`：`activeClient = client` 后若 `running` 已被 close() 置 false 则直接 return（try-with-resources 关闭新 client），关停后不再发起 `connect()`。
+- 测试：`NtripRtcmForwarderTest` 新增 `closeDuringClientCreationStillClosesNewClient`——等 close 的 interrupt 后在 `newClient()` 内非中断忙等 150ms 卡出竞态窗口，确定性钉住「关停返回时新连接必已关闭」与「关停后不得再 connect」；旧实现必红、单独删 join 或 `!running` 检查也必红（变异实证）。
+- 本机复现：旧实现纯竞态 3000 次失败 14 次（0.47%）、放大窗口 500 次失败 499 次；修复后各 0 次。全量 Java **6733** / 0 失败（cloud-backend=4448）；前端 727 不变。文档计数同步（4447→4448、6732→6733）；rebase 吸收 #464（LoRa/应急）后的前移计数。
+
 ## [Unreleased] — fix(mesh,emergency): LoRa 分片头带 sender id；一键应急选机按距离/电量排序
 
 2026-12-25 收口复核报告 §5.2 / §10 剩余项。
@@ -4632,7 +4641,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-25 共有 376 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-25 共有 377 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5124,7 +5133,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 376 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 377 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
