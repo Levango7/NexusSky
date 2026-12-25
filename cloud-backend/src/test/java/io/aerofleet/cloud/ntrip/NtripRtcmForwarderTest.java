@@ -271,9 +271,55 @@ class NtripRtcmForwarderTest {
         }
     }
 
+    @Test
+    @DisplayName("关停竞态：close() 落在新连接发布前（newClient 已返回、activeClient 未赋值）也必须关闭该连接且不再 connect")
+    void closeDuringClientCreationStillClosesNewClient() throws Exception {
+        UdpGateway gateway = mock(UdpGateway.class);
+        DeviceRegistry registry = registryWith(61);
+        List<RecordingClient> created = new java.util.concurrent.CopyOnWriteArrayList<>();
+        CountDownLatch secondCreating = new CountDownLatch(1);
+        NtripRtcmForwarder forwarder = new NtripRtcmForwarder(gateway, registry,
+                "127.0.0.1", 2101, "MOUNT", "", "", 20) {
+            @Override
+            NtripClient newClient() {
+                RecordingClient c = new RecordingClient(created.size() == 0);
+                created.add(c);
+                if (created.size() == 2) {
+                    secondCreating.countDown();
+                    // 等 close() 置 running=false 并中断 worker（close() 的顺序是「先置位再
+                    // interrupt」⇒ 看到中断位即可确认关停请求已生效）。
+                    while (!Thread.currentThread().isInterrupted()) {
+                        Thread.onSpinWait();
+                    }
+                    // 非中断式忙等：模拟「newClient 已返回、activeClient 尚未发布」的调度
+                    // 延迟，让 close() 恰好落在这个竞态窗口里（无 join 的实现会立刻返回）。
+                    long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(150);
+                    while (System.nanoTime() < end) {
+                        Thread.onSpinWait();
+                    }
+                }
+                return c;
+            }
+        };
+        forwarder.start();
+        try {
+            assertThat(secondCreating.await(5, TimeUnit.SECONDS))
+                    .as("第 2 个 client 应在重连后开始创建").isTrue();
+        } finally {
+            forwarder.close();
+        }
+        assertThat(created).hasSize(2);
+        assertThat(created.get(1).closeCount.get())
+                .as("关停竞态下新建的连接也必须被关闭（close() 返回后不留活连接）").isEqualTo(1);
+        assertThat(created.get(1).connectCount.get())
+                .as("关停已请求时不得再发起新连接").isZero();
+    }
+
     /** 可观测 close 次数的假 NtripClient：第 1 次 read 抛断线，其余阻塞。 */
     private static final class RecordingClient extends NtripClient {
         final java.util.concurrent.atomic.AtomicInteger closeCount =
+                new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger connectCount =
                 new java.util.concurrent.atomic.AtomicInteger();
         private final boolean failOnFirstRead;
         private volatile boolean closed;
@@ -286,6 +332,7 @@ class NtripRtcmForwarderTest {
         @Override
         public void connect() {
             // 假客户端：无需真实握手
+            connectCount.incrementAndGet();
         }
 
         @Override
