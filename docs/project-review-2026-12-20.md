@@ -226,7 +226,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **一键应急响应**：`autoDeploy` 不查在线/租户就造 1..N 架次；编排返回 -1 仍进入 EXECUTING 并记“plan -1 started”（`OneClickEmergencyResponse.java:79-90,119-124,148-158`）。**2026-12-22 已修**：编排启动失败现进入 FAILED 终态、不再进入 EXECUTING 或记录“plan -1 started”；`autoDeploy` 改为只取 `DeviceRegistry.all()` 中当前租户可见的在线设备，按 sysid 取前预设数量；无在线可见设备转 FAILED 并记录原因、不启动编排，少于预设时按实际可用数量降级部署并记录降级。**未修**：选机仍只看 sysid 顺序，不考虑能力/电量/距离。
 - **调度重试 bug**：`failTask` 后 `retryTask→assignTask` 命中旧幂等记录直接返回，不入队也不下发，但返回 true；单派/greedy 不筛 online，能力分恒 50（`TaskAssignmentService.java:154-179,517-547,675-725`）。**2026-12-22 部分已修**：`retryTask` 仅接受失败任务，显式移除旧分配后重新分配并重新入队/发布，失败时恢复旧记录且不消耗次数。**2026-12-23 已修剩余**：`assignTask`/`assignTasks`（GA 与贪心）统一跳过 `online=false`，无在线机返回失败“无在线无人机”；`scoreDrone` 能力分改用 `capabilityMatch(d, req)`（按任务类型电量门槛 + 当前负载，离线为 0）。**仍未修**：一键应急选机仍只看 sysid 顺序，不按能力/电量/距离排序。
 - **M11 自适应圆弧**：切线 clamp 后仍用原 R 定心采样，短边圆弧可能不闭合（`AdaptivePathStrategy.java:430-435,460-501`）；执行默认关闭，属 advisory/测试 harness，不在主链。**已修（2026-12-23）**：切线被 clamp 时按 `R_eff = t / tan(θ/2)` 反推有效半径定心与采样，起止切点都落在两段直线上；新增 5m 短边 + R=10m 用例。
-- **CV 评测/外源**：greedy 按 5m+truth cap、重复贴 A 会多计 TP；外源失败返空仍记 external，与“回退 truth”不符（`CvEvalService.java:112-124,247-263`、`ExternalVisionSource.java:76-95`）。**2026-12-23 部分已修**：`ExternalVisionSource.detectChecked()` 区分调用失败与成功零检出，`CaptureService.detectFromExternal` 在 JPEG 拉取失败 / 非 200 / 响应整体非法时真正回退 `ProjectionVisionSource` 并标 `truth(fallback)`（旧实现内部吞异常返空，catch 永不触发）；推理成功零检出仍记 `external`。**仍未修**：`CvEvalService.greedy` 无真值 id 一对一，重复检出多计 TP。
+- **CV 评测/外源**：greedy 按 5m+truth cap、重复贴 A 会多计 TP；外源失败返空仍记 external，与“回退 truth”不符（`CvEvalService.java:112-124,247-263`、`ExternalVisionSource.java:76-95`）。**2026-12-23 部分已修**：`ExternalVisionSource.detectChecked()` 区分调用失败与成功零检出，`CaptureService.detectFromExternal` 在 JPEG 拉取失败 / 非 200 / 响应整体非法时真正回退 `ProjectionVisionSource` 并标 `truth(fallback)`（旧实现内部吞异常返空，catch 永不触发）；推理成功零检出仍记 `external`。**2026-12-25 已修**：`CvEvalService.KindDist` 增可选 `truthId`，`greedy` 按真值 id 占位（同一真值只计 1 TP，其余重复命中记 FP）；`CaptureService.recordEval` 对带 id 的检出直接用 id、无 id 的（pixels/external）按位置取帧内最近真值 id。详见 §14。
 - **DroneLock** 仅内存 Map、`isLocked` 无业务调用、不下发禁飞命令，报锁定成功却不禁飞（`DroneLockService.java:30-74`）；**语音对讲**只拼文本记历史、回 SENT 未下发（`VoiceIntercomService.java:128-153`）；**通信质量**里存在随机数造值路径（`LinkQualityMonitor.java:57-98`）。这些“界面有回执 ≠ 动作发生”应列为对外口径一级风险。**2026-12-22 部分已修**：DroneLock 现在按动作真实下发 DISARM/NAV_LAND/RTL，只有飞控 ACCEPTED ACK 后才记锁，离线或失败返回 400 且不记锁；`DroneCommandService` 在锁定期拒绝出站命令，解锁后放行。语音对讲没有真实音频/TTS 下行通道，改为明确 fail-closed：状态 UNSUPPORTED、POST 返回 501、不写历史、不返回 SENT。**2026-12-23 部分已修**：`LinkQuality` 增加 `simulated` 来源标记，`LinkQualityMonitor` 产出一律 `simulated=true`，`/comm-adapt/quality*` 返回 `simulated`/`dataSource` 字段——随机占位值不再冒充实测。**仍未修**：真实链路指标采集（需 link-sim 接入真实遥测后替换采集实现）。
 
 ---
@@ -364,7 +364,19 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 
 - **调度只派在线无人机 + 能力分不再恒定**：`TaskAssignmentService.assignTask` / `assignTasks`（GA 与贪心）全部跳过 `online=false`；无在线机时返回失败“无在线无人机”且不建分配记录；`scoreDrone` 能力分由常量 50 改为 `capabilityMatch(d, req)`（按任务类型电量门槛 + 当前负载计算，离线为 0）。新增 4 例，2 个旧测试类的夹具同步为在线机。
 - **M11 短边圆弧闭合**：`AdaptivePathStrategy.dubinsArc` 在切线长度被相邻段 clamp 后按 `R_eff = t / tan(θ/2)` 反推有效半径定心与采样（旧实现仍用原 R，短边处圆弧终点偏离出射段）。新增 1 例（5m 短边 + R=10m）。
-- **CV 外源失败真正回退**：`ExternalVisionSource.detectChecked()` 区分调用失败与成功零检出；`CaptureService.detectFromExternal` 在 JPEG 拉取失败 / 非 200 / 响应整体非法时回退 `ProjectionVisionSource` 并标 `truth(fallback)`（旧实现内部吞异常返空，catch 永不触发）；推理成功零检出仍记 `external`。新增 5 例 + `ExternalVisionSourceTest` 5 例。**仍未修**：`CvEvalService.greedy` 无真值 id 一对一，重复检出多计 TP。
+- **CV 外源失败真正回退**：`ExternalVisionSource.detectChecked()` 区分调用失败与成功零检出；`CaptureService.detectFromExternal` 在 JPEG 拉取失败 / 非 200 / 响应整体非法时回退 `ProjectionVisionSource` 并标 `truth(fallback)`（旧实现内部吞异常返空，catch 永不触发）；推理成功零检出仍记 `external`。新增 5 例 + `ExternalVisionSourceTest` 5 例。**2026-12-25 已修**：`CvEvalService.greedy` 增加真值 id 一对一占位，`CaptureService.recordEval` 传真值 id，见 §14。
 - **master 必过检查补齐**：分支保护 required status checks 38 → **40**，补 `Java orchestration-core` 与 `E2E dock MQTT (真 broker + 真后端 transport=mqtt + 设备侧对端)`（历史 6 次 CI 运行两 job 6/6 通过）。走 GitHub API，无代码 diff。
 - **验证**：cloud-backend **4425/4425**（+14）、drone-sim **1376/1376**（+1）、Java 全仓 **6704/6704**（+15）；前端未改仍 718。口径文档计数已同步（6689→6704、cloud 4411→4425、drone-sim 1375→1376）。
-- **仍未闭合**：Mesh 载荷转发、LoRa sender id、通信质量真实遥测源、M9 四端口、CV greedy 重复 TP、存储回补、审计租户列、备份恢复演练与真机 T1、发布运维项。
+- **仍未闭合**：Mesh 载荷转发、LoRa sender id、通信质量真实遥测源、M9 四端口、存储回补、审计租户列、备份恢复演练与真机 T1、发布运维项。
+
+## 14. CV 评测真值 id 一对一（2026-12-25）
+
+基线 `origin/master` `95c17f1a`（#460 已合并，含 #456 的 P1 三项与 #459 的 403 收口）。本条收口 §9/§13 遗留的「CV greedy 重复 TP」：
+
+- **问题**：`CvEvalService.greedy` 只按 kind + 距离升序 + `tp < cap` 匹配，不知道每条检出的真值 id。两个检出都落在同一真值 5m 内时，只要该 kind 真值数 ≥2，会记 2 TP（实际只命中 1 个目标）。
+- **修法**：
+  - `CvEvalService.KindDist` 增可选 `truthId`（保 2 参构造器 `truthId=-1` 兼容旧调用）。
+  - `greedy` 对 `truthId >= 0` 的检出按真值 id 占位（`Set<Integer> claimedTruthIds`）：同一 id 第二个命中记 FP；距离升序保持「最近者先占」。
+  - `CaptureService.recordEval`：带 `id >= 0` 的检出（truth / vision-source / 回退）直接传真值 id；`id < 0` 的（pixels / external）按 `lat/lon` 从帧内可见 `/targets` 里找最近真值并带其 id（惰性拉取 `/targets`，全部带 id 时零额外 HTTP）。
+- **新增测试**：`CvEvalServiceTest` +3（重复真值 id 只算 1 TP + 1 FP、不同 id 各 1 TP、同 id 距离近者胜）；新增 `CaptureServiceEvalIdentityTest` 1 例（external 两个检出都贴真值 1 → metrics 1 TP + 1 FP，旧口径 2 TP）。
+- **验证**：vision 相关 39 例通过；cloud-backend 全量 **4443/4443**（+4）、Java 全仓 **6722/6722**（838 个测试类），`BUILD SUCCESS`；前端未改仍 727。文档计数已同步 6718→6722、4439→4443。

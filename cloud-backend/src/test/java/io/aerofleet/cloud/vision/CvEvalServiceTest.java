@@ -132,6 +132,53 @@ class CvEvalServiceTest {
     }
 
     @Test
+    @DisplayName("同一真值 id 被两个检出命中：只算 1 TP，另一个 FP（不再重复计 TP）")
+    void duplicateTruthIdOnlyOneTp() {
+        CvEvalService svc = newService();
+        svc.record(1, "external",
+                Map.of("person", 2),
+                List.of(new CvEvalService.KindDist(2.0, "person", 1),
+                        new CvEvalService.KindDist(3.0, "person", 1)),
+                10.0);
+
+        Map<String, Object> m = svc.metrics(null);
+        assertThat(m.get("truePositives")).isEqualTo(1);
+        assertThat(m.get("falsePositives")).isEqualTo(1);
+        assertThat(m.get("truthTotal")).isEqualTo(2L);
+    }
+
+    @Test
+    @DisplayName("不同真值 id 各命中一次：2 个 TP")
+    void distinctTruthIdsBothTp() {
+        CvEvalService svc = newService();
+        svc.record(1, "external",
+                Map.of("person", 2),
+                List.of(new CvEvalService.KindDist(2.0, "person", 1),
+                        new CvEvalService.KindDist(3.0, "person", 2)),
+                10.0);
+
+        Map<String, Object> m = svc.metrics(null);
+        assertThat(m.get("truePositives")).isEqualTo(2);
+        assertThat(m.get("falsePositives")).isEqualTo(0);
+        assertThat(m.get("recall")).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("重复真值 id 时仍按距离升序先到先得：最近的那个 TP")
+    void duplicateTruthIdNearestWins() {
+        CvEvalService svc = newService();
+        svc.record(1, "external",
+                Map.of("person", 1),
+                List.of(new CvEvalService.KindDist(4.0, "person", 7),
+                        new CvEvalService.KindDist(1.0, "person", 7)),
+                10.0);
+
+        Map<String, Object> m = svc.metrics(null);
+        assertThat(m.get("truePositives")).isEqualTo(1);
+        assertThat(m.get("falsePositives")).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("距离为负（真值不可用）→ FP")
     void negativeDistanceIsFalsePositive() {
         CvEvalService svc = newService();
