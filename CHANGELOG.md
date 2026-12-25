@@ -1,5 +1,23 @@
 # NexusSky 变更日志
 
+## [Unreleased] — docs(release): 发布 Runbook + 镜像固定口径 + required checks 漏项盘点
+
+2026-12-26 收口复核报告 §12「发布运维项」与「master required checks 漏项」。
+
+- 新增 `docs/release-runbook.md`：端到端发布手册，每步对应仓库已有脚本/CI job——
+  pre-flight 版本对齐（`set-release-version.py`/`check-release-version.py`）、本地门禁（与 CI `Repository gates` 对应）、
+  CI 各 job 职责（含 `Security Scan` 的 npm audit 全量 + Trivy fs 扫描）、三镜像构建与标签
+  （`latest` 仅 master push + 每次 `sha-<short>`，附本地 `docker buildx build` 复现命令）、
+  镜像固定（生产用 `sha-<short>` 不用 `latest`）、SDK 发布（`release.yml`：GPG 签名 + Maven deploy +
+  CycloneDX SBOM + GitHub Release）、发布后核对与回滚。
+- `docs/deployment-guide.md` Helm values 示例加镜像固定注释（生产指 `sha-<short>`）。
+- required checks 盘点：对照 CI 44 个 check 与分支保护 40 个 context，仅 `PR Title Check` 为真正漏配
+  的必过门；`Trivy`/`CodeQL` 是已在保护内的 job 的 step/伞形名（`Security Scan`、两个
+  `CodeQL Analysis` 已 required），`Warm Maven Cache` 故意保持非必过（缓存预热可失败）。
+- 本地实测：gcs-web `docker buildx build --load` 出镜像成功（见 PR 附注）；`npm audit` 本机因
+  registry 为 npmmirror 未实现 `/npm/v1/security` 端点而 404（环境限制，CI 用支持 audit 的源）。
+- 纯文档/运维口径改动，零生产代码、零测试增删（计数随 master：Java 6733 / cloud 4448 / 前端 727）。
+
 ## [Unreleased] — fix(ntrip): NtripRtcmForwarder 关停竞态（close() 等 worker 退出，关停后不再发起连接）
 
 master push run `51711354173`（head `a5e06b36`，PR #462）的 `Java cloud-backend` job 唯一失败：`NtripRtcmForwarderTest.reconnectAndShutdownClosePreviousClient:270`（`[关停后所有连接都应关闭] expected: 1 but was: 0`，4443 例中 1 例）。与 #462 改动无关，根因是 #455 引入的关停竞态：`runLoop` 中 `newClient()` 返回后、`activeClient = client` 发布前有窗口，`close()` 落在这段窗口时读到 `activeClient == null` 直接返回，刚建好的 client 无人关闭。
@@ -4641,7 +4659,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-25 共有 377 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-26 共有 378 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5133,7 +5151,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 377 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 378 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
