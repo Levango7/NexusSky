@@ -334,7 +334,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **调度失败重试真正重派**：`TaskAssignmentService` 新增 `failedTasks` 失败态标记；`retryTask` 只接受失败任务，先移除为查询保留的旧 `AssignmentResult` 再调用分配，因此会重新入队、重新发布分配帧并可选到新机；无可分配机时恢复旧记录、不消耗重试次数。取消/完成后清除失败标记。新增 `TaskAssignmentServiceTest` 2 例。
 - **一键应急编排失败不再假成功**：`EmergencyCommandPhase` 新增 `FAILED` 终态（仅 DEPLOYED/EXECUTING 可转入，CLOSED/FAILED 都无后继）；`OneClickEmergencyResponse.execute` 先启动编排、成功后才进 `EXECUTING`，失败时转 FAILED 并记录失败；编排成功但执行阶段推进竞态失败会 `abort(planId)` 再转 FAILED；`AlarmController` 对此返回 `status=FAILED` 与失败消息。新增/调整 `EmergencyCommandPhaseTest`、`OneClickEmergencyResponseTest`、`AlarmControllerTest` 共 3 个用例（并修正既有合法后继集合断言）。
 - **验证**：定向 7 个测试类通过；cloud-backend 全量 **4389/4389**，Java 全仓 **6666/6666**（832 个测试类），`BUILD SUCCESS`。Vitest 无前端改动，仍 **718/718**（63 个文件，#451 后口径）。文档计数 6666/4389 已同步。
-- **仍未闭合**：`autoDeploy` 不查在线/租户（按 1..N 分配）；M9 端口；DroneLock/语音对讲未实际下发；Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；存储回补、审计租户列、备份恢复演练与真机 T1；master required checks。（其中 `autoDeploy`/DroneLock/语音对讲已在 §11 处理；语音对讲为 fail-closed）
+- **仍未闭合**：`autoDeploy` 不查在线/租户（按 1..N 分配）；M9 端口；DroneLock/语音对讲未实际下发；Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；存储回补、审计租户列、备份恢复演练与真机 T1；master required checks（已于 2026-12-26 经 #466 补齐 `PR Title Check` 并入分支保护并新增 `docs/release-runbook.md`；`autoDeploy` 亦在 #456 已改为从可见在线设备选取）。（其中 `autoDeploy`/DroneLock/语音对讲已在 §11 处理；语音对讲为 fail-closed）
 
 ## 11. 一键分配与远程动作真实性批次（2026-12-22）
 
