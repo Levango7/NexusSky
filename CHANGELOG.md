@@ -16,6 +16,7 @@
   `CodeQL Analysis` 已 required），`Warm Maven Cache` 故意保持非必过（缓存预热可失败）。
 - 本地实测：gcs-web `docker buildx build --load` 出镜像成功（见 PR 附注）；`npm audit` 本机因
   registry 为 npmmirror 未实现 `/npm/v1/security` 端点而 404（环境限制，CI 用支持 audit 的源）。
+- 交叉引用：`docs/RELEASE.md` 顶部指向本 runbook（端到端流程），runbook §6 反向指向 RELEASE.md（SDK 细节），避免两份发布文档各自漂移。
 - 纯文档/运维口径改动，零生产代码、零测试增删（计数随 master：Java 6733 / cloud 4448 / 前端 727）。
 
 ## [Unreleased] — fix(ntrip): NtripRtcmForwarder 关停竞态（close() 等 worker 退出，关停后不再发起连接）
