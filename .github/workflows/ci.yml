@@ -305,7 +305,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
         with:
-          distribution: temurin
+          # 2026-12-25 临时绕行：Eclipse Adoptium 主动下线了 api.adoptium.net
+          #（"API temporarily offline… investigate a security incident"），
+          # temurin 分发的版本发现会收到 HTML 403 而失败。暂用 Corretto 26
+          #（corretto.aws 下载端点可达）。Adoptium 恢复后改回 temurin。
+          distribution: corretto
           java-version: '26'
       - name: Restore Maven local repository (warmed by maven-warm)
         # m2 里装的是依赖 jar，与 JDK 版本无关：JDK 17 预热的缓存对 JDK 26 同样有效。
