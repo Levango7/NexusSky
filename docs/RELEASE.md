@@ -9,6 +9,8 @@
 >
 > 现在发布有**唯一入口**：`.github/workflows/release.yml`（tag 触发）。
 > 本手册描述的是那条路径，以及本地等价操作。
+>
+> **端到端发布（门禁、镜像、镜像固定、回滚）见 [`docs/release-runbook.md`](release-runbook.md)；本文只覆盖 SDK 发布细节。**
 
 ## 版本 1.0.0
 

@@ -128,6 +128,9 @@ image: nexussky/cloud-backend:${NEXUSSKY_IMAGE_TAG:-latest}
 3. **SBOM（CycloneDX）**：`trivy-action@v0.36.0` 扫 `sdk-java/target`（jar + sources + javadoc）。
 4. **GitHub Release**：notes 取 `CHANGELOG.md` 对应版本小节（`awk` 提取），缺则 `--generate-notes`；上传 jar/asc/sdk-python/sbom。
 
+> SDK 发布细节（旧流程为何废弃、`publish-maven.sh` 与 `-P release` 的关系）见
+> [`docs/RELEASE.md`](RELEASE.md)；本文只做流程索引。
+
 ---
 
 ## 7. 发布后核对

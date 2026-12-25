@@ -207,7 +207,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 | 默认 NodePort 30080 直接暴露 gcs-web/nginx，绕开 Ingress TLS；生产默认风险 | `values.yaml:160-161`、`service.yaml:58-69`、`ingress.yaml:14-31` | **后续 P0 已修**：Helm values 与 `deploy/k8s/gcs-web.yaml` 默认改 ClusterIP，走 Ingress TLS；NodePort 需显式 opt-in |
 | Alertmanager receiver 无 webhook/email；Prometheus/Grafana/Loki 绑定 0.0.0.0；Grafana 默认 admin/nexussky | `deploy/monitoring/alertmanager.yml:18-20` 等 | **后续 P0 已修（监控）**：默认 receiver 指向同 compose 的 alert-sink（JSONL 落盘）；Prometheus/AM/Grafana/Loki 端口只绑 127.0.0.1；Grafana 默认口令移除，必须显式 `GRAFANA_ADMIN_PASSWORD`。生产仍应接真实值班平台。 |
 | Argo Rollouts 用 `:latest + IfNotPresent`，与 Helm 模板的 latest→Always 相反 | `deploy/argo-rollouts/cloud-backend-rollout.yaml:62-65` | **后续 P0 已修**：rollout 固定为 GHCR manifest digest（2026-12-20 查询 latest 的 digest），不再用可变 latest + 缓存；升级须显式改 digest。Helm/K8s 静态清单的 latest 属后续批量发布改造 |
-| master required checks（38）漏 `orchestration-core` 与 `e2e-dock-mqtt`；红色仍可合并 | branch protection 只读 API + `ci.yml` | **已修（2026-12-23）**：required status checks 38 → **40**，补 `Java orchestration-core` 与 `E2E dock MQTT (真 broker + 真后端 transport=mqtt + 设备侧对端)`；历史 6 次 CI 运行两 job 6/6 通过（分支保护 API 变更，无代码 diff） |
+| master required checks（38）漏 `orchestration-core` 与 `e2e-dock-mqtt`；红色仍可合并 | branch protection 只读 API + `ci.yml` | **已修（2026-12-23）**：required status checks 38 → **40**，补 `Java orchestration-core` 与 `E2E dock MQTT (真 broker + 真后端 transport=mqtt + 设备侧对端)`；历史 6 次 CI 运行两 job 6/6 通过（分支保护 API 变更，无代码 diff）。**再修（2026-12-26）**：复核全部 44 个 CI check，真正漏配的只剩 `PR Title Check`，已补入 → **41** 个 context（`Trivy` 是 `Security Scan` job 内的 step、`CodeQL` 是两个 `CodeQL Analysis` job 的伞形名，均已在保护内；`Warm Maven Cache` 故意非必过）；同时新增 `docs/release-runbook.md`（pre-flight/门禁/CI 职责/三镜像标签/镜像固定/SDK 发布/回滚）。 |
 | `check-release-config.py` 只验存在性，不验 tag 前缀/先测试后发布 | 本次已补 tag 前缀；其余未补 | **部分修复** |
 
 ### 5.5 存储 / 合规 / 运营
@@ -325,7 +325,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - 测试数量：rebase 到 #444/#445/#447/#449 后 cloud-backend 4365，Java 总 **6642**；前端 **708**。
 - 本批 `check-release-config.py`、`check-doc-counts.py`、`check-repo-hygiene.py`、`check-positioning-facts.py`、Helm 门禁、YAML 解析与 `check-test-count-docs.py --frontend-json` 均通过；仍**未跑 Playwright 全量**。分支已 rebase 到 `950e824e` 并 push，PR 已开（#448），CI 首轮反馈两处：`Integration Tests`（Pass C 引导 ADMIN 从租户 1 改为全局管理员，否则审计链校验按预期 403）与 `Mutation baseline gate`（security 包新增代码带来存活变异体，补 `RoleInterceptor.preHandle` 返回值直调与 `ApiKeyScopes` 尾部斜杠归一化断言）。
 
-**仍未闭合（不要被“已修”状态误读）**：master required checks 漏项（#442 的 DB 决策不影响此）、生产体量备份恢复演练/实测 RTO、真实值班平台的通知对接、Helm/K8s 静态清单的 latest 镜像批量改造、Mesh/LoRa/签名 timestamp/NTRIP/PendingAcks 等通信项，以及 M9 集成端口、OneClick 失败路径、调度 retry 等。下一批仍应按 §7 的 P0/P1 顺序推进，而不是扩功能。
+**仍未闭合（不要被“已修”状态误读）**：生产体量备份恢复演练/实测 RTO、真实值班平台的通知对接、Helm/K8s 静态清单的 latest 镜像批量改造、Mesh/LoRa/签名 timestamp/NTRIP/PendingAcks 等通信项，以及 M9 集成端口、OneClick 失败路径、调度 retry 等。（master required checks 漏项已于 2026-12-26 经 #466 补齐 `PR Title Check` 并入分支保护，并新增 `docs/release-runbook.md`。）下一批仍应按 §7 的 P0/P1 顺序推进，而不是扩功能。
 
 ## 10. 后续 P1 正确性批次（2026-12-22）
 
@@ -344,7 +344,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **DroneLock 真实下发与守卫**：`DroneLockService` 注入 `DroneCommandService`；`DISARM`→`disarm`、`FORCE_LAND`→新增 `land`（NAV_LAND）、`RETURN_TO_LAUNCH`→`rtl`，仅 ACCEPTED ACK 后记锁；离线/被拒/超时由控制器返回 400 且保持未锁。`DroneCommandService` 通过延迟注入的 `DroneLockService` 在锁定期拒绝普通出站命令/手动控制/任务发送，解锁后放行。**未修**：锁状态仍只存内存，重启不保留；解锁不代替重新 arm。
 - **语音对讲 fail-closed**：没有真实音频/TTS 下行通道；`VoiceIntercomService` 状态固定 `UNSUPPORTED`、不写广播历史，`broadcast` 不返回 SENT；控制器 start/stop/broadcast 返回 501，GET status 返回 200 + UNSUPPORTED，空/超长文本仍 400。原“看似发送成功”测试改为 fail-closed 契约测试。**未修**：真实音频对讲/喊话能力本身。
 - **验证**：定向 11 个测试类全部通过；cloud-backend 全量 **4404/4404**，Java 全仓 **6681/6681**（834 个测试类），`BUILD SUCCESS`；Vitest 无前端改动仍 718。门禁与文档计数 4404/6681 同步。
-- **仍未闭合**：M9 端口；Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；通信质量随机数造值；存储回补、审计租户列、备份恢复演练与真机 T1；master required checks。
+- **仍未闭合**：M9 端口；Mesh/LoRA/签名 timestamp/NTRIP/PendingAcks；通信质量随机数造值；存储回补、审计租户列、备份恢复演练与真机 T1。
 
 
 ## 12. 通信与审批真实性批次（2026-12-23）
@@ -356,7 +356,7 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
 - **NTRIP 重连关旧连接**：旧实现重连直接 `new NtripClient` 丢弃引用，旧 socket 泄漏；`close()` 只 interrupt 不关 socket（read 阻塞要等 30s 超时才退出）。现在重连/关停都在 finally 关闭 client，`close()` 先关连接再 interrupt。新增 1 例（假 client 断言 close 次数）。
 - **审批写穿失败 fail-closed**：`persistTicket` 由吞 WARN 改为记 ERROR + 计数并返回布尔；`create` 失败撤单返回 null，`approve`/`reject` 失败回滚内存状态并返回新增 `Code.PERSIST_FAILED` → 控制器 503。后台路径（claim/recordAttempt/expire）记 ERROR 并计数，不阻断调度。新增 4 例（submit/approve/reject 失败 + 控制器 503）。
 - **链路质量标注模拟来源**：`LinkQuality` 增加 `simulated`；`LinkQualityMonitor` 产出一律 `simulated=true`；`/api/v1/comm-adapt/quality*` 返回 `simulated` 与 `dataSource: SIMULATED|MEASURED`。新增 1 例。**仍未修**：真实链路指标采集。
-- **仍未闭合（本批明确不做）**：Mesh 载荷转发（需新增数据消息类型 + 逐目的地发送能力，属协议级改造）、通信质量真实遥测源；以及 §5/§7 其余项（M9 端口、调度在线过滤/能力分、M11、CV、存储回补、审计租户列、备份恢复演练与真机 T1、master required checks）。
+- **仍未闭合（本批明确不做）**：Mesh 载荷转发（需新增数据消息类型 + 逐目的地发送能力，属协议级改造）、通信质量真实遥测源；以及 §5/§7 其余项（M9 端口、备份恢复演练与真机 T1）。（调度在线过滤/能力分、M11、CV 真值 id、存储回补、审计租户列、master required checks 已于后续批次修掉，见 §11–§14。）
 
 ## 13. 调度真实性 / M11 / CV 外源 / 必过检查批次（2026-12-23）
 
@@ -380,3 +380,12 @@ DeviceRegistry / TrackStore / Event  ◀── 业务服务（mission/dock/sched
   - `CaptureService.recordEval`：带 `id >= 0` 的检出（truth / vision-source / 回退）直接传真值 id；`id < 0` 的（pixels / external）按 `lat/lon` 从帧内可见 `/targets` 里找最近真值并带其 id（惰性拉取 `/targets`，全部带 id 时零额外 HTTP）。
 - **新增测试**：`CvEvalServiceTest` +3（重复真值 id 只算 1 TP + 1 FP、不同 id 各 1 TP、同 id 距离近者胜）；新增 `CaptureServiceEvalIdentityTest` 1 例（external 两个检出都贴真值 1 → metrics 1 TP + 1 FP，旧口径 2 TP）。
 - **验证**：vision 相关 39 例通过；cloud-backend 全量 **4443/4443**（+4）、Java 全仓 **6722/6722**（838 个测试类），`BUILD SUCCESS`；前端未改仍 727。文档计数已同步 6718→6722、4439→4443。
+
+## 15. 发布 Runbook + 分支保护补 `PR Title Check`（2026-12-26）
+
+基线 `origin/master` `eca4a6df`（#465 已合并）。本条收口 §12 的「发布运维项」与 §8/§13 的「master required checks 漏项」。
+
+- **required checks 盘点**：CI 44 个 check vs 分支保护 40 个 context，真正漏配的只有 `PR Title Check`（`ci.yml:64`，`amannn/action-semantic-pull-request@v5`，仅 `pull_request` 事件，5 分钟）；`Trivy` 是 `Security Scan` job 内的 step 名、`CodeQL` 是两个 `CodeQL Analysis` job 的伞形名（均已在保护内）；`Warm Maven Cache` 故意保持非必过（缓存预热失败不该拦合并）。已用 GET 取完整 protection、追加 context 后 PUT → **41** 个必过项，`enforce_admins`/`required_linear_history`/`required_conversation_resolution` 仍为 true，`allow_force_pushes`/`allow_deletions`/`block_creations` 仍为 false，其余字段原样保留。
+- **新增 `docs/release-runbook.md`**：§1 pre-flight（`set-release-version.py`/`check-release-version.py`，覆盖各模块 pom 父版本 + `sdk-python/setup.py` + `aerofleet_sdk/__init__.py::__version__`）、§2 本地门禁（与 CI `Repository gates` 对应，注明刚 rebase 未跑 `mvn test` 时 `check-test-count-docs.py` 会因 surefire 过期误报）、§3 CI job 职责、§4 三镜像标签（`latest` 仅 master push + 每次 `sha-<short>`，附本地 `docker buildx build` 复现命令）、§5 生产用 `sha` 固定、§6 SDK 发布（`release.yml`：GPG 签名 + Maven deploy + CycloneDX SBOM + GitHub Release）、§7 发布后核对、§8 回滚。`docs/deployment-guide.md` Helm values 镜像段补固定注释。
+- **实测**：gcs-web `docker buildx build --load` 成功（`sha256:9e3b7dd8…`）；`npm audit` 本机因 registry 为 npmmirror 未实现 `/npm/v1/security` 端点而 404（环境限制，CI 用支持 audit 的源）。
+- **验证**：纯文档/运维口径改动，零生产代码、零测试增删；计数随 master（Java 6733 / cloud-backend 4448 / 前端 727），门禁与 CI 44/44 通过。
