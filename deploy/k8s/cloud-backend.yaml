@@ -43,7 +43,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: cloud-backend
-          image: ghcr.io/origincorenexus/nexussky/cloud-backend:latest
+          image: ghcr.io/originnexuscore/nexussky/cloud-backend:latest
           imagePullPolicy: Always   # 指向 :latest（可变 tag）：每次拉新，避免节点缓存旧镜像（全检 #24）
           securityContext:
             runAsNonRoot: true

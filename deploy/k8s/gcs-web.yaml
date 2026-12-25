@@ -42,7 +42,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: gcs-web
-          image: ghcr.io/origincorenexus/nexussky/gcs-web:latest
+          image: ghcr.io/originnexuscore/nexussky/gcs-web:latest
           imagePullPolicy: Always   # 指向 :latest（可变 tag）：每次拉新，避免节点缓存旧镜像（全检 #24）
           # nginx 反代上游：镜像 /etc/nginx/templates 启动时经 envsubst 渲染，
           # 上游地址来自这两个 env（原生清单 Service 名与镜像缺省一致，显式写出
