@@ -21,18 +21,18 @@ NexusSky Java SDK 是 NexusSky 无人机智能飞控中间件的 Java 客户端 
 
 ```xml
 <dependency>
-    <groupId>com.github.Levango7.NexusSky</groupId>
+    <groupId>com.github.OriginNexusCore.NexusSky</groupId>
     <artifactId>nexussky-sdk-java</artifactId>
     <version>v1.0.3</version>
 </dependency>
 ```
 
-> **groupId 是 `com.github.Levango7.NexusSky`（三段点号），不是 `com.github.Levango7`。**
+> **groupId 是 `com.github.OriginNexusCore.NexusSky`（三段点号），不是 `com.github.OriginNexusCore`。**
 > 本仓是多模块工程，JitPack 对多模块仓库的坐标规则为
 > `com.github.<用户>.<仓库>:<模块 artifactId>:<tag>`（依据 JitPack 官方文档
 > "For a multi module project, the artifacts are published under
 > `com.github.USER.REPO:MODULE:VERSION`"）。
-> 写成两段（`com.github.Levango7:nexussky-sdk-java`）会解析失败。
+> 写成两段（`com.github.OriginNexusCore:nexussky-sdk-java`）会解析失败。
 
 ### Gradle
 
@@ -50,7 +50,7 @@ dependencyResolutionManagement {
 然后添加依赖：
 
 ```groovy
-implementation 'com.github.Levango7.NexusSky:nexussky-sdk-java:v1.0.3'
+implementation 'com.github.OriginNexusCore.NexusSky:nexussky-sdk-java:v1.0.3'
 ```
 
 ### 关于坐标与线上构建状态
@@ -59,7 +59,7 @@ implementation 'com.github.Levango7.NexusSky:nexussky-sdk-java:v1.0.3'
   本 SDK 的实际模块 artifactId 为 `nexussky-sdk-java`（目录名 `sdk-java` —— **目录名与
   artifactId 不同**，JitPack 用的是 artifactId）。
 - JitPack 对多模块仓库的坐标为 `com.github.<用户>.<仓库>:<模块 artifactId>:<tag>`，
-  故写作 `com.github.Levango7.NexusSky:nexussky-sdk-java`。
+  故写作 `com.github.OriginNexusCore.NexusSky:nexussky-sdk-java`。
 - jitpack.io 为按需联网构建（tag `v1.0.2`/`v1.0.3` 已包含根目录 `jitpack.yml`，指定 JDK 17），
   但其线上构建结果无法在本仓库内验证。
 - **版本兼容性说明**：
