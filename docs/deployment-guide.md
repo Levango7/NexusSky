@@ -134,6 +134,8 @@ bash scripts/check-deploy-secrets.sh
 ```yaml
 cloudBackend:
   replicas: 2
+  # 生产固定到不可变的 sha-<short> 标签（见 docs/release-runbook.md §5），
+  # latest 只用于本地/冒烟。sha 标签由 CI 每次构建产生。
   image: nexussky/cloud-backend:latest
   resources:
     limits:
