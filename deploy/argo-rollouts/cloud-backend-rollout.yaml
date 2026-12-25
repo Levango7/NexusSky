@@ -59,10 +59,12 @@ spec:
         fsGroup: 1001
       containers:
         - name: cloud-backend
-          # 2026-12-20 复核：不可变 digest（当时 GHCR latest 的 manifest digest），不再用
+          # 2026-12-26 复核：D5 命名空间迁移后首次推送（master run 51842311757，
+          # head 13ef909c，ghcr.io/originnexuscore/nexussky/cloud-backend:latest
+          # 与 sha-13ef909 同 digest）的 manifest digest。不可变 digest，不再用
           # :latest + IfNotPresent 的组合——否则节点会长期用缓存旧镜像，rollout 不可复现/不可回滚。
           # 升级时由 CI/发布流程显式改这里的 digest（可用 `docker buildx imagetools inspect` 查）。
-          image: ghcr.io/originnexuscore/nexussky/cloud-backend@sha256:d4d1653a99f8166832660065c9ad39a17ce51121c8b529f71fa6168794286ab4
+          image: ghcr.io/originnexuscore/nexussky/cloud-backend@sha256:b4414b8929c2250197506e3cc2b817b4f335aaba6971eaae464e3f02097b9a52
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true

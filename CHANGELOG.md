@@ -1,5 +1,23 @@
 # NexusSky 变更日志
 
+## [Unreleased] — chore(deploy): D5 遗留收口（Argo digest 复核 + JitPack 坐标 + Java 26 回退 temurin）
+
+2026-12-23 产品裁决 D5 的三项遗留复核收口（Adoptium API 已恢复、GHCR 新命名空间
+首次推送已完成，均满足收口条件）。
+
+- `deploy/argo-rollouts/cloud-backend-rollout.yaml`：固定 digest 由 2026-12-20
+  旧命名空间遗留值更新为 D5 后首次推送的 manifest digest
+  `sha256:b4414b89…`（master run `51842311757`，head `13ef909c`，
+  `ghcr.io/originnexuscore/nexussky/cloud-backend:{latest,sha-13ef909}` 同 digest）。
+- `sdk-java/README.md`：JitPack groupId `com.github.Levango7.NexusSky` →
+  `com.github.OriginNexusCore.NexusSky`（转仓后坐标；JitPack 实际构建结果
+  待首个 tag 发布时验证，本批未实测）。
+- `.github/workflows/ci.yml`：Java 26 Upward Compatibility job 的
+  `distribution: corretto`（2026-12-25 Adoptium 主动下线 api.adoptium.net 的
+  临时绕行）改回 `temurin`（Adoptium API 已恢复，Temurin 26.0.2+101 可用）。
+- `docs/decisions-2026-12-23-product-adjudication.md` D5 节追加 2026-12-26 复核收口记录。
+- 纯配置/文档改动，零生产代码、零测试增删（计数不变：Java 6733 / cloud 4448 / 前端 727）。
+
 ## [Unreleased] — docs(release): 发布 Runbook + 镜像固定口径 + required checks 漏项盘点
 
 2026-12-26 收口复核报告 §12「发布运维项」与「master required checks 漏项」。
@@ -4660,7 +4678,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-26 共有 378 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-26 共有 379 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5152,7 +5170,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 378 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 379 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---

@@ -75,6 +75,17 @@ dev/test profile 与显式 `aerofleet.license.enabled=false` 保持宽松；配�
 JitPack SDK 坐标随 owner 变为 `com.github.OriginNexusCore.NexusSky`，`sdk-java/README.md` 的旧坐标说明待 SDK 发布时统一核（本批未实测 JitPack 构建）。
 **状态**：已落地（PR 待合）。
 
+**2026-12-26 复核收口**（D5 遗留三项）：
+- Argo rollout 固定 digest：`deploy/argo-rollouts/cloud-backend-rollout.yaml` 的
+  `@sha256:d4d1653a…`（2026-12-20 取自旧命名空间 latest）已复核更新为
+  `@sha256:b4414b89…`——master run `51842311757`（head `13ef909c`）推
+  `ghcr.io/originnexuscore/nexussky/cloud-backend:{latest,sha-13ef909}` 的 manifest digest。
+- JitPack 坐标：`sdk-java/README.md` 全部 `com.github.Levango7.NexusSky`
+  更新为 `com.github.OriginNexusCore.NexusSky`（转仓后坐标；JitPack 实际构建
+  待首个 tag 发布时验证，本批未实测）。
+- Java 26 兼容 job 的 Adoptium 临时绕行已撤销：Adoptium API 恢复
+  （`api.adoptium.net` 200，Temurin 26.0.2+101 可用），`distribution: corretto` 改回 `temurin`。
+
 ## D6 · commercialization-plan.md 过期
 
 **裁决（推荐方案 A）**：报告头部加「历史快照，现行口径以 PRODUCT-POSITIONING §7 + stage-facts.json 为准」
