@@ -144,8 +144,8 @@ class MeshRouterLoRaIntegrationTest {
     void twoNodesInterconnectViaLoRa() {
         LinkedBlockingQueue<byte[]> channel = new LinkedBlockingQueue<>();
         MeshRouterConfig config = loraConfig();
-        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(1), channel);
+        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(2), channel);
 
         // A 广播 HELLO
         nodeA.broadcastHello(System.currentTimeMillis());
@@ -162,8 +162,8 @@ class MeshRouterLoRaIntegrationTest {
     void helloNeighborDiscoveryBidirectional() {
         LinkedBlockingQueue<byte[]> channel = new LinkedBlockingQueue<>();
         MeshRouterConfig config = loraConfig();
-        MeshRouter nodeA = newLoRaNode(10, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeB = newLoRaNode(20, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(10, config, LoRaMavlinkTransport.defaultConfig(10), channel);
+        MeshRouter nodeB = newLoRaNode(20, config, LoRaMavlinkTransport.defaultConfig(20), channel);
 
         nodeA.broadcastHello(System.currentTimeMillis());
         nodeB.broadcastHello(System.currentTimeMillis());
@@ -181,8 +181,8 @@ class MeshRouterLoRaIntegrationTest {
     void rreqRrepRouteEstablishment() {
         LinkedBlockingQueue<byte[]> channel = new LinkedBlockingQueue<>();
         MeshRouterConfig config = loraConfig();
-        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(1), channel);
+        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(2), channel);
 
         // 先建立邻居关系
         nodeA.broadcastHello(System.currentTimeMillis());
@@ -204,8 +204,8 @@ class MeshRouterLoRaIntegrationTest {
     void sendDataViaEstablishedRoute() {
         LinkedBlockingQueue<byte[]> channel = new LinkedBlockingQueue<>();
         MeshRouterConfig config = loraConfig();
-        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(1), channel);
+        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(2), channel);
 
         // 建立邻居 + 路由
         nodeA.broadcastHello(System.currentTimeMillis());
@@ -226,9 +226,9 @@ class MeshRouterLoRaIntegrationTest {
     void multiHopRouteDiscovery() {
         LinkedBlockingQueue<byte[]> channel = new LinkedBlockingQueue<>();
         MeshRouterConfig config = loraConfig();
-        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeC = newLoRaNode(3, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(1), channel);
+        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(2), channel);
+        MeshRouter nodeC = newLoRaNode(3, config, LoRaMavlinkTransport.defaultConfig(3), channel);
 
         // 三节点互相广播 HELLO 建立邻居
         long now = System.currentTimeMillis();
@@ -258,8 +258,8 @@ class MeshRouterLoRaIntegrationTest {
                 200L, 3000L, 10000L, 15, 1.0, 0.5, 0.1, 0.5,
                 5000L, MESH_GROUP, null,
                 MeshRouterConfig.TransportType.LORA, 433.0, 7, 125, 5, 20, 15); // maxPayload=15 → chunk=12
-        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(1), channel);
+        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(2), channel);
 
         // MeshHeartbeatMsg LEN=24，编码后帧 ~36 字节，maxPayload=15 → 至少 3 个分片
         nodeA.broadcastHello(System.currentTimeMillis());
@@ -275,9 +275,9 @@ class MeshRouterLoRaIntegrationTest {
     void channelContentionMultipleSenders() {
         LinkedBlockingQueue<byte[]> channel = new LinkedBlockingQueue<>();
         MeshRouterConfig config = loraConfig();
-        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeC = newLoRaNode(3, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(1), channel);
+        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(2), channel);
+        MeshRouter nodeC = newLoRaNode(3, config, LoRaMavlinkTransport.defaultConfig(3), channel);
 
         // 三节点近乎同时广播
         long now = System.currentTimeMillis();
@@ -300,8 +300,8 @@ class MeshRouterLoRaIntegrationTest {
     void nodeCloseReleasesChannel() {
         LinkedBlockingQueue<byte[]> channel = new LinkedBlockingQueue<>();
         MeshRouterConfig config = loraConfig();
-        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(1), channel);
+        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(2), channel);
 
         MavlinkTransport transportA = nodeA.transport();
         assertThat(transportA).isInstanceOf(LoRaTransportAdapter.class);
@@ -344,7 +344,7 @@ class MeshRouterLoRaIntegrationTest {
     void loraModeEmptyChannelNoCrash() {
         LinkedBlockingQueue<byte[]> channel = new LinkedBlockingQueue<>();
         MeshRouterConfig config = loraConfig();
-        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(1), channel);
 
         // 信道中只有 A，广播 HELLO 不崩溃
         nodeA.broadcastHello(System.currentTimeMillis());
@@ -363,8 +363,8 @@ class MeshRouterLoRaIntegrationTest {
     void loraLatencyStatistics() {
         LinkedBlockingQueue<byte[]> channel = new LinkedBlockingQueue<>();
         MeshRouterConfig config = loraConfig();
-        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(1), channel);
+        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(2), channel);
 
         LoRaTransportAdapter adapterA = (LoRaTransportAdapter) nodeA.transport();
         long beforeBytes = adapterA.totalSentBytes();
@@ -387,8 +387,8 @@ class MeshRouterLoRaIntegrationTest {
     void fragmentLossResilience() {
         LinkedBlockingQueue<byte[]> channel = new LinkedBlockingQueue<>();
         MeshRouterConfig config = loraConfig();
-        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(1), channel);
+        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(2), channel);
 
         // 第一帧：正常发送，B 收到
         nodeA.broadcastHello(System.currentTimeMillis());
@@ -415,7 +415,7 @@ class MeshRouterLoRaIntegrationTest {
     void loraAdapterLocalPortIsChannelId() {
         LinkedBlockingQueue<byte[]> channel = new LinkedBlockingQueue<>();
         MeshRouterConfig config = loraConfig();
-        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(1), channel);
 
         MavlinkTransport transport = nodeA.transport();
         assertThat(transport).isInstanceOf(LoRaTransportAdapter.class);
@@ -430,8 +430,8 @@ class MeshRouterLoRaIntegrationTest {
     void rerrPropagationViaLoRa() {
         LinkedBlockingQueue<byte[]> channel = new LinkedBlockingQueue<>();
         MeshRouterConfig config = loraConfig();
-        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(1), channel);
+        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(2), channel);
 
         // 建立邻居
         nodeA.broadcastHello(System.currentTimeMillis());
@@ -453,8 +453,8 @@ class MeshRouterLoRaIntegrationTest {
     void multipleConsecutiveFrames() {
         LinkedBlockingQueue<byte[]> channel = new LinkedBlockingQueue<>();
         MeshRouterConfig config = loraConfig();
-        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(), channel);
-        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(), channel);
+        MeshRouter nodeA = newLoRaNode(1, config, LoRaMavlinkTransport.defaultConfig(1), channel);
+        MeshRouter nodeB = newLoRaNode(2, config, LoRaMavlinkTransport.defaultConfig(2), channel);
 
         for (int i = 0; i < 5; i++) {
             nodeA.broadcastHello(System.currentTimeMillis() + i * 100);

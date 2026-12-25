@@ -27,10 +27,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class LoRaMavlinkTransport {
 
-    /** 分片头长度：frameId(1) + totalFragments(1) + fragIndex(1)，与 LoRaTransport 一致。 */
-    private static final int FRAG_HEADER_BYTES = 3;
+    /** 分片头长度：senderId(1) + frameId(1) + totalFragments(1) + fragIndex(1)，与 LoRaTransport 一致。 */
+    private static final int FRAG_HEADER_BYTES = 4;
 
     private final LoRaTransport loRa;
+
+    /** 本节点发送方标识（写入分片头），0-255；默认为 0。 */
+    private final int senderId;
 
     /** 待发送分片队列：send() 入队，物理层 poll/get 出队。 */
     private final Deque<byte[]> pendingFragments = new ArrayDeque<>();
@@ -47,20 +50,49 @@ public final class LoRaMavlinkTransport {
      * @param loRa 底层 LoRa 分片/重组层，不能为 null
      */
     public LoRaMavlinkTransport(LoRaTransport loRa) {
+        this(loRa, 0);
+    }
+
+    /**
+     * 构造 LoRaMavlinkTransport，包装指定 LoRaTransport 并绑定发送方标识。
+     *
+     * @param loRa     底层 LoRa 分片/重组层，不能为 null
+     * @param senderId 本节点发送方标识，写入分片头，0-255（通常为 sysid）
+     */
+    public LoRaMavlinkTransport(LoRaTransport loRa, int senderId) {
         if (loRa == null) {
             throw new IllegalArgumentException("loRa must not be null");
         }
+        if (senderId < 0 || senderId > 0xFF) {
+            throw new IllegalArgumentException("senderId must be 0-255, got " + senderId);
+        }
         this.loRa = loRa;
+        this.senderId = senderId;
     }
 
-    /** 使用默认 LoRa 配置（433MHz/SF7/125kHz/4/5/20dBm）构造。 */
+    /** 使用默认 LoRa 配置（433MHz/SF7/125kHz/4/5/20dBm）构造，senderId 默认 0。 */
     public static LoRaMavlinkTransport defaultConfig() {
         return new LoRaMavlinkTransport(LoRaTransport.defaultConfig());
     }
 
-    /** 使用远距离 LoRa 配置（SF12/4/8）构造。 */
+    /** 使用默认 LoRa 配置并指定发送方标识。 */
+    public static LoRaMavlinkTransport defaultConfig(int senderId) {
+        return new LoRaMavlinkTransport(LoRaTransport.defaultConfig(), senderId);
+    }
+
+    /** 使用远距离 LoRa 配置（SF12/4/8）构造，senderId 默认 0。 */
     public static LoRaMavlinkTransport longRange() {
         return new LoRaMavlinkTransport(LoRaTransport.longRange());
+    }
+
+    /** 使用远距离 LoRa 配置并指定发送方标识。 */
+    public static LoRaMavlinkTransport longRange(int senderId) {
+        return new LoRaMavlinkTransport(LoRaTransport.longRange(), senderId);
+    }
+
+    /** 本节点发送方标识（0-255）。 */
+    public int senderId() {
+        return senderId;
     }
 
     /** 底层 LoRaTransport（供调用方读取物理层参数）。 */
@@ -82,7 +114,7 @@ public final class LoRaMavlinkTransport {
             throw new IllegalArgumentException("mavlinkFrame must not be null");
         }
         int frameId = frameIdSeq.getAndIncrement() & 0xFF;
-        byte[][] frags = loRa.fragment(mavlinkFrame, frameId);
+        byte[][] frags = loRa.fragment(mavlinkFrame, senderId, frameId);
         synchronized (pendingFragments) {
             for (byte[] frag : frags) {
                 pendingFragments.addLast(frag);
@@ -108,13 +140,15 @@ public final class LoRaMavlinkTransport {
                     + (loraFragment == null ? "null" : loraFragment.length));
             return null;
         }
-        int frameId = loraFragment[0] & 0xFF;
-        byte[] complete = loRa.reassemble(frameId, loraFragment);
+        int senderId = loraFragment[0] & 0xFF;
+        int frameId = loraFragment[1] & 0xFF;
+        byte[] complete = loRa.reassemble(senderId, frameId, loraFragment);
         if (complete != null) {
             synchronized (completedFrames) {
                 completedFrames.addLast(complete);
             }
-            SimLog.info("LoRaMavlink receive: frameId=" + frameId + " complete, len=" + complete.length);
+            SimLog.info("LoRaMavlink receive: senderId=" + senderId + " frameId=" + frameId
+                + " complete, len=" + complete.length);
         }
         return complete;
     }

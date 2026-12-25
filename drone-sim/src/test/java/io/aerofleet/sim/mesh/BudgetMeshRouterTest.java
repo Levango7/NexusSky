@@ -341,10 +341,11 @@ class BudgetMeshRouterTest {
         LoRaTransportAdapter adapter = new LoRaTransportAdapter(channelKey, 1);
 
         // MavlinkFrame.of(1, 1, 0, 0, 0, new byte[]{1,2,3}) 编码后约 15 字节
-        // chunkSize = 50 - 3 = 47，所以 15 字节只需 1 个分片
+        // chunkSize = 50 - 4 = 46，所以 15 字节只需 1 个分片
         MavlinkFrame smallFrame = createFrame(1, 0);
         List<LoRaTransportAdapter.Fragment> fragments = adapter.fragmentFrame(smallFrame);
         assertThat(fragments).hasSize(1);
+        assertThat(fragments.get(0).senderId()).isEqualTo(1);
         assertThat(fragments.get(0).totalFragments()).isEqualTo(1);
         assertThat(fragments.get(0).fragIndex()).isEqualTo(0);
 
@@ -376,8 +377,8 @@ class BudgetMeshRouterTest {
         LoRaTransportAdapter adapter = new LoRaTransportAdapter(channelKey, 1);
 
         // 构造一个 totalFragments=3 但只提供 2 个分片的情况
-        LoRaTransportAdapter.Fragment f0 = new LoRaTransportAdapter.Fragment(1, 3, 0, new byte[]{1});
-        LoRaTransportAdapter.Fragment f1 = new LoRaTransportAdapter.Fragment(1, 3, 1, new byte[]{2});
+        LoRaTransportAdapter.Fragment f0 = new LoRaTransportAdapter.Fragment(1, 1, 3, 0, new byte[]{1});
+        LoRaTransportAdapter.Fragment f1 = new LoRaTransportAdapter.Fragment(1, 1, 3, 1, new byte[]{2});
         List<LoRaTransportAdapter.Fragment> incomplete = List.of(f0, f1);
 
         byte[] result = adapter.reassembleFragments(incomplete);
@@ -390,12 +391,13 @@ class BudgetMeshRouterTest {
     @DisplayName("LoRaTransportAdapter: Fragment.toBytes/fromBytes 往返一致")
     void loraFragmentRoundTrip() {
         byte[] payload = {10, 20, 30, 40};
-        LoRaTransportAdapter.Fragment original = new LoRaTransportAdapter.Fragment(42, 3, 1, payload);
+        LoRaTransportAdapter.Fragment original = new LoRaTransportAdapter.Fragment(7, 42, 3, 1, payload);
 
         byte[] bytes = original.toBytes();
         LoRaTransportAdapter.Fragment restored = LoRaTransportAdapter.Fragment.fromBytes(bytes);
 
         assertThat(restored).isNotNull();
+        assertThat(restored.senderId()).isEqualTo(7);
         assertThat(restored.frameId()).isEqualTo(42);
         assertThat(restored.totalFragments()).isEqualTo(3);
         assertThat(restored.fragIndex()).isEqualTo(1);

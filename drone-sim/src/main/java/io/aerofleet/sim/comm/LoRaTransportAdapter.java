@@ -77,6 +77,14 @@ public final class LoRaTransportAdapter implements MavlinkTransport {
         if (channelKey == null) {
             throw new IllegalArgumentException("channelKey must not be null");
         }
+        if (loRaMavlinkTransport.senderId() != sourceId) {
+            // 分片头由 LoRaMavlinkTransport 写入 senderId，而空中信道回环过滤用本适配器的 sourceId；
+            // 两者不一致会导致接收端按 header senderId 重组、却按 sourceId 订阅，造成身份错乱。
+            throw new IllegalArgumentException(
+                "LoRaMavlinkTransport senderId (" + loRaMavlinkTransport.senderId()
+                + ") must equal adapter sourceId (" + sourceId
+                + "); construct the transport with LoRaMavlinkTransport.defaultConfig(sourceId)");
+        }
         this.loRaMavlinkTransport = loRaMavlinkTransport;
         this.sourceId = sourceId;
         this.channelId = channelId;

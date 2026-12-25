@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 
 
@@ -140,7 +141,8 @@ public class OneClickEmergencyResponse {
      * 自动部署逻辑：选择当前租户可见的在线无人机、生成部署计划。
      * <p>
      * 只从 {@link DeviceRegistry#all()}（已按租户可见性过滤）里取 {@code online}
-     * 设备，按 sysid 升序取前 {@code preset.droneCount} 台。无在线可见设备时
+     * 设备，先筛掉电量明显不足（&lt; {@value #MIN_DEPLOY_BATTERY_PERCENT}%，电量未知不筛），
+     * 再按「距事发点距离 → 电量 → sysid」排序取前 {@code preset.droneCount} 台。无在线可见设备时
      * 不造“1..N 架次”，而是把命令转入 FAILED 并记录原因，随后不会启动编排；
      * 可用数量少于预设时按实际可用数量降级部署，并在 executionLog 记明降级。
      *
@@ -165,7 +167,10 @@ public class OneClickEmergencyResponse {
             }
             return null;
         }
-        List<Integer> drones = onlineVisible.stream()
+        // 选机：电量达标优先 → 距事发点距离 → 电量 → sysid，确定性可复现。
+        // 电量未知（-1）不排除；位置未知（NaN）视为最远，避免用“不知道在哪”的机器抢占。
+        List<DroneSnapshot> ranked = rankDeploymentCandidates(onlineVisible, cmd.getLocation());
+        List<Integer> drones = ranked.stream()
                 .limit(preset.droneCount)
                 .map(s -> s.sysid)
                 .toList();
@@ -182,7 +187,53 @@ public class OneClickEmergencyResponse {
                     "degraded deployment: assigned %d of %d preferred online drones",
                     drones.size(), preset.droneCount));
         }
+        if (deployed != null) {
+            deployed.appendExecutionLog(String.format(
+                    "selected by distance/battery: %d candidate(s), min battery %d%%",
+                    onlineVisible.size(), MIN_DEPLOY_BATTERY_PERCENT));
+        }
         return deployed;
+    }
+
+    /** 应急部署的最低可用电量（%）。低于此值的在线机只在没有更优候选时使用。 */
+    static final int MIN_DEPLOY_BATTERY_PERCENT = 20;
+
+    /**
+     * 选机排序：先排除电量低于门限的在线机（电量未知 -1 视为不排除；若全部低于门限则回退用全部），
+     * 再按「距事发点距离升序 → 电量降序 → sysid 升序」排序。
+     * 位置未知（NaN）按无限远处理；距离相同再比电量，最后用 sysid 保证确定性。
+     */
+    static List<DroneSnapshot> rankDeploymentCandidates(List<DroneSnapshot> online,
+                                                        EmergencyCommand.Location incident) {
+        List<DroneSnapshot> capable = online.stream()
+                .filter(s -> s.battery < 0 || s.battery >= MIN_DEPLOY_BATTERY_PERCENT)
+                .toList();
+        List<DroneSnapshot> pool = capable.isEmpty() ? online : capable;
+        return pool.stream()
+                .sorted(Comparator
+                        .comparingDouble((DroneSnapshot s) -> distanceToIncidentM(s, incident))
+                        .thenComparing(Comparator.comparingInt((DroneSnapshot s) -> s.battery).reversed())
+                        .thenComparingInt(s -> s.sysid))
+                .toList();
+    }
+
+    /** 无人机到事发点的地面距离（米）；位置未知返回 +∞。 */
+    private static double distanceToIncidentM(DroneSnapshot s, EmergencyCommand.Location incident) {
+        if (incident == null || Double.isNaN(s.lat) || Double.isNaN(s.lon)) {
+            return Double.POSITIVE_INFINITY;
+        }
+        return haversineM(s.lat, s.lon, incident.getLat(), incident.getLon());
+    }
+
+    /** 球面距离（米），与 DefectService/SquadDispatcher 的口径一致。 */
+    static double haversineM(double lat1, double lon1, double lat2, double lon2) {
+        double earthRadius = 6_371_000.0;
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLon = Math.toRadians(lon2 - lon1);
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+                * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return 2 * earthRadius * Math.asin(Math.min(1.0, Math.sqrt(a)));
     }
 
     // =====================================================================

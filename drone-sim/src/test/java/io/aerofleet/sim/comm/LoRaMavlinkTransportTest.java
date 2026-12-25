@@ -43,7 +43,7 @@ class LoRaMavlinkTransportTest {
     class EndToEnd {
 
         @Test
-        @DisplayName("小帧（<47B）单分片完整收发")
+        @DisplayName("小帧（<46B）单分片完整收发")
         void smallFrame_singleFragment_roundTrip() {
             LoRaMavlinkTransport sender = LoRaMavlinkTransport.defaultConfig();
             LoRaMavlinkTransport receiver = LoRaMavlinkTransport.defaultConfig();
@@ -60,11 +60,11 @@ class LoRaMavlinkTransportTest {
         }
 
         @Test
-        @DisplayName("中等帧（=47B 边界）单分片满载收发")
+        @DisplayName("中等帧（=46B 边界）单分片满载收发")
         void mediumFrame_exactBoundary_roundTrip() {
             LoRaMavlinkTransport sender = LoRaMavlinkTransport.defaultConfig();
             LoRaMavlinkTransport receiver = LoRaMavlinkTransport.defaultConfig();
-            byte[] frame = makeFrame(47);
+            byte[] frame = makeFrame(46);
 
             sender.send(frame);
             assertThat(sender.pendingFragmentCount()).isEqualTo(1);
@@ -81,7 +81,7 @@ class LoRaMavlinkTransportTest {
             byte[] frame = makeFrame(200);
 
             sender.send(frame);
-            // 200 字节 → ceil(200/47) = 5 分片
+            // 200 字节 → ceil(200/46) = 5 分片
             assertThat(sender.pendingFragmentCount()).isEqualTo(5);
 
             physicalDelivery(sender, receiver);
@@ -98,7 +98,7 @@ class LoRaMavlinkTransportTest {
             byte[] frame = makeFrame(1000);
 
             sender.send(frame);
-            // ceil(1000/47) = 22 分片
+            // ceil(1000/46) = 22 分片
             assertThat(sender.pendingFragmentCount()).isEqualTo(22);
 
             physicalDelivery(sender, receiver);
@@ -143,6 +143,36 @@ class LoRaMavlinkTransportTest {
             byte[] second = receiver.receive();
             assertThat(first).isEqualTo(frameA);
             assertThat(second).isEqualTo(frameB);
+            assertThat(receiver.receive()).isNull();
+        }
+
+        @Test
+        @DisplayName("两个发送方首帧 frameId 同为 0，接收端不混片")
+        void twoSenders_sameFrameId_doNotMix() {
+            LoRaMavlinkTransport senderA = LoRaMavlinkTransport.defaultConfig(1);
+            LoRaMavlinkTransport senderB = LoRaMavlinkTransport.defaultConfig(2);
+            LoRaMavlinkTransport receiver = LoRaMavlinkTransport.defaultConfig();
+
+            byte[] frameA = makeFrame(100);
+            byte[] frameB = makeFrame(80);
+            // 两个独立实例的 frameIdSeq 都从 0 开始，因此首帧帧号相同
+            assertThat(senderA.send(frameA)).isEqualTo(0);
+            assertThat(senderB.send(frameB)).isEqualTo(0);
+
+            List<byte[]> a = senderA.getPendingFragments();
+            List<byte[]> b = senderB.getPendingFragments();
+            int max = Math.max(a.size(), b.size());
+            for (int i = 0; i < max; i++) {
+                if (i < a.size()) {
+                    receiver.receive(a.get(i));
+                }
+                if (i < b.size()) {
+                    receiver.receive(b.get(i));
+                }
+            }
+            // A 有 3 片、B 有 2 片，B 先收齐入队，A 后收齐
+            assertThat(receiver.receive()).isEqualTo(frameB);
+            assertThat(receiver.receive()).isEqualTo(frameA);
             assertThat(receiver.receive()).isNull();
         }
 
@@ -291,7 +321,7 @@ class LoRaMavlinkTransportTest {
 
             sender.send(new byte[0]);
             assertThat(sender.pendingFragmentCount()).isEqualTo(1);
-            assertThat(sender.getPendingFragments().get(0)).hasSize(3);
+            assertThat(sender.getPendingFragments().get(0)).hasSize(4);
 
             physicalDelivery(sender, receiver);
             assertThat(receiver.receive()).isEqualTo(new byte[0]);
