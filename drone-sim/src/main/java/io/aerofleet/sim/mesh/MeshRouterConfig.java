@@ -75,7 +75,7 @@ public final class MeshRouterConfig {
     public final int loRaCodingRate;
     /** LoRa 发射功率（dBm），如 20，仅 transportType=LORA 时生效。 */
     public final int loRaTxPowerDbm;
-    /** LoRa 单帧最大载荷（字节，含 3 字节分片头），仅 transportType=LORA 时生效。 */
+    /** LoRa 单帧最大载荷（字节，含 4 字节分片头），仅 transportType=LORA 时生效。 */
     public final int loRaMaxPayloadBytes;
     /** 是否启用动态 MAX_HOPS 调整（FR-18），默认 false 保持向后兼容。 */
     public final boolean dynamicMaxHopsEnabled;

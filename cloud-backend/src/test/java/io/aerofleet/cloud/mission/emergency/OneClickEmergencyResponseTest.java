@@ -231,6 +231,111 @@ class OneClickEmergencyResponseTest {
     }
 
     @Test
+    @DisplayName("autoDeploy 优先选距事发点更近的在线机，而不是最小 sysid")
+    void autoDeployPrefersNearerDrone() {
+        DeviceRegistry local = new DeviceRegistry();
+        for (int i = 1; i <= 7; i++) {
+            DroneSnapshot far = local.registerIfAbsent(i);
+            far.battery = 80;
+            far.lat = 39.9 + (8 - i) * 0.1;   // 1 号最远，7 号最近
+            far.lon = 116.3;
+        }
+        DroneSnapshot near = local.registerIfAbsent(8);
+        near.battery = 80;
+        near.lat = 39.9001;
+        near.lon = 116.3001;
+        EmergencyCommandWorkflow localWorkflow = new EmergencyCommandWorkflow();
+        OneClickEmergencyResponse localOneClick =
+                new OneClickEmergencyResponse(localWorkflow, orchService, local);
+        EmergencyCommand cmd = localWorkflow.createCommand(
+                commandFor(EmergencyCommand.IncidentType.FIRE));
+        localOneClick.presetAssess(cmd);
+
+        EmergencyCommand result = localOneClick.autoDeploy(cmd);
+
+        // 火灾预设 6 架：最近的 8 号必须入选，最远的 1 号必须落选。
+        assertThat(result.getAssignedDrones()).contains(8).doesNotContain(1);
+    }
+
+    @Test
+    @DisplayName("autoDeploy 跳过电量明显不足的在线机")
+    void autoDeploySkipsLowBattery() {
+        DeviceRegistry local = new DeviceRegistry();
+        DroneSnapshot low = local.registerIfAbsent(1);
+        low.battery = 5;
+        low.lat = 39.9;
+        low.lon = 116.3;
+        for (int i = 2; i <= 7; i++) {
+            DroneSnapshot ok = local.registerIfAbsent(i);
+            ok.battery = 80;
+            ok.lat = 39.9;
+            ok.lon = 116.3;
+        }
+        EmergencyCommandWorkflow localWorkflow = new EmergencyCommandWorkflow();
+        OneClickEmergencyResponse localOneClick =
+                new OneClickEmergencyResponse(localWorkflow, orchService, local);
+        EmergencyCommand cmd = localWorkflow.createCommand(
+                commandFor(EmergencyCommand.IncidentType.FIRE));
+        localOneClick.presetAssess(cmd);
+
+        EmergencyCommand result = localOneClick.autoDeploy(cmd);
+
+        assertThat(result.getAssignedDrones()).containsExactly(2, 3, 4, 5, 6, 7);
+    }
+
+    @Test
+    @DisplayName("全部电量低于门限时仍按电量降序降级使用，不空手失败")
+    void autoDeployFallsBackWhenAllBatteriesLow() {
+        DeviceRegistry local = new DeviceRegistry();
+        for (int i = 1; i <= 6; i++) {
+            DroneSnapshot low = local.registerIfAbsent(i);
+            low.battery = 5;
+            low.lat = 39.9;
+            low.lon = 116.3;
+        }
+        DroneSnapshot best = local.registerIfAbsent(7);
+        best.battery = 15;
+        best.lat = 39.9;
+        best.lon = 116.3;
+        EmergencyCommandWorkflow localWorkflow = new EmergencyCommandWorkflow();
+        OneClickEmergencyResponse localOneClick =
+                new OneClickEmergencyResponse(localWorkflow, orchService, local);
+        EmergencyCommand cmd = localWorkflow.createCommand(
+                commandFor(EmergencyCommand.IncidentType.FIRE));
+        localOneClick.presetAssess(cmd);
+
+        EmergencyCommand result = localOneClick.autoDeploy(cmd);
+
+        assertThat(result.getCurrentPhase()).isEqualTo(EmergencyCommandPhase.DEPLOYED);
+        assertThat(result.getAssignedDrones()).containsExactly(7, 1, 2, 3, 4, 5);
+    }
+
+    @Test
+    @DisplayName("位置未知的在线机排在已知位置之后，但不会被直接排除")
+    void autoDeployPutsUnknownPositionLast() {
+        DeviceRegistry local = new DeviceRegistry();
+        for (int i = 1; i <= 6; i++) {
+            DroneSnapshot known = local.registerIfAbsent(i);
+            known.battery = 80;
+            known.lat = 39.9 + i * 0.01;
+            known.lon = 116.3;
+        }
+        DroneSnapshot unknown = local.registerIfAbsent(7);
+        unknown.battery = 80;   // lat/lon 保持 NaN
+        EmergencyCommandWorkflow localWorkflow = new EmergencyCommandWorkflow();
+        OneClickEmergencyResponse localOneClick =
+                new OneClickEmergencyResponse(localWorkflow, orchService, local);
+        EmergencyCommand cmd = localWorkflow.createCommand(
+                commandFor(EmergencyCommand.IncidentType.FIRE));
+        localOneClick.presetAssess(cmd);
+
+        EmergencyCommand result = localOneClick.autoDeploy(cmd);
+
+        assertThat(result.getAssignedDrones()).containsExactly(1, 2, 3, 4, 5, 6)
+                .doesNotContain(7);
+    }
+
+    @Test
     @DisplayName("presetFor 每种事件类型都有预设方案")
     void presetForAllTypes() {
         for (EmergencyCommand.IncidentType type : EmergencyCommand.IncidentType.values()) {

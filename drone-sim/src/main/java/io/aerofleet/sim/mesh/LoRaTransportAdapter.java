@@ -44,11 +44,11 @@ public final class LoRaTransportAdapter implements AutoCloseable {
     /** LoRa 简化 AODV-lite 最大跳数。 */
     public static final int MAX_HOPS = 10;
 
-    /** LoRa 单帧最大载荷（字节，含 3 字节分片头）。 */
+    /** LoRa 单帧最大载荷（字节，含 4 字节分片头）。 */
     public static final int LORA_MAX_PAYLOAD_BYTES = 50;
 
-    /** 分片头长度：frameId(1) + totalFragments(1) + fragIndex(1)。 */
-    private static final int FRAG_HEADER_BYTES = 3;
+    /** 分片头长度：senderId(1) + frameId(1) + totalFragments(1) + fragIndex(1)。 */
+    private static final int FRAG_HEADER_BYTES = 4;
 
     /** 重组缓冲最大帧数，超过时淘汰最旧帧（防 OOM）。 */
     private static final int MAX_REASSEMBLY_FRAMES = 64;
@@ -56,18 +56,27 @@ public final class LoRaTransportAdapter implements AutoCloseable {
     /** 信道标识符 → 共享 LoRa 广播信道的全局映射。 */
     private static final ConcurrentHashMap<Object, LoRaAirChannel> CHANNELS = new ConcurrentHashMap<>();
 
-    /** LoRa 分片值对象（不可变）。 */
-    public record Fragment(int frameId, int totalFragments, int fragIndex, byte[] payload) {
+    /**
+     * LoRa 分片值对象（不可变）。
+     *
+     * @param senderId       发送方节点标识（线上分片头第 0 字节），0-255
+     * @param frameId        帧序号，0-255
+     * @param totalFragments 本帧总分片数，1-255
+     * @param fragIndex      本片在帧中的序号，0-based
+     * @param payload        本片载荷（不含分片头）
+     */
+    public record Fragment(int senderId, int frameId, int totalFragments, int fragIndex, byte[] payload) {
         /**
-         * 序列化为 LoRa 线上字节：[frameId(1) | totalFragments(1) | fragIndex(1) | payload]。
+         * 序列化为 LoRa 线上字节：[senderId(1) | frameId(1) | totalFragments(1) | fragIndex(1) | payload]。
          *
          * @return 含分片头的 LoRa 线上字节
          */
         public byte[] toBytes() {
             byte[] buf = new byte[FRAG_HEADER_BYTES + payload.length];
-            buf[0] = (byte) frameId;
-            buf[1] = (byte) totalFragments;
-            buf[2] = (byte) fragIndex;
+            buf[0] = (byte) senderId;
+            buf[1] = (byte) frameId;
+            buf[2] = (byte) totalFragments;
+            buf[3] = (byte) fragIndex;
             System.arraycopy(payload, 0, buf, FRAG_HEADER_BYTES, payload.length);
             return buf;
         }
@@ -75,19 +84,20 @@ public final class LoRaTransportAdapter implements AutoCloseable {
         /**
          * 从 LoRa 线上字节解析为 Fragment。
          *
-         * @param raw LoRa 线上字节（含 3 字节头）
+         * @param raw LoRa 线上字节（含 4 字节头）
          * @return 解析后的 Fragment，若长度不足返回 null
          */
         public static Fragment fromBytes(byte[] raw) {
             if (raw == null || raw.length < FRAG_HEADER_BYTES) {
                 return null;
             }
-            int frameId = raw[0] & 0xFF;
-            int total = raw[1] & 0xFF;
-            int index = raw[2] & 0xFF;
+            int sender = raw[0] & 0xFF;
+            int frameId = raw[1] & 0xFF;
+            int total = raw[2] & 0xFF;
+            int index = raw[3] & 0xFF;
             byte[] payload = new byte[raw.length - FRAG_HEADER_BYTES];
             System.arraycopy(raw, FRAG_HEADER_BYTES, payload, 0, payload.length);
-            return new Fragment(frameId, total, index, payload);
+            return new Fragment(sender, frameId, total, index, payload);
         }
     }
 
@@ -102,7 +112,7 @@ public final class LoRaTransportAdapter implements AutoCloseable {
     /** 帧序号生成器，0-255 循环。 */
     private final AtomicInteger frameIdSeq = new AtomicInteger(0);
 
-    /** 重组缓冲：frameId → 分片数组（按 fragIndex 槽位存放）。使用 LinkedHashMap 保持插入顺序，淘汰最旧帧。 */
+    /** 重组缓冲：(senderId<<8 | frameId) → 分片数组（按 fragIndex 槽位存放）。使用 LinkedHashMap 保持插入顺序，淘汰最旧帧。 */
     private final java.util.Map<Integer, byte[][]> reassemblyBuffer =
             java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>());
 
@@ -139,7 +149,7 @@ public final class LoRaTransportAdapter implements AutoCloseable {
     /**
      * 将 MAVLink 帧分片为 LoRa Fragment 列表。
      * <p>
-     * 每个分片载荷大小 ≤ {@link #LORA_MAX_PAYLOAD_BYTES} - {@link #FRAG_HEADER_BYTES} = 47 字节。
+     * 每个分片载荷大小 ≤ {@link #LORA_MAX_PAYLOAD_BYTES} - {@link #FRAG_HEADER_BYTES} = 46 字节。
      * 帧序号自动递增（0-255 循环）。
      *
      * @param frame 待分片的 MAVLink 帧
@@ -167,7 +177,7 @@ public final class LoRaTransportAdapter implements AutoCloseable {
             int len = Math.min(chunkSize, encoded.length - offset);
             byte[] chunk = new byte[len];
             System.arraycopy(encoded, offset, chunk, 0, len);
-            fragments.add(new Fragment(frameId, total, i, chunk));
+            fragments.add(new Fragment(sourceId, frameId, total, i, chunk));
         }
         totalFragments.addAndGet(total);
         SimLog.info("LoRaBudget fragment: frameId=" + frameId + " total=" + total
@@ -188,6 +198,7 @@ public final class LoRaTransportAdapter implements AutoCloseable {
         if (fragments == null || fragments.isEmpty()) {
             return null;
         }
+        int senderId = fragments.get(0).senderId();
         int frameId = fragments.get(0).frameId();
         int total = fragments.get(0).totalFragments();
         if (fragments.size() != total) {
@@ -201,7 +212,7 @@ public final class LoRaTransportAdapter implements AutoCloseable {
 
         int totalLen = 0;
         for (Fragment f : sorted) {
-            if (f.frameId() != frameId || f.totalFragments() != total) {
+            if (f.senderId() != senderId || f.frameId() != frameId || f.totalFragments() != total) {
                 SimLog.warn("LoRaBudget reassemble: fragment mismatch");
                 return null;
             }
@@ -307,12 +318,15 @@ public final class LoRaTransportAdapter implements AutoCloseable {
     /**
      * 重组接收到的分片（内部方法，使用 reassemblyBuffer 缓冲）。
      * <p>
-     * 当某 frameId 的全部分片收齐后返回拼接后的原始 MAVLink 帧字节；未收齐返回 null。
+     * 缓冲以 (senderId, frameId) 复合键区分：LoRa 是共享广播信道，多个节点可能
+     * 恰好使用相同 frameId，若只按 frameId 区分会混片错帧。
+     * 当某 (senderId, frameId) 的全部分片收齐后返回拼接后的原始 MAVLink 帧字节；未收齐返回 null。
      *
      * @param frag 接收到的单个分片
      * @return 完整 MAVLink 帧字节，或 null 表示尚未收齐
      */
     private byte[] reassembleIncoming(Fragment frag) {
+        int senderId = frag.senderId();
         int frameId = frag.frameId();
         int total = frag.totalFragments();
         int index = frag.fragIndex();
@@ -322,20 +336,21 @@ public final class LoRaTransportAdapter implements AutoCloseable {
             return null;
         }
 
-        byte[][] frags = reassemblyBuffer.get(frameId);
+        int key = (senderId << 8) | frameId;
+        byte[][] frags = reassemblyBuffer.get(key);
         if (frags == null || frags.length != total) {
             if (frags != null) {
-                SimLog.warn("LoRaBudget reassemble: total mismatch for frameId=" + frameId
-                        + " reinitializing");
+                SimLog.warn("LoRaBudget reassemble: total mismatch for senderId=" + senderId
+                        + " frameId=" + frameId + " reinitializing");
             }
             // 检查缓冲上限：淘汰最旧帧（LinkedHashMap 按插入顺序迭代）
             if (reassemblyBuffer.size() >= MAX_REASSEMBLY_FRAMES) {
                 Integer oldest = reassemblyBuffer.keySet().iterator().next();
                 reassemblyBuffer.remove(oldest);
-                SimLog.warn("LoRaBudget reassemble: buffer full, evicted oldest frameId=" + oldest);
+                SimLog.warn("LoRaBudget reassemble: buffer full, evicted oldest key=" + oldest);
             }
             frags = new byte[total][];
-            reassemblyBuffer.put(frameId, frags);
+            reassemblyBuffer.put(key, frags);
         }
 
         frags[index] = frag.payload();
@@ -358,7 +373,7 @@ public final class LoRaTransportAdapter implements AutoCloseable {
             System.arraycopy(f, 0, result, pos, f.length);
             pos += f.length;
         }
-        reassemblyBuffer.remove(frameId);
+        reassemblyBuffer.remove(key);
         return result;
     }
 

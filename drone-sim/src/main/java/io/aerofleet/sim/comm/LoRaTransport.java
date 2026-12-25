@@ -11,14 +11,19 @@ import java.util.Map;
  * 用于丐版无人机的低成本远距离通信（SX1278 433MHz）。
  * 大帧自动分片为 LoRa 载荷片段（~50 bytes），接收端重组。
  * <p>
- * 分片协议：每个分片头 = [frameId(1) | totalFragments(1) | fragIndex(1) | payload(<=maxPayload-3)]。
+ * 分片协议：每个分片头 = [senderId(1) | frameId(1) | totalFragments(1) | fragIndex(1)
+ * | payload(<=maxPayload-4)]。
+ * <p>
+ * senderId 是发送方节点标识（通常为 sysid）。LoRa 是共享广播信道，多个节点可能
+ * 恰好使用相同的 frameId（0-255 回绕），若重组只按 frameId 区分，两个节点的分片会
+ * 互相混片导致错帧。因此重组缓冲以 (senderId, frameId) 复合键区分。
  * <p>
  * 线程安全：重组缓冲非线程安全，调用方需自行同步；分片操作无状态，可并发调用。
  */
 public final class LoRaTransport {
 
-    /** 分片头长度：frameId(1) + totalFragments(1) + fragIndex(1) */
-    private static final int FRAG_HEADER_BYTES = 3;
+    /** 分片头长度：senderId(1) + frameId(1) + totalFragments(1) + fragIndex(1) */
+    private static final int FRAG_HEADER_BYTES = 4;
 
     /** 默认最大 LoRa 载荷（SX1278 433MHz SF7 典型值，字节） */
     private static final int DEFAULT_MAX_PAYLOAD = 50;
@@ -40,11 +45,14 @@ public final class LoRaTransport {
     private final int txPowerDbm;         // 20
     private final int maxPayloadBytes;    // 50
 
-    /** 重组缓冲最大帧数，超过时淘汰最旧帧（防 OOM） */
+    /** 重组缓冲最大帧数，超过时淘汰最旧帧（防 OOM）。按 (senderId, frameId) 复合键计数。 */
     private static final int MAX_REASSEMBLY_FRAMES = 64;
 
-    /** 重组缓冲：frameId -> 分片数组（按 fragIndex 槽位存放） */
+    /** 重组缓冲：(senderId<<8 | frameId) -> 分片数组（按 fragIndex 槽位存放） */
     private final Map<Integer, byte[][]> reassemblyBuffer = new HashMap<>();
+
+    /** 发送方标识位宽（帧头第 0 字节），取值 0-255。 */
+    private static final int SENDER_ID_MAX = 0xFF;
 
     /**
      * 构造 LoRa 传输层，使用默认最大载荷 50 字节。
@@ -133,18 +141,36 @@ public final class LoRaTransport {
     }
 
     /**
-     * 将 MAVLink 帧分片为 LoRa 载荷数组。
+     * 将 MAVLink 帧分片为 LoRa 载荷数组（发送方标识默认 0）。
      * <p>
-     * 每个分片 = [frameId(1) | totalFragments(1) | fragIndex(1) | payloadChunk(<=maxPayload-3)]。
-     * 空载荷返回单个仅含头的分片。
+     * 等价于 {@code fragment(mavlinkPayload, 0, frameId)}；仅用于单节点/测试场景。
+     * 多节点共享信道时应显式传入 senderId，避免 frameId 碰撞混片。
      *
      * @param mavlinkPayload MAVLink 帧载荷（不含 LoRa 头）
      * @param frameId        帧序号，0-255
      * @return 分片数组，长度 ≥ 1
      */
     public byte[][] fragment(byte[] mavlinkPayload, int frameId) {
+        return fragment(mavlinkPayload, 0, frameId);
+    }
+
+    /**
+     * 将 MAVLink 帧分片为 LoRa 载荷数组，携带发送方标识。
+     * <p>
+     * 每个分片 = [senderId(1) | frameId(1) | totalFragments(1) | fragIndex(1)
+     * | payloadChunk(<=maxPayload-4)]。空载荷返回单个仅含头的分片。
+     *
+     * @param mavlinkPayload MAVLink 帧载荷（不含 LoRa 头）
+     * @param senderId       发送方节点标识，0-255（通常为 sysid）
+     * @param frameId        帧序号，0-255
+     * @return 分片数组，长度 ≥ 1
+     */
+    public byte[][] fragment(byte[] mavlinkPayload, int senderId, int frameId) {
         if (mavlinkPayload == null) {
             throw new IllegalArgumentException("mavlinkPayload must not be null");
+        }
+        if (senderId < 0 || senderId > SENDER_ID_MAX) {
+            throw new IllegalArgumentException("senderId must be 0-255, got " + senderId);
         }
         if (frameId < 0 || frameId > 255) {
             throw new IllegalArgumentException("frameId must be 0-255, got " + frameId);
@@ -165,39 +191,80 @@ public final class LoRaTransport {
             int offset = i * chunkSize;
             int len = Math.min(chunkSize, mavlinkPayload.length - offset);
             byte[] frag = new byte[FRAG_HEADER_BYTES + len];
-            frag[0] = (byte) frameId;
-            frag[1] = (byte) total;
-            frag[2] = (byte) i;
+            frag[0] = (byte) senderId;
+            frag[1] = (byte) frameId;
+            frag[2] = (byte) total;
+            frag[3] = (byte) i;
             System.arraycopy(mavlinkPayload, offset, frag, FRAG_HEADER_BYTES, len);
             fragments[i] = frag;
         }
-        SimLog.info("LoRa fragment: frameId=" + frameId + " total=" + total
+        SimLog.info("LoRa fragment: senderId=" + senderId + " frameId=" + frameId + " total=" + total
             + " payloadLen=" + mavlinkPayload.length);
         return fragments;
     }
 
     /**
-     * 重组 LoRa 分片为完整 MAVLink 帧。
+     * 从 LoRa 分片头解析 (senderId, frameId) 复合键；供重组缓冲区分多节点。
+     */
+    private static int reassemblyKey(int senderId, int frameId) {
+        return (senderId << 8) | frameId;
+    }
+
+    /**
+     * 重组 LoRa 分片为完整 MAVLink 帧（从分片头解析发送方标识与帧序号）。
      * <p>
-     * 输入 {@code loraPayload} 包含 3 字节头 + 实际载荷。当某 frameId 的全部分片收齐后返回拼接后的
-     * 原始 MAVLink 载荷；未收齐返回 {@code null}。
+     * 输入 {@code loraPayload} 包含 4 字节头 + 实际载荷。当某 (senderId, frameId) 的全部分片
+     * 收齐后返回拼接后的原始 MAVLink 载荷；未收齐返回 {@code null}。
      *
-     * @param frameId     帧序号（用于查找重组缓冲）
-     * @param loraPayload 单个 LoRa 分片（含 3 字节头）
+     * @param loraPayload 单个 LoRa 分片（含 4 字节头）
      * @return 完整 MAVLink 载荷，或 {@code null} 表示尚未收齐
      */
-    public byte[] reassemble(int frameId, byte[] loraPayload) {
+    public byte[] reassemble(byte[] loraPayload) {
         if (loraPayload == null || loraPayload.length < FRAG_HEADER_BYTES) {
             SimLog.warn("LoRa reassemble: invalid payload length "
                 + (loraPayload == null ? "null" : loraPayload.length));
             return null;
         }
-        int total = loraPayload[1] & 0xFF;
-        int index = loraPayload[2] & 0xFF;
-        int payloadFrameId = loraPayload[0] & 0xFF;
-        if (frameId != payloadFrameId) {
-            SimLog.warn("LoRa reassemble: frameId mismatch param=" + frameId
-                + " payload=" + payloadFrameId);
+        int senderId = loraPayload[0] & 0xFF;
+        int frameId = loraPayload[1] & 0xFF;
+        return reassemble(senderId, frameId, loraPayload);
+    }
+
+    /**
+     * 重组 LoRa 分片为完整 MAVLink 帧（单节点兼容入口）。
+     * <p>
+     * 等价于 {@code reassemble(0, frameId, loraPayload)}；仅适用于以 senderId=0 发送的分片。
+     *
+     * @param frameId     帧序号（用于查找重组缓冲）
+     * @param loraPayload 单个 LoRa 分片（含 4 字节头）
+     * @return 完整 MAVLink 载荷，或 {@code null} 表示尚未收齐
+     */
+    public byte[] reassemble(int frameId, byte[] loraPayload) {
+        return reassemble(0, frameId, loraPayload);
+    }
+
+    /**
+     * 重组 LoRa 分片为完整 MAVLink 帧，按 (senderId, frameId) 复合键区分多发送方。
+     *
+     * @param senderId    发送方节点标识（帧头第 0 字节）
+     * @param frameId     帧序号（帧头第 1 字节）
+     * @param loraPayload 单个 LoRa 分片（含 4 字节头）
+     * @return 完整 MAVLink 载荷，或 {@code null} 表示尚未收齐
+     */
+    byte[] reassemble(int senderId, int frameId, byte[] loraPayload) {
+        if (loraPayload == null || loraPayload.length < FRAG_HEADER_BYTES) {
+            SimLog.warn("LoRa reassemble: invalid payload length "
+                + (loraPayload == null ? "null" : loraPayload.length));
+            return null;
+        }
+        int total = loraPayload[2] & 0xFF;
+        int index = loraPayload[3] & 0xFF;
+        int payloadSenderId = loraPayload[0] & 0xFF;
+        int payloadFrameId = loraPayload[1] & 0xFF;
+        if (frameId != payloadFrameId || senderId != payloadSenderId) {
+            SimLog.warn("LoRa reassemble: header mismatch expected senderId=" + senderId
+                + " frameId=" + frameId + " got senderId=" + payloadSenderId
+                + " frameId=" + payloadFrameId);
             return null;
         }
         if (total == 0 || index >= total) {
@@ -205,31 +272,33 @@ public final class LoRaTransport {
             return null;
         }
 
-        byte[][] frags = reassemblyBuffer.get(frameId);
+        int key = reassemblyKey(senderId, frameId);
+        byte[][] frags = reassemblyBuffer.get(key);
         if (frags == null) {
             // 新帧：检查缓冲上限，淘汰最旧帧防 OOM
             if (reassemblyBuffer.size() >= MAX_REASSEMBLY_FRAMES) {
                 Integer oldest = reassemblyBuffer.keySet().iterator().next();
                 reassemblyBuffer.remove(oldest);
-                SimLog.warn("LoRa reassemble: buffer full, evicted frameId=" + oldest);
+                SimLog.warn("LoRa reassemble: buffer full, evicted key=" + oldest);
             }
         }
         if (frags == null || frags.length != total) {
             // 新帧或总分片数不一致，初始化缓冲
             if (frags != null) {
-                SimLog.warn("LoRa reassemble: total mismatch for frameId=" + frameId
-                    + " expected=" + frags.length + " got=" + total + ", reinitializing");
+                SimLog.warn("LoRa reassemble: total mismatch for senderId=" + senderId
+                    + " frameId=" + frameId + " expected=" + frags.length + " got=" + total
+                    + ", reinitializing");
             }
             frags = new byte[total][];
-            reassemblyBuffer.put(frameId, frags);
+            reassemblyBuffer.put(key, frags);
         }
 
         // 存放当前分片载荷（去掉头）
         int dataLen = loraPayload.length - FRAG_HEADER_BYTES;
         // 重复分片覆盖告警：该槽位已有分片，新分片将覆盖旧数据
         if (frags[index] != null) {
-            SimLog.warn("LoRa reassemble: duplicate fragment overwrite frameId=" + frameId
-                + " index=" + index + "/" + total + ", old data replaced");
+            SimLog.warn("LoRa reassemble: duplicate fragment overwrite senderId=" + senderId
+                + " frameId=" + frameId + " index=" + index + "/" + total + ", old data replaced");
         }
         frags[index] = new byte[dataLen];
         System.arraycopy(loraPayload, FRAG_HEADER_BYTES, frags[index], 0, dataLen);
@@ -252,8 +321,9 @@ public final class LoRaTransport {
             System.arraycopy(f, 0, result, pos, f.length);
             pos += f.length;
         }
-        reassemblyBuffer.remove(frameId);
-        SimLog.info("LoRa reassemble: frameId=" + frameId + " complete, len=" + totalLen);
+        reassemblyBuffer.remove(key);
+        SimLog.info("LoRa reassemble: senderId=" + senderId + " frameId=" + frameId
+            + " complete, len=" + totalLen);
         return result;
     }
 
@@ -284,7 +354,7 @@ public final class LoRaTransport {
     /**
      * 估算单帧最大有效载荷（字节）。
      * <p>
-     * 参考 SX1278 数据手册：去掉 3 字节分片头后的可用载荷。
+     * 参考 SX1278 数据手册：去掉 4 字节分片头后的可用载荷。
      *
      * @return 最大有效载荷（字节），= maxPayloadBytes - 3
      */

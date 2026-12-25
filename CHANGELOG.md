@@ -1,5 +1,16 @@
 # NexusSky 变更日志
 
+## [Unreleased] — fix(mesh,emergency): LoRa 分片头带 sender id；一键应急选机按距离/电量排序
+
+2026-12-25 收口复核报告 §5.2 / §10 剩余项。
+
+- `LoRaTransport`：分片头 3→4 字节（`senderId|frameId|total|fragIndex`）；`fragment(payload, senderId, frameId)` 为主入口，旧 `fragment(payload, frameId)` 保留为 senderId=0；重组缓冲 key=(senderId<<8)|frameId，广播信道里两机同 frameId 不再混片；`maxPayload()` 50-4=46 字节。
+- `LoRaMavlinkTransport`：新增 `senderId` 与 `defaultConfig(int)`/`longRange(int)`；`comm.LoRaTransportAdapter` 校验 senderId 与 sourceId 一致。
+- `mesh.LoRaTransportAdapter`：`Fragment` 增 senderId，线格式同步 4 字节头，重组按 (senderId, frameId) 隔离；`MeshRouterLoRaIntegrationTest` 夹具按 sysid 构造 transport。
+- `OneClickEmergencyResponse.autoDeploy`：选机由 sysid 升序改为「电量 ≥20%（未知不排除）→ 距事发点 haversine 距离 → 电量降序 → sysid」，位置未知排最后；全部低于门限时按电量降序降级使用，不空手失败。
+- 测试：LoRa 线格式/混片用例更新；`OneClickEmergencyResponseTest` +4（近者优先、低电量跳过、全低降级、位置未知沉底）。
+- 计数实测：全量 Java **6732** / 0 失败 / 838 测试类（cloud-backend=4447、drone-sim=1382）；前端 727 不变。文档十处计数已同步（6722->6732、4443->4447、1376->1382）。
+
 ## [Unreleased] — fix(vision): CV 评测真值 id 一对一匹配（重复检出不再多计 TP）
 
 2026-12-25 收口复核报告 §9 剩余项「CV greedy 重复 TP」。根因：`CvEvalService.greedy` 只按 kind + 距离升序 + cap 匹配，从不认真值 id，同一真值被两个检出贴中时两次都算 TP；`CaptureService.recordEval` 记录的 NormalizedMatch 也只有 truthErrorM/kind，无 id。
@@ -4621,7 +4632,7 @@ README「演示飞行」一段 curl 实测起飞→航点→自动返航降落�
 
 > **结构说明（2026-10-19 更新）**：本文件是**单一平铺时间线**——所有条目按写入顺序排列，
 
-> 最新在最上方，不按版本分节。截至 2026-12-25 共有 375 个 `[Unreleased]` 小节，自 v1.0.5
+> 最新在最上方，不按版本分节。截至 2026-12-25 共有 376 个 `[Unreleased]` 小节，自 v1.0.5
 
 > （2026-10-12）起持续累积至今；要找某个版本的发布边界，以 git tag 为准（4 个 tag 均为
 
@@ -5113,7 +5124,7 @@ OBSERVER 能读到**全部租户**的缺陷（含坐标与备注）；`GET /api/
 
 | **v1.0.2** | 2026-09-26 | 未计 | 添加 jitpack.yml 指定 Java 17（`v1.0.1` tag 已不存在，无法计算基线，故无 compare 链接） | [tag v1.0.2](https://github.com/Levango7/NexusSky/tree/v1.0.2) |
 
-| **[Unreleased]** | 累积中 | — | 375 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
+| **[Unreleased]** | 累积中 | — | 376 个小节持续累积（含 v1.0.5 发布前所写的 23 个——项目不改写历史，故仍挂 `[Unreleased]` 标签），最新条目见下方首个 `[Unreleased]` 节 | — |
 
 
 ---
